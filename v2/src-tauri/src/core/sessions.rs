@@ -689,11 +689,29 @@ fn scan_line_light(path: &Path) -> Vec<LightLine> {
         if !line.contains("\"id\":\"") {
             continue;
         }
-        let Some(id) = extract_light_field(&line, "id") else { continue };
+        let mut id = extract_light_field(&line, "id");
+        let mut parent = extract_light_field(&line, "parentId");
+        if id.is_none() {
+            // pi proper writes type/id/parentId first, but extension-written
+            // custom lines ("type":"custom", e.g. pi-deck-todo) serialize the
+            // heavy data payload FIRST and the tree metadata at the line end —
+            // outside any fixed prefix window. skipping such lines severs the
+            // parent chain and silently amputates all older history, so fall
+            // back to a bounded full parse: rare enough to stay cheap, and the
+            // only authoritative answer for arbitrary key orders.
+            const PARSE_FALLBACK_CAP: usize = 8 * 1024 * 1024;
+            if line.len() <= PARSE_FALLBACK_CAP {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                    id = v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string());
+                    parent = v.get("parentId").and_then(|x| x.as_str()).map(|s| s.to_string());
+                }
+            }
+        }
+        let Some(id) = id else { continue };
         if id.is_empty() {
             continue;
         }
-        let parent = extract_light_field(&line, "parentId").filter(|p| !p.is_empty());
+        let parent = parent.filter(|p| !p.is_empty());
         out.push(LightLine { id, parent });
     }
     out
@@ -820,6 +838,42 @@ mod tests {
         assert!(elapsed.as_millis() < 500, "1000-session scan blew budget: {:?}", elapsed);
         fs::remove_dir_all(&root).ok();
     }
+
+    #[test]
+    fn chain_survives_extension_custom_lines() {
+        // Regression: extension-written custom lines serialize their data
+        // payload BEFORE id/parentId, outside the light extractor's prefix
+        // window. when such a line sits mid-chain, the walk must not die
+        // there — every message before it would silently vanish otherwise.
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("apix-chaintest-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2026-01-01T00-00-00-000Z_00000000-0000-0000-0000-000000000001.jsonl");
+        // key order in the custom line mirrors the real writer: type/customType/
+        // data first, id/parentId/timestamp at the END, beyond 512 bytes.
+        let fat_data = "x".repeat(600);
+        let content = format!(
+            "{}\n{}\n{}\n{}\n{}\n",
+            "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"C:\\\\x\"}",
+            "{\"type\":\"message\",\"id\":\"u1\",\"parentId\":null,\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first question\"}]}}",
+            format!("{{\"type\":\"custom\",\"customType\":\"pi-deck-todo\",\"data\":{{\"pad\":\"{fat_data}\"}},\"id\":\"c1\",\"parentId\":\"u1\",\"timestamp\":\"2026-01-01T00:00:02.000Z\"}}"),
+            "{\"type\":\"message\",\"id\":\"a1\",\"parentId\":\"c1\",\"timestamp\":\"2026-01-01T00:00:03.000Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"answer one\"}]}}",
+            "{\"type\":\"message\",\"id\":\"u2\",\"parentId\":\"a1\",\"timestamp\":\"2026-01-01T00:00:04.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"second question\"}]}}",
+        );
+        fs::write(&path, content).unwrap();
+        let entries = read_session_history(&path, 2000);
+        let users: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| match e {
+                HistoryEntry::Message { role, text, .. } if role == "user" => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, vec!["first question", "second question"], "chain broke at the custom line: {:?}", users);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+
 }
 
 
