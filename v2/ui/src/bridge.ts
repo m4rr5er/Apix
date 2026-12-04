@@ -362,6 +362,7 @@ export const bridge = {
   sessionsScan: (root?: string) => invoke<ScannedSession[]>("sessions_scan", { root }),
   sessionsRename: (sessionId: string, title: string) => invoke<void>("sessions_rename", { sessionId, title }),
   sessionsDelete: (path: string, sessionId: string) => invoke<void>("sessions_delete", { path, sessionId }),
+  sessionsArchive: (path: string) => invoke<string>("sessions_archive", { path }),
   sessionsSearch: (root: string | null, query: string) =>
     invoke<{ id: string; path: string; snippet: string; matches: number }[]>("sessions_search", { root, query }),
   sessionsReadHistory: (path: string, max?: number) =>

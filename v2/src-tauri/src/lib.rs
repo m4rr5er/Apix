@@ -237,6 +237,7 @@ pub fn run() {
             ipc::sessions_scan,
             ipc::sessions_rename,
             ipc::sessions_delete,
+            ipc::sessions_archive,
             ipc::sessions_search,
             ipc::files_list,
             ipc::files_read,

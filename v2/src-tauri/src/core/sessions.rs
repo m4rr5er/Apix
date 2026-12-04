@@ -137,6 +137,28 @@ pub fn search_session_content(root: &Path, query: &str, max_hits: usize) -> Vec<
     hits
 }
 
+/// Archive a session: MOVES the JSONL to a sibling `sessions-archive/` dir
+/// next to the sessions root — the file is preserved byte-for-byte, nothing
+/// is deleted, and the scan no longer surfaces it (the archive dir is outside
+/// the scanned root). Restoring is a manual file move back, so the catalog
+/// entry (custom titles) is deliberately left in place.
+/// Returns the archive destination path on success.
+pub fn archive_session_file(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if !path.exists() {
+        return Err("session file does not exist".to_string());
+    }
+    let root = path.parent().ok_or("session path has no parent dir")?;
+    let archive_dir = root.parent().ok_or("sessions root has no parent")?.join("sessions-archive");
+    std::fs::create_dir_all(&archive_dir).map_err(|e| format!("create archive dir failed: {e}"))?;
+    let name = path.file_name().ok_or("session path has no file name")?;
+    let dest = archive_dir.join(name);
+    if dest.exists() {
+        return Err("an archived session with this file name already exists".to_string());
+    }
+    std::fs::rename(path, &dest).map_err(|e| format!("archive move failed: {e}"))?;
+    Ok(dest)
+}
+
 /// Delete a session: removes the JSONL file and any catalog entry.
 /// User-initiated through confirm dialog — permanent, no trash semantics (v1 parity).
 /// Returns error if the file does not exist under the sessions root.

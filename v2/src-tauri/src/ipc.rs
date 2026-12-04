@@ -353,6 +353,18 @@ pub async fn sessions_delete(path: String, session_id: String) -> Result<(), Str
     .map_err(|e| e.to_string())?
 }
 
+/// Archive a session: moves the JSONL aside into `sessions-archive/`.
+/// Nothing is deleted — the file is fully recoverable by moving it back.
+#[tauri::command]
+pub async fn sessions_archive(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::PathBuf::from(&path);
+        crate::core::sessions::archive_session_file(&p).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn git_push(cwd: String) -> Result<(), String> {
     crate::core::git::GitService::push(Path::new(&cwd)).await

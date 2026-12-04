@@ -257,9 +257,25 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
       { label: t("复制工作区路径"), action: () => void navigator.clipboard.writeText(session.cwd) },
       { divider: true },
       {
+        label: t("归档会话"),
+        action: () => {
+          void (async () => {
+            try {
+              await bridge.sessionsArchive(session.path);
+              closeTab(session.id);
+              await loadSessions();
+            } catch {
+              /* archive failures surface as the entry staying put */
+            }
+          })();
+        },
+      },
+      {
         label: t("删除会话"),
         danger: true,
         action: () => {
+          if (!window.confirm(t("删除后不可恢复（文件直接移除，不进回收站）。确定删除这个会话吗？"))) return;
+          if (!window.confirm(t("二次确认：这是最后一步——删除将永久生效，且所有应用里的此会话都会消失。仍要删除吗？"))) return;
           void (async () => {
             try {
               await bridge.sessionsDelete(session.path, session.id);
@@ -534,8 +550,7 @@ function ChatTree() {
                   { label: t("复制路径"), action: () => void navigator.clipboard.writeText(p.path) },
                   { divider: true },
                   {
-                    label: t("移除工作区"),
-                    danger: true,
+                    label: t("归档工作区"),
                     action: () => {
                       void (async () => {
                         try {
