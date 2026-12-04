@@ -1,0 +1,803 @@
+//! core/fleet/orchestrator — deterministic state machine + DAG scheduling.
+//! Faithful semantic port of FleetOrchestrator.ts (docs/fleet-plan.md §6).
+//! This type only does "state judgment + ledger writes"; all external effects
+//! (spawning pi sessions, running checks, git checkpoints) are injected via
+//! the FleetEffects trait — orchestration logic itself stays unit-testable.
+
+use std::collections::HashSet;
+
+use async_trait::async_trait;
+
+use super::plan::{scope_agents_for_task, topo_layers, validate_plan_card, PlanIssue, ScopeableAgent};
+use super::store::{now_ms, FleetStore};
+use super::types::*;
+
+impl ScopeableAgent for FleetAgent {
+    fn scope_role(&self) -> &str {
+        &self.role
+    }
+    fn scope_id(&self) -> Option<&str> {
+        Some(&self.id)
+    }
+}
+
+/// External effects injected into the orchestrator — every method optional in TS;
+/// in Rust the trait is total but a NoopEffects implementation provides the defaults.
+/// Test suites implement only what they drive.
+#[async_trait]
+pub trait FleetEffects: Send + Sync {
+    /// Spawn a worker session, returning its sessionId.
+    /// Default (None) means "running state is driven by the test".
+    async fn spawn_worker(&self, _ctx: SpawnWorkerCtx) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// Run a check node's command: pass + outputTail for the event-stream record.
+    async fn run_check(&self, _ctx: RunCheckCtx) -> Result<CheckOutcome, String> {
+        Ok(CheckOutcome { pass: true, output_tail: String::new() })
+    }
+    /// Initialize task workspace (mandatory git init), returning the directory.
+    async fn init_workspace(&self, _task: &FleetTask) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// Workspace checkpoint commit after subtask completion.
+    async fn checkpoint_workspace(&self, _task: &FleetTask, _message: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// Leader consultation when consecutive check failures hit threshold (fire-and-forget).
+    fn consult_leader(&self, _task: &FleetTask, _subtask: &FleetSubtask) {}
+    /// Abort an in-flight worker session (A10 manual stop): terminal state flows back via
+    /// completion channels, but the subtask is already skipped so retry chains no-op naturally.
+    async fn abort_worker(&self, _subtask_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+pub struct SpawnWorkerCtx {
+    pub task: FleetTask,
+    pub subtask: FleetSubtask,
+    pub agent: Option<FleetAgent>,
+    pub upstream_artifacts: Vec<String>,
+}
+
+pub struct RunCheckCtx {
+    pub task: FleetTask,
+    pub subtask: FleetSubtask,
+}
+
+pub struct CheckOutcome {
+    pub pass: bool,
+    pub output_tail: String,
+}
+
+/// Default no-op effects — mirrors TS `{}` default.
+pub struct NoopEffects;
+
+#[async_trait]
+impl FleetEffects for NoopEffects {}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OrchestratorOptions {
+    /// Clarify cap (default 3) — plan card mandatory once reached.
+    pub max_clarify_turns: u32,
+    /// Transport-level failure retry cap (default 2).
+    pub max_retry: u32,
+    /// Per-task parallel running cap.
+    pub concurrency_per_task: Option<u32>,
+}
+
+impl Default for OrchestratorOptions {
+    fn default() -> Self {
+        Self { max_clarify_turns: 3, max_retry: 2, concurrency_per_task: None }
+    }
+}
+
+fn is_terminal_task(status: FleetTaskStatus) -> bool {
+    matches!(status, FleetTaskStatus::Done | FleetTaskStatus::Failed | FleetTaskStatus::Canceled)
+}
+
+fn is_active_subtask(status: FleetSubtaskStatus) -> bool {
+    matches!(status, FleetSubtaskStatus::Queued | FleetSubtaskStatus::Running | FleetSubtaskStatus::Rework)
+}
+
+/// How many consecutive check failures before pausing mechanical rework and consulting
+/// the Leader (new approach or evidence-based impossibility verdict). Rework itself is
+/// unbounded — consultation just stops "the same error brainlessly repeated a 3rd+ time".
+const CHECK_CONSULT_THRESHOLD: u32 = 3;
+
+const LEASE_TTL_MS: u64 = 5 * 60 * 1000;
+
+pub struct FleetOrchestrator<'a> {
+    store: &'a FleetStore,
+    effects: &'a dyn FleetEffects,
+    opts: OrchestratorOptions,
+}
+
+impl<'a> FleetOrchestrator<'a> {
+    pub fn new(store: &'a FleetStore, effects: &'a dyn FleetEffects, opts: OrchestratorOptions) -> Self {
+        Self { store, effects, opts }
+    }
+
+    pub fn create_task(&self, project_id: &str, title: &str, intake_text: &str, agent_ids: Option<Vec<String>>) -> Result<FleetTask, String> {
+        self.store.create_task(project_id, title, intake_text, agent_ids)
+    }
+
+    /// Clarify progression: first intake turn enters clarify; user answers accumulate
+    /// to the cap, then conversation stalls until a plan card emerges.
+    pub fn append_clarify_turn(&self, task_id: &str, turn: FleetClarifyTurn) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::Intake, FleetTaskStatus::Clarify])?;
+        task.clarify_log.push(turn.clone());
+        self.store.append_event(task_id, FleetEventType::ClarifyTurn, &serde_json::json!({ "role": turn.role }))?;
+        task.status = FleetTaskStatus::Clarify;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Continuation: terminal tasks (done/failed/canceled) reopen — user keeps feeding
+    /// requirements after delivery; status returns to clarify, re-running the clarify-plan loop.
+    pub fn reopen_for_continuation(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::Done, FleetTaskStatus::Failed, FleetTaskStatus::Canceled])?;
+        self.store.append_event(task_id, FleetEventType::TaskReopened, &serde_json::json!({}))?;
+        task.status = FleetTaskStatus::Clarify;
+        task.reject_reason = None;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    pub fn clarify_turn_count(&self, task_id: &str) -> Result<usize, String> {
+        let task = self.must_task(task_id)?;
+        Ok(task.clarify_log.iter().filter(|t| t.role == ClarifyRole::User).count())
+    }
+
+    pub fn clarify_capped(&self, task_id: &str) -> Result<bool, String> {
+        Ok(self.clarify_turn_count(task_id)? >= self.opts.max_clarify_turns as usize)
+    }
+
+    /// Leader proposes a plan card: structural validation failure returns issues
+    /// (task stays in clarify, issues feed back to the Leader).
+    pub fn propose_plan(&self, task_id: &str, plan: FleetPlanCard) -> Result<Result<(), Vec<PlanIssue>>, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(
+            &task,
+            &[FleetTaskStatus::Intake, FleetTaskStatus::Clarify, FleetTaskStatus::Plan, FleetTaskStatus::AwaitingPlanApproval],
+        )?;
+        // Task-level roster (§1): role validation must respect the task roster, not the global one.
+        let agents = self.store.list_agents()?;
+        let scoped = scope_agents_for_task(&agents, task.agent_ids.as_deref());
+        let known_roles: HashSet<String> = scoped.iter().map(|a| a.role.clone()).collect();
+        let issues = validate_plan_card(&plan, if known_roles.is_empty() { None } else { Some(&known_roles) });
+        if !issues.is_empty() {
+            self.store
+                .append_event(task_id, FleetEventType::PlanRejected, &serde_json::json!({ "stage": "structure", "count": issues.len() }))?;
+            return Ok(Err(issues));
+        }
+        task.understanding = Some(plan.understanding.clone());
+        task.consent = Some(plan.consent.clone());
+        task.budget = Some(plan.budget.clone());
+        task.plan = Some(plan.clone());
+        task.status = FleetTaskStatus::AwaitingPlanApproval;
+        self.store.update_task(&task)?;
+        self.store.append_event(task_id, FleetEventType::PlanProposed, &serde_json::json!({ "nodes": plan.nodes.len() }))?;
+        Ok(Ok(()))
+    }
+
+    /// Human approves plan: write subtask ledger + init workspace + enter dispatch with immediate tick.
+    pub async fn approve_plan(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::AwaitingPlanApproval])?;
+        let plan = task.plan.clone().ok_or(format!("task {task_id} has no plan"))?;
+        self.store.insert_subtasks(task_id, &plan)?;
+        self.store.append_event(task_id, FleetEventType::PlanApproved, &serde_json::json!({ "nodes": plan.nodes.len() }))?;
+        if task.workspace_dir.is_none() {
+            if let Some(dir) = self.effects.init_workspace(&task).await? {
+                task.workspace_dir = Some(dir);
+            }
+        }
+        task.status = FleetTaskStatus::Dispatch;
+        self.store.update_task(&task)?;
+        self.tick(task_id).await?;
+        Ok(task)
+    }
+
+    /// Plan rejected: back to clarify with the rejection reason fed back to the Leader.
+    pub fn reject_plan(&self, task_id: &str, reason: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::AwaitingPlanApproval])?;
+        self.store.append_event(task_id, FleetEventType::PlanRejected, &serde_json::json!({ "stage": "user", "reason": reason }))?;
+        task.status = FleetTaskStatus::Clarify;
+        task.reject_reason = Some(reason.into());
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Scheduling round: advance the DAG in dispatch/monitor — fixed-point loop.
+    /// State changes within one pass (check completes, rework cycles) keep advancing
+    /// in the next pass until quiescence or exit from dispatch/monitor.
+    /// The loop is mandatory: check nodes have no external completion callback —
+    /// single-pass scheduling would leave their downstream waiting for unblock forever.
+    pub async fn tick(&self, task_id: &str) -> Result<(), String> {
+        for _guard in 0..32 {
+            let task = self.must_task(task_id)?;
+            if task.status != FleetTaskStatus::Dispatch && task.status != FleetTaskStatus::Monitor {
+                return Ok(());
+            }
+            if !self.tick_pass(task_id).await? {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Single pass: blocked→queued→running/check execution. Returns whether anything changed.
+    async fn tick_pass(&self, task_id: &str) -> Result<bool, String> {
+        let mut changed = false;
+        let subtasks = self.store.list_subtasks(task_id)?;
+        let done_by_node: HashSet<String> =
+            subtasks.iter().filter(|s| s.status == FleetSubtaskStatus::Done).map(|s| s.node_id.clone()).collect();
+
+        for st in &subtasks {
+            if st.status == FleetSubtaskStatus::Blocked && st.deps.iter().all(|d| done_by_node.contains(d)) {
+                let mut updated = st.clone();
+                updated.status = FleetSubtaskStatus::Queued;
+                self.store.update_subtask(&updated)?;
+                changed = true;
+            }
+        }
+
+        let task = self.must_task(task_id)?;
+        let cap = task
+            .budget
+            .as_ref()
+            .and_then(|b| b.concurrency_cap)
+            .or(self.opts.concurrency_per_task)
+            .unwrap_or(u32::MAX);
+        let mut running = subtasks.iter().filter(|s| s.status == FleetSubtaskStatus::Running).count() as u32;
+        for st in self.store.list_subtasks(task_id)? {
+            if (st.status != FleetSubtaskStatus::Queued && st.status != FleetSubtaskStatus::Rework) || running >= cap {
+                continue;
+            }
+            // Rework nodes obey the same dependency constraint: they must not start in parallel
+            // before upstream redo completes (or downstream builds on stale upstream artifacts —
+            // the farce of check re-running on fresh data while report consumed the old version).
+            if !st.deps.iter().all(|d| done_by_node.contains(d)) {
+                continue;
+            }
+            if st.kind == FleetSubtaskKind::Check {
+                self.run_check_node(&task, &st).await?;
+                changed = true;
+                continue;
+            }
+            let agent = self.store.get_agent_by_role(&st.role)?;
+            let mut started = st.clone();
+            started.status = FleetSubtaskStatus::Running;
+            started.started_at = Some(now_ms());
+            self.store.update_subtask(&started)?;
+            self.store.acquire_lease(&st.id, LEASE_TTL_MS)?;
+            let upstream = self.upstream_artifacts_for(&task.id, &st)?;
+            let ctx = SpawnWorkerCtx { task: task.clone(), subtask: started.clone(), agent, upstream_artifacts: upstream };
+            if let Some(session_id) = self.effects.spawn_worker(ctx).await? {
+                let mut with_session = started.clone();
+                with_session.session_id = Some(session_id);
+                self.store.update_subtask(&with_session)?;
+                self.store.increment_agent_stat(&st.role, "tasks")?;
+            }
+            running += 1;
+            changed = true;
+        }
+
+        if task.status == FleetTaskStatus::Dispatch {
+            let mut updated = task.clone();
+            updated.status = FleetTaskStatus::Monitor;
+            self.store.update_task(&updated)?;
+            changed = true;
+        }
+        let latest = self.store.list_subtasks(task_id)?;
+        // Completion criterion: all nodes terminal (done or skipped) → enter review.
+        // skipped is the user's manual-stop discretion — user-cut scope must not hang
+        // the task in monitor forever: surviving deliverables must reach review closure.
+        // (T3 field lesson: the old all-done-only criterion never terminated after stop cascades.)
+        if !latest.is_empty() && latest.iter().all(|s| s.status == FleetSubtaskStatus::Done || s.status == FleetSubtaskStatus::Skipped) {
+            let mut updated = self.must_task(task_id)?;
+            updated.status = FleetTaskStatus::Review;
+            self.store.update_task(&updated)?;
+        } else if latest.iter().any(|s| s.status == FleetSubtaskStatus::Failed) {
+            let any_active = latest.iter().any(|s| is_active_subtask(s.status) || s.status == FleetSubtaskStatus::Blocked);
+            if !any_active {
+                let mut updated = self.must_task(task_id)?;
+                updated.status = FleetTaskStatus::Failed;
+                updated.reject_reason = Some("存在失败子任务且无在途节点".into());
+                self.store.update_task(&updated)?;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Check node: machine verification. Pass → done; fail → verified upstream dep nodes
+    /// cycle back to rework (done downstream cascades back to blocked), the check node itself
+    /// returns to blocked awaiting upstream redo; no upstream to rework → check node failed.
+    async fn run_check_node(&self, task: &FleetTask, st: &FleetSubtask) -> Result<(), String> {
+        let mut running = st.clone();
+        running.status = FleetSubtaskStatus::Running;
+        running.started_at = Some(now_ms());
+        self.store.update_subtask(&running)?;
+
+        let outcome = self.effects.run_check(RunCheckCtx { task: task.clone(), subtask: st.clone() }).await?;
+        let tail_slice: String = outcome.output_tail.chars().rev().take(500).collect::<String>().chars().rev().collect();
+        self.store.append_event(
+            &task.id,
+            FleetEventType::CheckRun,
+            &serde_json::json!({
+                "subtaskId": st.id,
+                "command": st.check_command,
+                "pass": outcome.pass,
+                "outputTail": if tail_slice.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(tail_slice) },
+            }),
+        )?;
+        if outcome.pass {
+            let mut done = st.clone();
+            done.status = FleetSubtaskStatus::Done;
+            done.result_summary = Some("check 通过".into());
+            self.store.update_subtask(&done)?;
+            return Ok(());
+        }
+
+        let tail200: String = outcome.output_tail.chars().rev().take(200).collect::<String>().chars().rev().collect();
+        let reason = format!(
+            "check 失败：{}{}",
+            st.check_command.clone().unwrap_or_default(),
+            if tail200.is_empty() { String::new() } else { format!(" — {tail200}") }
+        );
+        // Rework is unbounded: failure means keep cycling. The only discipline is that the same
+        // failure must not brainlessly repeat — at threshold, pause mechanical rework and consult
+        // the Leader (concrete new approach, or evidence-based impossibility verdict).
+        let failures = self.consecutive_check_failures(&task.id, &st.id)?;
+        if failures >= CHECK_CONSULT_THRESHOLD {
+            let mut consulting = st.clone();
+            consulting.status = FleetSubtaskStatus::Consulting;
+            consulting.result_summary = Some(format!("连续 {failures} 次校验失败，等待会诊裁决"));
+            self.store.update_subtask(&consulting)?;
+            self.store.append_event(&task.id, FleetEventType::LeaderConsult, &serde_json::json!({ "subtaskId": st.id, "failures": failures }))?;
+            self.effects.consult_leader(task, st);
+            return Ok(());
+        }
+        self.rework_check_upstream(task, st, &reason)?;
+        Ok(())
+    }
+
+    /// Consecutive failures of the same check node since last pass / last consult (inclusive).
+    /// The event ledger is permanent — rhythm survives restarts.
+    fn consecutive_check_failures(&self, task_id: &str, subtask_id: &str) -> Result<u32, String> {
+        let events = self.store.list_events(task_id)?;
+        let mut count = 0u32;
+        for e in events.iter().rev() {
+            let sid = e.payload.get("subtaskId").and_then(|v| v.as_str());
+            if e.event_type == FleetEventType::LeaderConsult && sid == Some(subtask_id) {
+                break;
+            }
+            if e.event_type != FleetEventType::CheckRun || sid != Some(subtask_id) {
+                continue;
+            }
+            if e.payload.get("pass").and_then(|v| v.as_bool()).unwrap_or(false) {
+                break;
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// Check failure rework: verified upstream done nodes cycle to rework (unbounded), check returns
+    /// to blocked awaiting rerun, downstream done cascades to blocked. No upstream to rework is the
+    /// real dead end — check node failed.
+    fn rework_check_upstream(&self, task: &FleetTask, st: &FleetSubtask, reason: &str) -> Result<(), String> {
+        let subtasks = self.store.list_subtasks(&task.id)?;
+        let mut reworked_any = false;
+        for dep_node_id in &st.deps {
+            let Some(dep) = subtasks.iter().find(|s| &s.node_id == dep_node_id) else { continue };
+            if dep.status != FleetSubtaskStatus::Done {
+                continue;
+            }
+            // Check nodes have no "redo" of their own — they rerun automatically after upstream
+            // rework; naming them just burns in-flight nodes for nothing.
+            if dep.kind == FleetSubtaskKind::Check {
+                continue;
+            }
+            let count = dep.rework_count + 1;
+            reworked_any = true;
+            let mut updated = dep.clone();
+            updated.status = FleetSubtaskStatus::Rework;
+            updated.rework_count = count;
+            updated.result_summary = Some(format!("返工原因：{reason}"));
+            self.store.update_subtask(&updated)?;
+            self.store.append_event(
+                &task.id,
+                FleetEventType::SubtaskRework,
+                &serde_json::json!({ "subtaskId": dep.id, "reason": reason, "count": count }),
+            )?;
+        }
+        if !reworked_any {
+            let mut failed = st.clone();
+            failed.status = FleetSubtaskStatus::Failed;
+            failed.result_summary = Some(format!("{reason}（无上游可返工）"));
+            self.store.update_subtask(&failed)?;
+            return Ok(());
+        }
+        // Self back to blocked: unblocks for rerun once upstream redo completes.
+        let mut blocked = st.clone();
+        blocked.status = FleetSubtaskStatus::Blocked;
+        let summary: String = reason.chars().take(300).collect();
+        blocked.result_summary = Some(summary);
+        self.store.update_subtask(&blocked)?;
+        // Downstream done cascades to blocked (reworked upstream conclusions voided, downstream equally void).
+        let rest = self.store.list_subtasks(&task.id)?;
+        for s in &rest {
+            if s.status != FleetSubtaskStatus::Done {
+                continue;
+            }
+            let deps_reworked = s.deps.iter().any(|d| rest.iter().any(|x| &x.node_id == d && x.status == FleetSubtaskStatus::Rework));
+            if deps_reworked {
+                let mut updated = s.clone();
+                updated.status = FleetSubtaskStatus::Blocked;
+                self.store.update_subtask(&updated)?;
+            }
+        }
+        self.mark_stale_downstream(task)?;
+        Ok(())
+    }
+
+    /// A4 in-flight warning: when upstream cycles to rework, downstream nodes still running on
+    /// stale artifact snapshots don't stop immediately — the check re-verifies on fresh artifacts
+    /// after they finish, but "input voided" must leave a trace, or the kanban can't show that
+    /// this node's current output builds on expired data.
+    fn mark_stale_downstream(&self, task: &FleetTask) -> Result<(), String> {
+        let rest = self.store.list_subtasks(&task.id)?;
+        let invalidated: HashSet<&str> = rest
+            .iter()
+            .filter(|x| x.status == FleetSubtaskStatus::Rework || x.status == FleetSubtaskStatus::Blocked)
+            .map(|x| x.node_id.as_str())
+            .collect();
+        if invalidated.is_empty() {
+            return Ok(());
+        }
+        for s in &rest {
+            if s.status != FleetSubtaskStatus::Running {
+                continue;
+            }
+            let stale_deps: Vec<&String> = s.deps.iter().filter(|d| invalidated.contains(d.as_str())).collect();
+            if !stale_deps.is_empty() {
+                self.store.append_event(
+                    &task.id,
+                    FleetEventType::DownstreamStale,
+                    &serde_json::json!({ "subtaskId": s.id, "staleDeps": stale_deps }),
+                )?;
+                let mut updated = s.clone();
+                updated.result_summary = Some("上游已返工，当前在途成果基于旧产物（完工后将以新版复验）".into());
+                self.store.update_subtask(&updated)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Consultation verdict "rework with new approach": the Leader's new instructions become
+    /// the rework reason cycling check upstream, then scheduling continues.
+    pub async fn apply_consult_rework(&self, task_id: &str, check_node_id: &str, instructions: &str) -> Result<(), String> {
+        let task = self.must_task(task_id)?;
+        let Some(st) = self.store.list_subtasks(task_id)?.into_iter().find(|s| s.node_id == check_node_id) else { return Ok(()) };
+        if st.kind != FleetSubtaskKind::Check {
+            return Ok(());
+        }
+        self.rework_check_upstream(&task, &st, &format!("会诊新思路：{instructions}"))?;
+        self.tick(task_id).await
+    }
+
+    /// Leader evidence verdict: goal objectively unachievable. The sole exit from unbounded
+    /// rework — failure means keep reworking forever, unless concrete evidence supports
+    /// "truly impossible". Evidence enters the event stream and rejectReason.
+    pub fn fail_task_impossible(&self, task_id: &str, evidence: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        if is_terminal_task(task.status) {
+            return Ok(task);
+        }
+        self.store.append_event(task_id, FleetEventType::TaskImpossible, &serde_json::json!({ "evidence": evidence }))?;
+        task.status = FleetTaskStatus::Failed;
+        let short: String = evidence.chars().take(300).collect();
+        task.reject_reason = Some(format!("会诊判定无法实现：{short}"));
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Worker delivery: record artifacts + checkpoint + mark done + schedule another round.
+    pub async fn complete_subtask(
+        &self,
+        subtask_id: &str,
+        result_summary: &str,
+        artifacts: &[(String, FleetArtifactKind, Option<String>)],
+    ) -> Result<(), String> {
+        let st = self.must_subtask(subtask_id)?;
+        if st.status != FleetSubtaskStatus::Running && st.status != FleetSubtaskStatus::Rework {
+            return Err(format!("subtask {} not active ({:?})", subtask_id, st.status));
+        }
+        for (path, kind, summary) in artifacts {
+            self.store.add_artifact(&st.task_id, subtask_id, path, *kind, summary.clone())?;
+        }
+        let mut done = st.clone();
+        done.status = FleetSubtaskStatus::Done;
+        done.result_summary = Some(result_summary.into());
+        self.store.update_subtask(&done)?;
+        self.store.increment_agent_stat(&st.role, "succeeded")?;
+        self.store.release_lease(subtask_id)?;
+        let task = self.must_task(&st.task_id)?;
+        self.effects.checkpoint_workspace(&task, &format!("fleet: {} - {}", st.role, st.title)).await?;
+        self.tick(&st.task_id).await
+    }
+
+    /// Transport-level failure (model unreachable / process crash): requeue within retryCount; failed beyond.
+    pub async fn fail_subtask(&self, subtask_id: &str, error: &str) -> Result<(), String> {
+        let st = self.must_subtask(subtask_id)?;
+        if !is_active_subtask(st.status) {
+            return Ok(());
+        }
+        self.store.release_lease(subtask_id)?;
+        if st.retry_count < self.opts.max_retry {
+            let mut retried = st.clone();
+            retried.status = FleetSubtaskStatus::Queued;
+            retried.retry_count = st.retry_count + 1;
+            retried.result_summary = Some(format!("重试({})：{error}", st.retry_count + 1));
+            self.store.update_subtask(&retried)?;
+            self.store.append_event(
+                &st.task_id,
+                FleetEventType::SubtaskRetry,
+                &serde_json::json!({ "subtaskId": subtask_id, "error": error, "count": st.retry_count + 1 }),
+            )?;
+        } else {
+            let mut failed = st.clone();
+            failed.status = FleetSubtaskStatus::Failed;
+            failed.result_summary = Some(error.into());
+            self.store.update_subtask(&failed)?;
+            self.store.append_event(&st.task_id, FleetEventType::SubtaskFailed, &serde_json::json!({ "subtaskId": subtask_id, "error": error }))?;
+        }
+        self.tick(&st.task_id).await
+    }
+
+    /// Leader review approval: review → done, direct delivery. The review state itself already
+    /// implies all check nodes passed (no node unfinished reaching review); signing authority
+    /// was granted at plan approval — no second human question.
+    pub fn review_approve(&self, task_id: &str, report: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::Review])?;
+        self.store.append_event(task_id, FleetEventType::ReviewApproved, &serde_json::json!({ "report": report }))?;
+        self.store.append_event(task_id, FleetEventType::TaskDone, &serde_json::json!({ "auto": true }))?;
+        task.status = FleetTaskStatus::Done;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Human confirms delivery: awaiting-deliverable-approval → done.
+    pub fn deliver(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::AwaitingDeliverableApproval])?;
+        self.store.append_event(task_id, FleetEventType::TaskDone, &serde_json::json!({}))?;
+        task.status = FleetTaskStatus::Done;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Review rejection: named nodes rework (rework→queued, reason injected into resultSummary).
+    /// Rework unbounded — failure means keep reworking; abandonment only via the Leader's
+    /// evidence verdict (fail_task_impossible).
+    pub async fn review_reject(&self, task_id: &str, rework_node_ids: &[String], reason: &str) -> Result<FleetTask, String> {
+        let task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::Review])?;
+        let subtasks = self.store.list_subtasks(task_id)?;
+        for node_id in rework_node_ids {
+            let Some(st) = subtasks.iter().find(|s| &s.node_id == node_id) else { continue };
+            if st.status != FleetSubtaskStatus::Done {
+                continue;
+            }
+            // Check nodes have no redo — they rerun automatically after upstream rework; skip them.
+            if st.kind == FleetSubtaskKind::Check {
+                continue;
+            }
+            let count = st.rework_count + 1;
+            let mut updated = st.clone();
+            updated.status = FleetSubtaskStatus::Rework;
+            updated.rework_count = count;
+            updated.result_summary = Some(format!("返工原因：{reason}"));
+            self.store.update_subtask(&updated)?;
+            self.store.append_event(task_id, FleetEventType::SubtaskRework, &serde_json::json!({ "subtaskId": st.id, "reason": reason, "count": count }))?;
+        }
+        let rest = self.store.list_subtasks(task_id)?;
+        for st in &rest {
+            if st.status != FleetSubtaskStatus::Done {
+                continue;
+            }
+            let deps_reworked = st.deps.iter().any(|d| rest.iter().any(|s| &s.node_id == d && s.status == FleetSubtaskStatus::Rework));
+            if deps_reworked {
+                let mut updated = st.clone();
+                updated.status = FleetSubtaskStatus::Blocked;
+                self.store.update_subtask(&updated)?;
+            }
+        }
+        self.mark_stale_downstream(&task)?;
+        let mut next = task.clone();
+        next.status = FleetTaskStatus::Dispatch;
+        self.store.update_task(&next)?;
+        self.tick(task_id).await?;
+        Ok(next)
+    }
+
+    /// A10 manual stop of a single subtask: mark skipped and cascade-skip downstream nodes
+    /// that depend on it and thus can never start. Order matters: mark skipped first, then
+    /// abort — abort's terminal backflow goes through fail_subtask which no-ops on skipped
+    /// (non-active); reversed, the retry chain would requeue the node. Done downstream does
+    /// not cascade (results already exist); non-terminal downstream skips recursively.
+    pub async fn skip_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {
+        let _task = self.must_task(task_id)?;
+        let st = self.must_subtask(subtask_id)?;
+        let active = |s: FleetSubtaskStatus| {
+            matches!(s, FleetSubtaskStatus::Queued | FleetSubtaskStatus::Blocked | FleetSubtaskStatus::Running | FleetSubtaskStatus::Rework)
+        };
+        if !active(st.status) {
+            return Ok(());
+        }
+        let mut skipped = st.clone();
+        skipped.status = FleetSubtaskStatus::Skipped;
+        skipped.result_summary = Some("人工中止".into());
+        self.store.update_subtask(&skipped)?;
+        self.store.release_lease(subtask_id)?;
+        self.store.append_event(task_id, FleetEventType::SubtaskSkipped, &serde_json::json!({ "subtaskId": subtask_id }))?;
+        if st.status == FleetSubtaskStatus::Running {
+            self.effects.abort_worker(subtask_id).await.ok();
+        }
+        let mut skipped_node_ids: HashSet<String> = [st.node_id.clone()].into_iter().collect();
+        loop {
+            let mut cascaded = false;
+            for s in self.store.list_subtasks(task_id)? {
+                if !active(s.status) || !s.deps.iter().any(|d| skipped_node_ids.contains(d)) {
+                    continue;
+                }
+                let mut cs = s.clone();
+                cs.status = FleetSubtaskStatus::Skipped;
+                cs.result_summary = Some("上游被中止，级联跳过".into());
+                self.store.update_subtask(&cs)?;
+                self.store.release_lease(&s.id)?;
+                self.store.append_event(
+                    task_id,
+                    FleetEventType::SubtaskSkipped,
+                    &serde_json::json!({ "subtaskId": s.id, "cascadeFrom": st.node_id }),
+                )?;
+                if s.status == FleetSubtaskStatus::Running {
+                    self.effects.abort_worker(&s.id).await.ok();
+                }
+                skipped_node_ids.insert(s.node_id.clone());
+                cascaded = true;
+            }
+            if !cascaded {
+                break;
+            }
+        }
+        self.tick(task_id).await
+    }
+
+    pub fn pause_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        if is_terminal_task(task.status) {
+            return Err(format!("task {} is {:?}", task_id, task.status));
+        }
+        task.status = FleetTaskStatus::Paused;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    pub fn resume_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        assert_status(&task, &[FleetTaskStatus::Paused])?;
+        task.status = FleetTaskStatus::Dispatch;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    pub fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        let mut task = self.must_task(task_id)?;
+        if task.status == FleetTaskStatus::Done || task.status == FleetTaskStatus::Failed {
+            return Err(format!("task {task_id} already terminal"));
+        }
+        for st in self.store.list_subtasks(task_id)? {
+            self.store.release_lease(&st.id)?;
+        }
+        task.status = FleetTaskStatus::Canceled;
+        self.store.update_task(&task)?;
+        Ok(task)
+    }
+
+    /// Crash recovery: in dispatch/monitor, running subtasks with expired leases recycle
+    /// to queued (docs/fleet-plan.md §10). Consulting nodes return to blocked — restart
+    /// interrupted in-flight consultations; rerun check failure counts live permanently
+    /// in the event ledger, naturally resuming the mechanical-rework→consult rhythm.
+    pub async fn recover(&self) -> Result<Vec<String>, String> {
+        let mut recovered = Vec::new();
+        for task in self.store.list_all_tasks()? {
+            if task.status != FleetTaskStatus::Dispatch && task.status != FleetTaskStatus::Monitor {
+                continue;
+            }
+            for st in self.store.list_subtasks(&task.id)? {
+                if st.status == FleetSubtaskStatus::Consulting {
+                    let mut updated = st.clone();
+                    updated.status = FleetSubtaskStatus::Blocked;
+                    updated.result_summary = Some("会诊被重启打断，重新排队校验".into());
+                    self.store.update_subtask(&updated)?;
+                }
+            }
+        }
+        for subtask_id in self.store.expired_leases()? {
+            let Some(st) = self.store.get_subtask(&subtask_id)? else {
+                self.store.release_lease(&subtask_id)?;
+                continue;
+            };
+            if st.status != FleetSubtaskStatus::Running {
+                self.store.release_lease(&subtask_id)?;
+                continue;
+            }
+            let mut updated = st.clone();
+            updated.status = FleetSubtaskStatus::Queued;
+            updated.result_summary = Some("进程失联，重新排队".into());
+            self.store.update_subtask(&updated)?;
+            self.store.release_lease(&subtask_id)?;
+            self.store.append_event(&st.task_id, FleetEventType::WorkerRecovered, &serde_json::json!({ "subtaskId": subtask_id, "reason": "lease-expired" }))?;
+            recovered.push(subtask_id);
+        }
+        // Recovery closure: one extra scheduling round per in-flight task — nodes requeued
+        // by lease recycling need re-dispatch; fully-terminal tasks stuck in monitor (T3 field:
+        // surviving nodes long done after stop cascades) need the completion criterion flipping
+        // to review. tick is a fixed-point loop — naturally no-op for tasks needing nothing.
+        for task in self.store.list_all_tasks()? {
+            if task.status != FleetTaskStatus::Dispatch && task.status != FleetTaskStatus::Monitor {
+                continue;
+            }
+            self.tick(&task.id).await?;
+        }
+        Ok(recovered)
+    }
+
+    pub fn layers_for(&self, task_id: &str) -> Result<Vec<Vec<FleetDagNode>>, String> {
+        let task = self.must_task(task_id)?;
+        let Some(plan) = &task.plan else { return Ok(vec![]) };
+        Ok(topo_layers(&plan.nodes))
+    }
+
+    /// Upstream artifact injection: artifact paths registered by dependency nodes
+    /// (the physical transfer surface of data dependencies).
+    fn upstream_artifacts_for(&self, task_id: &str, st: &FleetSubtask) -> Result<Vec<String>, String> {
+        if st.deps.is_empty() {
+            return Ok(vec![]);
+        }
+        let subtasks = self.store.list_subtasks(task_id)?;
+        let dep_ids: HashSet<&str> = st
+            .deps
+            .iter()
+            .filter_map(|d| subtasks.iter().find(|s| &s.node_id == d).map(|s| s.id.as_str()))
+            .collect();
+        let artifacts = self.store.list_artifacts(task_id)?;
+        Ok(artifacts.into_iter().filter(|a| dep_ids.contains(a.subtask_id.as_str())).map(|a| a.path).collect())
+    }
+
+    fn must_task(&self, id: &str) -> Result<FleetTask, String> {
+        self.store.get_task(id)?.ok_or(format!("fleet task not found: {id}"))
+    }
+
+    fn must_subtask(&self, id: &str) -> Result<FleetSubtask, String> {
+        self.store.get_subtask(id)?.ok_or(format!("fleet subtask not found: {id}"))
+    }
+}
+
+fn assert_status(task: &FleetTask, allowed: &[FleetTaskStatus]) -> Result<(), String> {
+    if !allowed.contains(&task.status) {
+        return Err(format!(
+            "task {} in {:?}, expected {}",
+            task.id,
+            task.status,
+            allowed.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join("/")
+        ));
+    }
+    Ok(())
+}

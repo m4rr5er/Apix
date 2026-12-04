@@ -1,0 +1,490 @@
+// atoms — jotai state layer, one file per domain grouping convention.
+import { atom } from "jotai";
+import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
+
+export type PageId = "sessions" | "fleet" | "agents" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
+
+export const pageAtom = atom<PageId>("sessions");
+
+/// Settings is a modal overlay, not a page — the sidebar gear toggles this.
+export const settingsOpenAtom = atom(false);
+
+// Transient global toast (e.g. "设置更新已保存") — ToastHost in App.tsx renders
+// and auto-dismisses it; null means idle.
+export const toastAtom = atom<string | null>(null);
+
+// ---- projects ----
+
+export const projectsAtom = atom<Project[]>([]);
+export const projectsLoadingAtom = atom(false);
+
+export const loadProjectsAtom = atom(null, async (_get, set) => {
+  set(projectsLoadingAtom, true);
+  try {
+    const list = await bridge.projectsList();
+    set(projectsAtom, list);
+  } finally {
+    set(projectsLoadingAtom, false);
+  }
+});
+
+export const activeProjectIdAtom = atom<string | null>(null);
+
+// ---- settings ----
+// Shell-level so the sidebar tree (default-workspace grouping) and session
+// creation both read the same source of truth as the settings page writes.
+
+export const settingsAtom = atom<AppSettings | null>(null);
+
+export const loadSettingsAtom = atom(null, async (_get, set) => {
+  try {
+    set(settingsAtom, await bridge.settingsGet());
+  } catch {
+    // settings read failure leaves null — pages render their own error states
+  }
+});
+
+export const updateSettingsAtom = atom(null, async (get, set, patch: Partial<AppSettings>) => {
+  const cur = get(settingsAtom);
+  if (!cur) return;
+  const next = { ...cur, ...patch };
+  set(settingsAtom, next);
+  await bridge.settingsSet(next);
+});
+
+// ---- sessions ----
+
+export const sessionsAtom = atom<ScannedSession[]>([]);
+export const sessionsLoadingAtom = atom(false);
+export const sessionsErrorAtom = atom<string | null>(null);
+
+export const loadSessionsAtom = atom(null, async (get, set) => {
+  set(sessionsLoadingAtom, true);
+  set(sessionsErrorAtom, null);
+  try {
+    const list = await bridge.sessionsScan();
+    // Most recently active first.
+    set(sessionsAtom, [...list].sort((a, b) => b.modified_ms - a.modified_ms));
+    // scan is truth — renames persisted in the store must flow back into the
+    // view snapshots (tab strip + open view), or a rename done anywhere but
+    // the propagation path leaves the UI showing stale titles forever
+    const truth = new Map<string, string | undefined>();
+    for (const item of list) {
+      truth.set(item.id, item.custom_title);
+      if (item.path) truth.set(item.path, item.custom_title);
+    }
+    const syncTitle = <T extends ScannedSession>(obj: T): T => {
+      const t = truth.get(obj.id) ?? (obj.path ? truth.get(obj.path) : undefined);
+      return t !== undefined && t !== obj.custom_title ? { ...obj, custom_title: t } : obj;
+    };
+    set(openTabsAtom, (prev) => prev.map(syncTitle));
+    const active = get(openSessionAtom);
+    if (active && active.path) set(openSessionAtom, syncTitle(active));
+  } catch (e) {
+    set(sessionsErrorAtom, String(e));
+  } finally {
+    set(sessionsLoadingAtom, false);
+  }
+});
+
+// ---- session detail ----
+
+export interface TimelineEntry {
+  key: number;
+  role: "user" | "assistant" | "error" | "thinking" | "tool";
+  text: string;
+  streaming?: boolean;
+  /// pi tree-entry id — the revert/fork/delete anchor. present on history-
+  /// scanned messages; absent on freshly-sent ones (resolved by text match).
+  entryId?: string;
+  /// ISO write time — the bubble timestamp. history rows carry the file's
+  /// own; freshly-sent rows stamp at send time.
+  ts?: string;
+  /// turn provenance — which model spoke and what the turn cost in time.
+  /// only live-completed turns carry it; history backfill has no clock.
+  meta?: { model?: string; level?: string; durationMs?: number; thinkingMs?: number; endedAt?: number };
+  /// thinking-row clock: stamped at birth, settled into thinkMs at finalize —
+  /// live turns carry real durations; history rows simply don't (the jsonl
+  /// keeps no per-part clock, and approximate numbers are worse than none)
+  thinkStartMs?: number;
+  thinkMs?: number;
+  tool?: {
+    id: string;
+    name: string;
+    summary: string;
+    /// Tool arguments (long strings capped at 8000 chars) — semantic verbs and
+    /// inline diffs are reconstructed from these, not from the summary string.
+    args?: Record<string, unknown>;
+    result_text?: string;
+    is_error: boolean;
+    duration_ms?: number;
+    /// local birth clock — the end event settles duration_ms from it when
+    /// the payload carries none; never survives into display
+    startMs?: number;
+    /// true while tool_execution_end has not arrived — drives the running state.
+    running?: boolean;
+  };
+}
+
+/// The session open in the detail view; null = list view.
+export const openSessionAtom = atom<ScannedSession | null>(null);
+
+// ---- sidebar chrome: width + collapse, localStorage-persisted ---------------
+// same write-through pattern as apix-tab-colors: read once at module init,
+// persist inside the write atom so every mutation path saves automatically.
+export const SIDEBAR_W_MIN = 160;
+export const SIDEBAR_W_MAX = 420;
+export const SIDEBAR_W_DEFAULT = 208;
+
+const sidebarWidthBase = atom<number>((() => {
+  try {
+    const v = Number(localStorage.getItem("apix.sidebarWidth"));
+    return Number.isFinite(v) && v >= SIDEBAR_W_MIN && v <= SIDEBAR_W_MAX ? v : SIDEBAR_W_DEFAULT;
+  } catch {
+    return SIDEBAR_W_DEFAULT;
+  }
+})());
+export const sidebarWidthAtom = atom(
+  (get) => get(sidebarWidthBase),
+  (_get, set, w: number) => {
+    const clamped = Math.round(Math.min(SIDEBAR_W_MAX, Math.max(SIDEBAR_W_MIN, w)));
+    set(sidebarWidthBase, clamped);
+    try {
+      localStorage.setItem("apix.sidebarWidth", String(clamped));
+    } catch {
+      /* private mode — cosmetic state, fine to lose */
+    }
+  },
+);
+
+const sidebarCollapsedBase = atom<boolean>((() => {
+  try {
+    return localStorage.getItem("apix.sidebarCollapsed") === "1";
+  } catch {
+    return false;
+  }
+})());
+export const sidebarCollapsedAtom = atom(
+  (get) => get(sidebarCollapsedBase),
+  (_get, set, v: boolean) => {
+    set(sidebarCollapsedBase, v);
+    try {
+      localStorage.setItem("apix.sidebarCollapsed", v ? "1" : "0");
+    } catch {
+      /* same */
+    }
+  },
+);
+
+// ---- session tabs — multiple sessions open at once, the strip is the switcher ----
+// openSessionAtom stays the ACTIVE session (consumers unchanged); the tab list
+// is additive state. Opening a session always goes through openSessionInTabsAtom
+// so the strip never misses a session.
+
+export const openTabsAtom = atom<ScannedSession[]>([]);
+
+/// Open a session: add to the tab strip if new, then activate. Dedup by id —
+/// clicking a session already open just switches to its tab.
+export const openSessionInTabsAtom = atom(null, (_get, set, session: ScannedSession | null) => {
+  if (!session) {
+    set(openSessionAtom, null);
+    return;
+  }
+  set(openTabsAtom, (prev) => (prev.some((t) => t.id === session.id) ? prev : [...prev, session]));
+  set(openSessionAtom, session);
+});
+
+/// Merge a patch into the open session object AND its tab-strip entry —
+/// the two must never diverge (title changes, identity adoption).
+export const patchOpenSessionAtom = atom(null, (get, set, patch: Partial<ScannedSession>) => {
+  const active = get(openSessionAtom);
+  if (!active) return;
+  const next = { ...active, ...patch };
+  set(openSessionAtom, next);
+  set(openTabsAtom, (prev) => prev.map((t) => (t.id === active.id ? { ...t, ...patch } : t)));
+});
+
+/// Push a rename into every view snapshot — the tab strip AND the open view,
+/// matched by id or path because identity in this system is plural. rename is
+/// a write, and writes must reach every reader or the UI shows three different
+/// truths for one session
+export const propagateSessionRenameAtom = atom(null, (get, set, sessionId: string, path: string, title: string) => {
+  const hit = (t: ScannedSession) => t.id === sessionId || (!!path && t.path === path);
+  set(openTabsAtom, (prev) => prev.map((t) => (hit(t) ? { ...t, custom_title: title } : t)));
+  const active = get(openSessionAtom);
+  if (active && hit(active)) set(openSessionAtom, { ...active, custom_title: title });
+});
+
+/// Close a tab: remove from the strip. Closing the active tab drops to the list
+/// view (honest — no neighbor guessing); closing a background tab keeps the
+/// active session untouched.
+/// Per-tab tint chosen from the strip's right-click palette. Keyed by session
+/// id, localStorage-backed — the operator's color arrangement survives restarts.
+export const tabColorsAtom = atom(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem("apix-tab-colors") ?? "{}") as Record<string, string>;
+    } catch {
+      return {} as Record<string, string>;
+    }
+  })(),
+);
+/// write-through persistence — the read atom stays dumb, all mutations funnel here
+const baseTabColorsAtom = tabColorsAtom;
+export const tabColorsPersistAtom = atom(
+  (get) => get(baseTabColorsAtom),
+  (get, set, update: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>)) => {
+    const next = typeof update === "function" ? update(get(baseTabColorsAtom)) : update;
+    set(baseTabColorsAtom, next);
+    try {
+      localStorage.setItem("apix-tab-colors", JSON.stringify(next));
+    } catch {
+      /* private mode — colors are a nicety, not data */
+    }
+  },
+);
+
+/// Explicitly closing the last tab must not respawn a draft — the operator
+/// asked for quiet. The brand click clears this and mints on demand.
+export const autoHomeSuppressedAtom = atom(false);
+
+export const closeSessionTabAtom = atom(null, (get, set, sessionId: string) => {
+  const tabs = get(openTabsAtom);
+  // identity is plural in this system — the scan id, the adopted pi uuid, and
+  // the file path all mean the same session to the operator. match them all
+  // or deletion closes nothing when the identities diverged mid-adoption
+  const hit = (t: ScannedSession) => t.id === sessionId || t.path === sessionId;
+  const index = tabs.findIndex(hit);
+  const next = tabs.filter((t) => !hit(t));
+  set(openTabsAtom, next);
+  const active = get(openSessionAtom);
+  if (active && hit(active)) {
+    // left neighbor first (spatial continuity — the strip collapses leftward),
+    // right neighbor when closing the leftmost; nothing when the strip empties
+    const neighbor = next[Math.min(Math.max(index - 1, 0), next.length - 1)] ?? null;
+    set(openSessionAtom, neighbor);
+    if (!neighbor) set(autoHomeSuppressedAtom, true);
+  }
+});
+
+// ---- sidebar workspace tree ----
+
+/// Collapsed project ids — absence means expanded (default open).
+export const collapsedProjectsAtom = atom<Record<string, boolean>>({});
+
+/// New-session draft shared by the sidebar tree and the sessions dashboard:
+/// a virtual session object — empty path signals the detail page to spawn fresh.
+export const createDraftSessionAtom = atom(null, (_get, set, projectPath: string) => {
+  const draft: ScannedSession = {
+    id: crypto.randomUUID(),
+    path: "",
+    cwd: projectPath,
+    created_ms: Date.now(),
+    modified_ms: Date.now(),
+    size_bytes: 0,
+    has_header: false,
+    virgin: true,
+  };
+  set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
+  set(openSessionAtom, draft);
+  set(pageAtom, "sessions");
+});
+
+/// The single new-session entry — sidebar brand click and the session host's
+/// auto-home both funnel through here. cwd resolution order: sidebar's active
+/// project → default workspace (the catch-all) → first project as last resort.
+/// Re-rolling the draft backdrop bumps this — NewChatBackdrop re-rolls its
+/// variant off it (only one draft tab exists at a time, so a global epoch is safe).
+export const backdropEpochAtom = atom(0);
+
+export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
+  set(autoHomeSuppressedAtom, false);
+  // dedupe: an existing virtual draft IS the new-session surface — reuse it
+  // and just re-roll the backdrop instead of piling up identical tabs.
+  const existing = get(openTabsAtom).find((t) => t.virgin === true || !t.path);
+  if (existing) {
+    set(openSessionAtom, existing);
+    set(pageAtom, "sessions");
+    // no backdrop re-roll here — the user reads the reshuffle as a flicker
+    // bug, and they are right: reuse should be invisible, not a lottery
+    return;
+  }
+  const projects = get(projectsAtom);
+  const activeProjectId = get(activeProjectIdAtom);
+  const settings = get(settingsAtom);
+  const project =
+    projects.find((p) => p.id === activeProjectId) ??
+    projects.find((p) => p.id === (settings?.default_workspace_id ?? "builtin-chat")) ??
+    projects[0];
+  if (!project) return;
+  set(createDraftSessionAtom, project.path);
+});
+
+/// Home is the start surface: reuse an existing draft tab when one is open
+/// (never pile up virtual drafts), otherwise mint a fresh one. The session
+/// host calls this whenever it renders with no session open — the list page
+/// is dead, the new-session surface IS the home.
+export const ensureDraftHomeAtom = atom(null, (get, set) => {
+  if (get(openSessionAtom)) return;
+  const existing = get(openTabsAtom).find((t) => t.virgin === true || !t.path);
+  if (existing) {
+    set(openSessionAtom, existing);
+    return;
+  }
+  set(createDraftInActiveProjectAtom);
+});
+
+/// Retarget a draft's workspace — drafts are virtual until the first message,
+/// so the cwd is still negotiable; once spawned (path non-empty) the workspace
+/// is fixed forever and this atom refuses the write.
+export const setDraftCwdAtom = atom(null, (get, set, cwd: string) => {
+  const cur = get(openSessionAtom);
+  if (!cur || (cur.virgin !== true && cur.path)) return;
+  const next = { ...cur, cwd };
+  set(openSessionAtom, next);
+  set(openTabsAtom, (prev) => prev.map((t) => (t.id === next.id ? next : t)));
+});
+
+// ---- agent persona bindings (v1 智能体市场 parity) ----
+// 使用 = spawn a fresh session with the persona system prompt injected at spawn
+// time. The binding travels module-side (sessionDrafts pattern): registered at
+// click, consumed at spawn, kept for the session lifetime so re-spawns after
+// navigation stay consistent.
+
+export interface AgentBinding {
+  agentId: string;
+  name: string;
+  icon?: string;
+  systemPrompt: string;
+}
+
+export const sessionAgentBindings = new Map<string, AgentBinding>();
+
+/// 使用智能体：create a draft session pre-bound to the persona — workspace
+/// resolution mirrors the sidebar draft logic (active → settings default →
+/// builtin chat → first project).
+export const useAgentSessionAtom = atom(null, (get, set, profile: { id: string; name: string; icon?: string; systemPrompt: string }) => {
+  const projects = get(projectsAtom);
+  const active = get(activeProjectIdAtom);
+  const settings = get(settingsAtom);
+  const project =
+    projects.find((p) => p.id === active) ??
+    projects.find((p) => p.id === settings?.default_workspace_id) ??
+    projects.find((p) => p.id === "builtin-chat") ??
+    projects[0];
+  const draft: ScannedSession = {
+    id: crypto.randomUUID(),
+    path: "",
+    cwd: project?.path ?? "",
+    created_ms: Date.now(),
+    modified_ms: Date.now(),
+    size_bytes: 0,
+    has_header: false,
+    virgin: true,
+    custom_title: profile.name,
+  };
+  sessionAgentBindings.set(draft.id, { agentId: profile.id, name: profile.name, icon: profile.icon, systemPrompt: profile.systemPrompt });
+  set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
+  set(openSessionAtom, draft);
+  set(pageAtom, "sessions");
+});
+
+// ---- splash ----
+
+export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter");
+
+// ---- sidebar workspace tabs ----
+// active = living sessions + history below a divider; teams = fleet missions
+// grouped by expert team; chats = the workspace folder tree.
+
+export const sidebarTabAtom = atom<"active" | "teams" | "chats">("active");
+
+/// Roster page sub-tabs — 智能体 list / 团队 teams / 创造 forge.
+export const rosterTabAtom = atom<"agents" | "teams" | "forge">("agents");
+
+/// Deep-link into the fleet war room: sidebar team list rows set this before
+/// navigating — FleetPage honors it as the initial open task.
+export const fleetOpenTaskIdAtom = atom<string | null>(null);
+
+// ---- theme ----
+// settings.theme already exists in the backend store ("dark" default) — the
+// atom layer derives + persists, App syncs document.documentElement.dataset.theme.
+
+export const themeAtom = atom(
+  (get) => (get(settingsAtom)?.theme === "light" ? "light" : "dark"),
+  (get, set, next: "dark" | "light") => {
+    const cur = get(settingsAtom);
+    if (!cur) return;
+    void set(updateSettingsAtom, { theme: next });
+  },
+);
+
+// ---- security approval queue ----
+// Listener registration lives at module scope, NOT in React lifecycle — StrictMode
+// double-mount races (mount→cleanup→remount) silently killed the effect-bound
+// listener while the raw mechanism was fine all along (proven live 2026-11-30).
+// The atom is the single source of truth; components only render and answer.
+
+export interface SecurityAsk {
+  sessionId: string;
+  askId: string;
+  tool: string;
+  detail: string;
+  level: string;
+}
+
+export const securityAsksAtom = atom<SecurityAsk[]>([]);
+
+// registration guard: vite HMR re-evaluates modules — without the global key the
+// listener would duplicate on every hot swap
+const REG_KEY = "__apixSecurityListenerRegistered";
+if (!(globalThis as Record<string, unknown>)[REG_KEY]) {
+  (globalThis as Record<string, unknown>)[REG_KEY] = true;
+  void import("@tauri-apps/api/event").then(({ listen }) => {
+    void listen<SecurityAsk>("pihost://security-ask", (e) => {
+      securityStoreSet((prev) => (prev.some((a) => a.askId === e.payload.askId) ? prev : [...prev, e.payload]));
+    });
+    void listen<{ askId: string }>("pihost://security-ask-expired", (e) => {
+      securityStoreSet((prev) => prev.filter((a) => a.askId !== e.payload.askId));
+    });
+  });
+}
+
+// jotai's default store — atoms write through here outside React rendering
+import { getDefaultStore } from "jotai";
+const securityStoreSet = (fn: (prev: SecurityAsk[]) => SecurityAsk[]) => {
+  const store = getDefaultStore();
+  store.set(securityAsksAtom, fn(store.get(securityAsksAtom)));
+};
+
+// ---- session activity — the tree's living pulse ----
+// Per-session working state derived from the pi-host event stream, registered
+// at module scope (same StrictMode-immune pattern as the security queue).
+// The sidebar tree reads this to show which sessions are streaming RIGHT NOW —
+// fleet semantics sunk into the tree, so the operator sees work in motion
+// without opening each session.
+
+export const sessionActivityAtom = atom<Record<string, true>>({});
+
+const ACTIVITY_REG_KEY = "__apixActivityListenerRegistered";
+if (!(globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY]) {
+  (globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY] = true;
+  void import("@tauri-apps/api/event").then(({ listen }) => {
+    void listen<{ sessionId?: string; payload?: { type?: string } }>("pihost://event", (e) => {
+      const sessionId = e.payload?.sessionId;
+      const type = e.payload?.payload?.type;
+      if (!sessionId || !type) return;
+      const store = getDefaultStore();
+      if (type === "turn_start") {
+        store.set(sessionActivityAtom, (prev) => (prev[sessionId] ? prev : { ...prev, [sessionId]: true }));
+      } else if (type === "turn_end" || type === "agent_end") {
+        store.set(sessionActivityAtom, (prev) => {
+          if (!prev[sessionId]) return prev;
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+      }
+    });
+  });
+}

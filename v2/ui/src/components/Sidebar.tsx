@@ -1,0 +1,713 @@
+// Sidebar — navigation + workspace session browser + bottom utility bar.
+// Structure: brand / 4-item nav / workspace section with three switchable
+// lists (active+history, fleet-by-team, folder tree) / icon-only bottom bar.
+// Information-dense working surface: left-aligned, tight rows, linear icons only.
+import type { CSSProperties, JSX } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import brandLogoDark from "../assets/apix-white.png";
+import brandLogoLight from "../assets/apix-blue.png";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useT } from "../i18n";
+import {
+  activeProjectIdAtom,
+  collapsedProjectsAtom,
+  createDraftInActiveProjectAtom,
+  createDraftSessionAtom,
+  fleetOpenTaskIdAtom,
+  openSessionAtom,
+  openSessionInTabsAtom,
+  sidebarCollapsedAtom,
+  sidebarWidthAtom,
+  loadSessionsAtom,
+  loadProjectsAtom,
+  closeSessionTabAtom,
+  pageAtom,
+  projectsAtom,
+  securityAsksAtom,
+  sessionActivityAtom,
+  sessionsAtom,
+  settingsAtom,
+  sidebarTabAtom,
+  themeAtom,
+  settingsOpenAtom,
+  type PageId,
+  propagateSessionRenameAtom,
+} from "../atoms";
+import { bridge, type FleetTask, type Project, type ScannedSession } from "../bridge";
+import { MIcon } from "./MIcon";
+import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
+
+const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
+  { id: "agents", label: "智能体", icon: <MIcon name="token" size={18} /> },
+  { id: "fleet", label: "多智能体任务", icon: <MIcon name="automation" size={18} /> },
+  { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
+  { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
+];
+
+// Session → workspace ownership: longest normalized path prefix wins.
+const normalizePath = (p: string) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
+
+function ownerProjectId(sessionCwd: string, projects: Project[]): string | null {
+  const cwd = normalizePath(sessionCwd);
+  let best: { id: string; len: number } | null = null;
+  for (const p of projects) {
+    const root = normalizePath(p.path);
+    if (!root) continue;
+    if (cwd === root || cwd.startsWith(root + "/")) {
+      if (!best || root.length > best.len) best = { id: p.id, len: root.length };
+    }
+  }
+  return best?.id ?? null;
+}
+
+export function Sidebar() {
+  const [page, setPage] = useAtom(pageAtom);
+  const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
+  const [width, setWidth] = useAtom(sidebarWidthAtom);
+  const [collapsed] = useAtom(sidebarCollapsedAtom);
+
+  // drag-to-resize: pointer capture on the edge strip, width follows the
+  // cursor live. the body class suspends the collapse transition during the
+  // drag so it doesn't fight the cursor, and kills text selection app-wide.
+  const onResizeStart = useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add("sidebar-resizing");
+    const onMove = (ev: PointerEvent) => {
+      setWidth(startW + (ev.clientX - startX));
+    };
+    const onUp = () => {
+      document.body.classList.remove("sidebar-resizing");
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+  }, [width, setWidth]);
+
+  return (
+    <aside
+      className={`sidebar${collapsed ? " is-collapsed" : ""}`}
+      style={{ width: collapsed ? 0 : width }}
+    >
+      {!collapsed && (
+        <div
+          className="sidebar-resizer"
+          style={{ left: width - 3 }}
+          onPointerDown={onResizeStart}
+          aria-hidden
+        />
+      )}
+      {/* the brand is the new-session trigger — home IS the start surface now */}
+      <button className="sidebar-brand" onClick={createDraftHome} data-tip="新建会话" aria-label="Apix — 新建会话">
+        {/* both wordmarks stacked in one grid cell — theme change crossfades
+            them (white dims out as the blue inks in, and reverse) */}
+        <span className="sidebar-brand-stack">
+          <img className="sidebar-brand-logo brand-for-dark" src={brandLogoDark} alt="" draggable={false} />
+          <img className="sidebar-brand-logo brand-for-light" src={brandLogoLight} alt="" draggable={false} />
+        </span>
+      </button>
+
+      <nav className="sidebar-nav">
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
+            onClick={() => setPage(item.id)}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <WorkspaceSection />
+      <BottomBar />
+    </aside>
+  );
+}
+
+// ---------- workspace section: three switchable lists ----------
+
+const TAB_LABELS: Array<{ id: "active" | "teams" | "chats"; label: string; title: string }> = [
+  { id: "active", label: "活跃", title: "正在进行的会话与历史" },
+  { id: "teams", label: "团队", title: "多智能体任务（按团队分组）" },
+  { id: "chats", label: "聊天", title: "工作区文件夹与会话" },
+];
+
+function WorkspaceSection() {
+  const [tab, setTab] = useAtom(sidebarTabAtom);
+  return (
+    <div className="sidebar-workspace">
+      <div className="sidebar-segment" role="tablist" data-active={TAB_LABELS.findIndex((t) => t.id === tab)}>
+        <span className="sidebar-segment-pill" aria-hidden />
+        {TAB_LABELS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            className={`sidebar-segment-btn ${tab === t.id ? "sidebar-segment-btn-active" : ""}`}
+            data-tip={t.title}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="sidebar-list">
+        {tab === "active" && <ActiveList />}
+        {tab === "teams" && <TeamsList />}
+        {tab === "chats" && <ChatTree />}
+      </div>
+    </div>
+  );
+}
+
+// ---- list A: living sessions, then a divider, then history ----
+
+function ActiveList() {
+  const t = useT();
+  const sessions = useAtomValue(sessionsAtom);
+  const activity = useAtomValue(sessionActivityAtom);
+  const asks = useAtomValue(securityAsksAtom);
+  const openSession = useAtomValue(openSessionAtom);
+  const setOpenSession = useSetAtom(openSessionInTabsAtom);
+  const setPage = useSetAtom(pageAtom);
+
+  // the active list is the full picture — fleet machinery sessions INCLUDED,
+  // unlike the folder tree (user's words: 包括多智能体任务和普通对话类型).
+  // history is capped at the 5 most recent — the full archive lives in 聊天
+  const { live, history } = useMemo(() => {
+    const sorted = [...sessions].sort((a, b) => b.modified_ms - a.modified_ms);
+    const isLive = (s: ScannedSession) => activity[s.id] === true || asks.some((a) => a.sessionId === s.id);
+    return { live: sorted.filter(isLive), history: sorted.filter((s) => !isLive(s)).slice(0, 5) };
+  }, [sessions, activity, asks]);
+
+  const open = (s: ScannedSession) => {
+    setOpenSession(s);
+    setPage("sessions");
+  };
+
+  if (sessions.length === 0) return <div className="sidebar-empty">无会话</div>;
+  return (
+    <div className="sidebar-flat-list">
+      {live.length === 0 && <div className="sidebar-empty sidebar-empty-quiet">{t("暂无活跃会话")}</div>}
+      {live.map((s, i) => (
+        <ActiveRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => open(s)} live index={i} />
+      ))}
+      {history.length > 0 && (
+        <div className="sidebar-history">
+          <div className="sidebar-divider" aria-hidden />
+          {history.map((s, i) => (
+            <ActiveRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => open(s)} live={false} index={live.length + i} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/// shared session-row menu machinery — tree rows and active rows serve the
+/// same five verbs; duplication here would drift within weeks
+function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
+  const t = useT();
+  const [menu, openMenu] = useContextMenuState();
+  const loadSessions = useSetAtom(loadSessionsAtom);
+  const closeTab = useSetAtom(closeSessionTabAtom);
+  const activity = useAtomValue(sessionActivityAtom);
+  const working = activity[session.id] === true;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
+
+  const propagateRename = useSetAtom(propagateSessionRenameAtom);
+  const submitRename = async () => {
+    const title = draft.trim();
+    setEditing(false);
+    if (!title || title === raw) return;
+    try {
+      await bridge.sessionsRename(session.id, title);
+      propagateRename(session.id, session.path, title);
+      await loadSessions();
+    } catch {
+      /* rename is best-effort — the scan will show truth */
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent) =>
+    openMenu(e, [
+      { label: t("在标签中打开"), action: onOpen },
+      ...(working
+        ? [{ label: t("中断当前回合"), action: () => void bridge.piAbort(session.id).catch(() => {}) }]
+        : []),
+      {
+        label: t("重命名"),
+        action: () => {
+          setDraft(raw);
+          setEditing(true);
+        },
+      },
+      { label: t("复制工作区路径"), action: () => void navigator.clipboard.writeText(session.cwd) },
+      { divider: true },
+      {
+        label: t("删除会话"),
+        danger: true,
+        action: () => {
+          void (async () => {
+            try {
+              await bridge.sessionsDelete(session.path, session.id);
+              closeTab(session.id);
+              await loadSessions();
+            } catch {
+              /* deletion failures surface as the entry staying put */
+            }
+          })();
+        },
+      },
+    ]);
+
+  const renameInput = editing ? (
+    <input
+      className="tree-session-rename"
+      value={draft}
+      autoFocus
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void submitRename()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") void submitRename();
+        if (e.key === "Escape") setEditing(false);
+      }}
+      onClick={(e) => e.stopPropagation()}
+    />
+  ) : null;
+
+  return { menu, handleContextMenu, editing, renameInput };
+}
+
+function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedSession; isOpen: boolean; onOpen: () => void; live: boolean; index: number }) {
+  const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
+  const label = raw || "(空会话)";
+  const asks = useAtomValue(securityAsksAtom);
+  const pendingAsk = asks.some((a) => a.sessionId === session.id);
+  const { menu, handleContextMenu, editing, renameInput } = useSessionRowMenu(session, onOpen);
+  return (
+    <>
+      <button
+        className={`tree-session sidebar-row-enter ${isOpen ? "tree-session-active" : ""} ${live ? "" : "tree-session-dim"}`}
+        style={{ "--row-i": index } as CSSProperties}
+        onClick={onOpen}
+        onContextMenu={handleContextMenu}
+        data-tip={`${label}\n${session.cwd}\n${formatMs(session.modified_ms)}`}
+      >
+        {live && <span className={`tree-session-dot${pendingAsk ? " is-ask" : ""}`} aria-hidden="true" />}
+        {session.fleet_internal && <span className="tree-session-fleet" data-tip="多智能体任务会话">⌘</span>}
+        {editing ? renameInput : <span className="tree-session-title">{label}</span>}
+        <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
+      </button>
+      {menu && <ContextMenu {...menu} />}
+    </>
+  );
+}
+
+// ---- list B: fleet missions grouped by expert team ----
+
+interface TeamInfo {
+  id: string;
+  name: string;
+  roles: string[];
+}
+
+function TeamsList() {
+  const projects = useAtomValue(projectsAtom);
+  const setPage = useSetAtom(pageAtom);
+  const setFleetOpenTask = useSetAtom(fleetOpenTaskIdAtom);
+  const [tasks, setTasks] = useState<FleetTask[]>([]);
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [teamList, perProject] = await Promise.all([
+          invoke<TeamInfo[]>("fleet_list_teams"),
+          Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [] as FleetTask[]))),
+        ]);
+        if (cancelled) return;
+        setTeams(teamList);
+        setTasks(perProject.flat().sort((a, b) => b.updatedAt - a.updatedAt));
+        setLoaded(true);
+      } catch {
+        if (!cancelled) setLoaded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projects]);
+
+  // team attribution: a task's agent_ids constraint matched against team role
+  // sets (exact match); unconstrained tasks fall to the free-formations group
+  const groups = useMemo(() => {
+    const byTeam = new Map<string, FleetTask[]>();
+    const free: FleetTask[] = [];
+    for (const t of tasks) {
+      const ids = t.agentIds ?? [];
+      const team = ids.length > 0 ? teams.find((tm) => tm.roles.length === ids.length && tm.roles.every((r) => ids.includes(r))) : undefined;
+      if (team) {
+        const list = byTeam.get(team.id) ?? [];
+        list.push(t);
+        byTeam.set(team.id, list);
+      } else {
+        free.push(t);
+      }
+    }
+    return { byTeam, free };
+  }, [tasks, teams]);
+
+  const openTask = (t: FleetTask) => {
+    setFleetOpenTask(t.id);
+    setPage("fleet");
+  };
+
+  if (!loaded) return <div className="sidebar-empty">加载中…</div>;
+  if (tasks.length === 0) return <div className="sidebar-empty">暂无多智能体任务</div>;
+
+  const renderTask = (t: FleetTask) => (
+    <button key={t.id} className="tree-session" onClick={() => openTask(t)} data-tip={`${t.title}\n状态：${t.status}`}>
+      <span className={`fleet-status-dot fleet-status-${t.status}`} aria-hidden />
+      <span className="tree-session-title">{t.title}</span>
+    </button>
+  );
+
+  return (
+    <div className="sidebar-flat-list">
+      {teams.map((tm) => {
+        const list = groups.byTeam.get(tm.id);
+        if (!list || list.length === 0) return null;
+        return (
+          <div key={tm.id} className="sidebar-group">
+            <div className="sidebar-group-label">{tm.name}</div>
+            {list.map(renderTask)}
+          </div>
+        );
+      })}
+      {groups.free.length > 0 && (
+        <div className="sidebar-group">
+          <div className="sidebar-group-label">未分组</div>
+          {groups.free.map(renderTask)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- list C: the workspace folder tree (existing structure, unchanged) ----
+
+function ChatTree() {
+  const t = useT();
+  const projects = useAtomValue(projectsAtom);
+  const sessions = useAtomValue(sessionsAtom);
+  const [activeProject, setActiveProject] = useAtom(activeProjectIdAtom);
+  const [collapsed, setCollapsed] = useAtom(collapsedProjectsAtom);
+  // collapse semantics: absence means expanded — "any expanded" reads the
+  // union of project rows and the orphans bucket
+  const anyExpanded = useMemo(
+    () => projects.some((p) => collapsed[p.id] !== true) || collapsed["__orphans__"] !== true,
+    [projects, collapsed],
+  );
+  const openSession = useAtomValue(openSessionAtom);
+  const setOpenSession = useSetAtom(openSessionInTabsAtom);
+  const createDraft = useSetAtom(createDraftSessionAtom);
+  const setPage = useSetAtom(pageAtom);
+  const loadProjects = useSetAtom(loadProjectsAtom);
+  const [projMenu, openProjMenu] = useContextMenuState();
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  // fleet machinery sessions belong to the war room — hidden in the folder tree
+  const userSessions = useMemo(() => sessions.filter((s) => !s.fleet_internal), [sessions]);
+  const settings = useAtomValue(settingsAtom);
+
+  const tree = useMemo(() => {
+    const defaultId = settings?.default_workspace_id ?? "builtin-chat";
+    const defaultExists = projects.some((p) => p.id === defaultId);
+    const byProject = new Map<string, ScannedSession[]>();
+    const orphans: ScannedSession[] = [];
+    for (const s of userSessions) {
+      const owner = ownerProjectId(s.cwd, projects) ?? (defaultExists ? defaultId : null);
+      if (!owner) {
+        orphans.push(s);
+        continue;
+      }
+      const list = byProject.get(owner) ?? [];
+      list.push(s);
+      byProject.set(owner, list);
+    }
+    for (const list of byProject.values()) list.sort((a, b) => b.modified_ms - a.modified_ms);
+    orphans.sort((a, b) => b.modified_ms - a.modified_ms);
+    return { byProject, orphans };
+  }, [userSessions, projects, settings]);
+
+  const openInMain = (s: ScannedSession) => {
+    setOpenSession(s);
+    setPage("sessions");
+  };
+
+  return (
+    <div className="sidebar-tree">
+      <div className="tree-section-head">
+        <span className="tree-section-label">{t("工作区")}</span>
+        <span className="tree-section-actions">
+          <button
+            className="tree-section-btn"
+            data-tip={t("添加工作区——打开文件夹选择器")}
+            aria-label={t("添加工作区")}
+            onClick={(e) => {
+              e.stopPropagation();
+              void (async () => {
+                try {
+                  const picked = await bridge.pickFolder();
+                  if (!picked) return;
+                  await bridge.projectsAdd(picked);
+                  await loadProjects();
+                } catch {
+                  /* picker cancel and add failures both land silent */
+                }
+              })();
+            }}
+          >
+            <MIcon name="add" size={15} />
+          </button>
+          <button
+            className="tree-section-btn"
+            data-tip={anyExpanded ? t("折叠全部工作区") : t("展开全部工作区")}
+            aria-label={anyExpanded ? t("折叠全部") : t("展开全部")}
+            onClick={(e) => {
+              e.stopPropagation();
+              // one-button toggle: expanded anywhere → collapse all; fully
+              // collapsed anywhere → expand all. the icon follows the state
+              setCollapsed((c) => {
+                const next = { ...c };
+                for (const p of projects) next[p.id] = anyExpanded;
+                next["__orphans__"] = anyExpanded;
+                return next;
+              });
+            }}
+          >
+            <MIcon name={anyExpanded ? "unfold_less" : "unfold_more"} size={15} />
+          </button>
+        </span>
+      </div>
+      {projects.map((p) => {
+        const items = tree.byProject.get(p.id) ?? [];
+        const isCollapsed = collapsed[p.id] === true;
+        const isActiveProject = activeProject === p.id;
+        const isEmpty = items.length === 0;
+        return (
+          <div key={p.id} className="tree-project">
+            <button
+              className={`tree-project-row ${isActiveProject ? "tree-project-row-active" : ""} ${isEmpty ? "tree-project-row-empty" : ""}`}
+              data-tip={p.path}
+              onClick={() => {
+                setActiveProject(p.id);
+                setCollapsed((c) => ({ ...c, [p.id]: !isCollapsed }));
+              }}
+              onContextMenu={(e) =>
+                openProjMenu(e, [
+                  { label: t("新建会话"), action: () => createDraft(p.path) },
+                  {
+                    label: t("重命名工作区"),
+                    action: () => {
+                      setRenameDraft(p.name);
+                      setRenamingId(p.id);
+                    },
+                  },
+                  { label: t("在文件管理器打开"), action: () => void bridge.revealPath(p.path).catch(() => {}) },
+                  { label: t("复制路径"), action: () => void navigator.clipboard.writeText(p.path) },
+                  { divider: true },
+                  {
+                    label: t("移除工作区"),
+                    danger: true,
+                    action: () => {
+                      void (async () => {
+                        try {
+                          await bridge.projectsRemove(p.id);
+                          await loadProjects();
+                        } catch {
+                          /* removal failures surface as the node staying put */
+                        }
+                      })();
+                    },
+                  },
+                ])
+              }
+            >
+              <svg
+                className={`tree-chevron ${isCollapsed ? "" : "tree-chevron-open"}`}
+                width="10"
+                height="10"
+                viewBox="0 0 10 10"
+                aria-hidden
+              >
+                <path d="M3 1.5 L7 5 L3 8.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+              </svg>
+              <span className="tree-folder-icon" aria-hidden>
+                {isCollapsed ? <MIcon name="folder" size={14} /> : <MIcon name="folder_open" size={14} />}
+              </span>
+              {renamingId === p.id ? (
+                <input
+                  className="tree-session-rename"
+                  value={renameDraft}
+                  autoFocus
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => {
+                    void (async () => {
+                      const name = renameDraft.trim();
+                      setRenamingId(null);
+                      if (!name || name === p.name) return;
+                      try {
+                        await bridge.projectsRename(p.id, name);
+                        await loadProjects();
+                      } catch {
+                        /* scan shows truth */
+                      }
+                    })();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                    if (e.key === "Escape") setRenamingId(null);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : (
+                <span className="tree-project-name">{p.name}</span>
+              )}
+              {items.length > 0 && <span className="tree-project-count">{items.length}</span>}
+              <span
+                className="tree-project-add"
+                data-tip="在此工作区新建会话"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  createDraft(p.path);
+                }}
+              >
+                +
+              </span>
+            </button>
+            {items.length > 0 && (
+              <div className={`tree-children-shell${isCollapsed ? " is-collapsed" : ""}`}>
+                <div className="tree-children">
+                  {items.map((s) => (
+                    <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {tree.orphans.length > 0 && (
+        <div className="tree-project">
+          <button
+            className="tree-project-row"
+            data-tip="工作区之外的会话（迁移/遗留）"
+            onClick={() => setCollapsed((c) => ({ ...c, "__orphans__": c["__orphans__"] !== true }))}
+          >
+            <svg
+              className={`tree-chevron ${collapsed["__orphans__"] === true ? "" : "tree-chevron-open"}`}
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              aria-hidden
+            >
+              <path d="M3 1.5 L7 5 L3 8.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+            </svg>
+            <span className="tree-project-name">其他</span>
+            <span className="tree-project-count">{tree.orphans.length}</span>
+          </button>
+          <div className={`tree-children-shell${collapsed["__orphans__"] === true ? " is-collapsed" : ""}`}>
+            <div className="tree-children">
+              {tree.orphans.map((s) => (
+                <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {projects.length === 0 && <div className="sidebar-empty">无工作区</div>}
+      {projMenu && <ContextMenu {...projMenu} />}
+    </div>
+  );
+}
+
+// ---------- bottom utility bar: icons only, tooltip carries the words ----------
+
+function BottomBar() {
+  const setPage = useSetAtom(pageAtom);
+  const [theme, setTheme] = useAtom(themeAtom);
+  const setSettingsOpen = useSetAtom(settingsOpenAtom);
+  return (
+    <div className="sidebar-bottom">
+      <button className="sidebar-bottom-btn" data-tip="设置" aria-label="设置" onClick={() => setSettingsOpen(true)}>
+        <MIcon name="apps" size={20} />
+      </button>
+      <button className="sidebar-bottom-btn" data-tip="今日用量" aria-label="今日用量" onClick={() => setPage("usage")}>
+        <MIcon name="battery_bolt" size={18} />
+      </button>
+      <button
+        className="theme-switch"
+        role="switch"
+        aria-checked={theme === "light"}
+        data-tip={theme === "light" ? "切换到深色主题" : "切换到浅色主题"}
+        onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+      >
+        <span className="theme-switch-track" aria-hidden />
+        <span className="theme-switch-thumb" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function SessionTreeRow({ session, isOpen, onOpen }: { session: ScannedSession; isOpen: boolean; onOpen: () => void }) {
+  const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
+  const label = raw || "(空会话)";
+  // living pulse: working sessions carry a streaming dot, pending approval a
+  // warning dot — the operator reads fleet state without opening anything
+  const activity = useAtomValue(sessionActivityAtom);
+  const asks = useAtomValue(securityAsksAtom);
+  const working = activity[session.id] === true;
+  const pendingAsk = asks.some((a) => a.sessionId === session.id);
+  const { menu, handleContextMenu, editing, renameInput } = useSessionRowMenu(session, onOpen);
+  return (
+    <>
+      <button
+        className={`tree-session ${isOpen ? "tree-session-active" : ""}`}
+        onClick={onOpen}
+        onContextMenu={handleContextMenu}
+        data-tip={`${label}\n${session.cwd}\n${formatMs(session.modified_ms)}`}
+      >
+        {(working || pendingAsk) && <span className={`tree-session-dot${pendingAsk ? " is-ask" : ""}`} aria-hidden="true" />}
+        {editing ? renameInput : <span className="tree-session-title">{label}</span>}
+        <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
+      </button>
+      {menu && <ContextMenu {...menu} />}
+    </>
+  );
+}
+
+function formatMs(ms: number): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}-${pad(d.getDate())}`;
+}

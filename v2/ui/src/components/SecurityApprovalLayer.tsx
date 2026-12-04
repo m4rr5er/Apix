@@ -1,0 +1,43 @@
+// SecurityApprovalLayer — pure render of the security ask queue atom. Listener
+// registration lives at module scope in atoms.ts (StrictMode double-mount races
+// killed effect-bound listeners while the raw mechanism was fine — proven live).
+// Tool calls block inside pi while an ask is pending, so this surface is global:
+// reachable from any page, FIFO queue, answers route back to the gate's promise.
+import { useAtom } from "jotai";
+import { invoke } from "@tauri-apps/api/core";
+import { securityAsksAtom } from "../atoms";
+
+export function SecurityApprovalLayer() {
+  const [queue, setQueue] = useAtom(securityAsksAtom);
+
+  const current = queue[0];
+  if (!current) return null;
+
+  const answer = (allowed: boolean) => {
+    const askId = current.askId;
+    setQueue((prev) => prev.filter((a) => a.askId !== askId));
+    void invoke("pi_security_answer", { askId, allowed }).catch(() => {});
+  };
+
+  return (
+    <div className="security-ask-overlay">
+      <div className="security-ask-card">
+        <div className="security-ask-head">
+          <span className="security-ask-badge">安全管理·{current.level}</span>
+          <span className="security-ask-tool fleet-mono">{current.tool}</span>
+        </div>
+        <div className="security-ask-title">工具调用请求确认</div>
+        <pre className="security-ask-detail">{current.detail || "(无详情)"}</pre>
+        <div className="security-ask-actions">
+          <button className="btn btn-danger" onClick={() => answer(false)}>
+            拒绝
+          </button>
+          <button className="btn btn-primary" onClick={() => answer(true)}>
+            允许执行
+          </button>
+        </div>
+        {queue.length > 1 && <div className="security-ask-more fleet-mono">还有 {queue.length - 1} 个待审批</div>}
+      </div>
+    </div>
+  );
+}

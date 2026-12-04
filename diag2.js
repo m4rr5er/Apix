@@ -1,0 +1,1 @@
+(() => { const c = document.querySelector("canvas"); if (!c) return "none"; const x = c.getContext("2d"); if (!x) return "no-2d-context-webgl?"; const d = x.getImageData(c.width/2|0, c.height/2|0, 1, 1).data; return JSON.stringify({ w: c.width, h: c.height, center: [d[0],d[1],d[2],d[3]] }); })()

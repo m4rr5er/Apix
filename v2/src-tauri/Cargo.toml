@@ -1,0 +1,40 @@
+[package]
+name = "apix"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "apix_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+async-trait = "0.1"
+portable-pty = "0.9.0"
+tauri-plugin-autostart = "2"
+# pick_folder: native directory chooser for workspace creation — the user
+# should never have to type a path by hand.
+rfd = "0.15"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+# provider_fetch_models: OpenAI-compatible GET {baseUrl}/models. rustls (not
+# native-tls) — pure-Rust TLS, no openssl/schannel toolchain coupling.
+# default-features off keeps the dep lean; tauri already carries the shared tree.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3

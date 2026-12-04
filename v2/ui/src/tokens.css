@@ -1,0 +1,309 @@
+/* Apix design tokens — v1 (PiDeck) design system convergence, dark + neutral accent.
+   Source of truth: v1 src/renderer/src/styles/foundation.css, user's live setting
+   (theme=dark, accent=default). The discipline that kills the AI flavor:
+   chrome is MONOCHROME — color appears only as semantics (ok/warn/err/info)
+   or identity moments, never as accent wash over navigation and buttons. */
+
+@font-face {
+  font-family: "ApixPlantin";
+  src: url("/fonts/PlantinNowVariable-Upright.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "ApixPlantin";
+  src: url("/fonts/PlantinNowVariable-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "ApixDepartureMono";
+  src: url("/fonts/DepartureMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ---- elevation (v1 dark): chrome darker than content; higher layers LIGHTER ---- */
+  --bg-0: #121212;   /* app canvas (v1 bg-app) */
+  --bg-1: #141414;   /* sidebar / chrome (v1 bg-sidebar) */
+  --bg-2: #1a1a1a;   /* panel / content surface (v1 bg-panel) */
+  --bg-3: #262626;   /* muted + hover (v1 bg-muted = bg-hover) */
+  --bg-4: #2e2e2e;   /* highest elevation */
+  --bg-active: #333333;  /* selected rows — neutral, NOT accent (v1 bg-active) */
+  --seg-well: rgba(0, 0, 0, 0.3);   /* segmented control recessed track */
+  --seg-active: #3a3a3a;            /* elevated active chip — must contrast the well */
+  --bg-popover: color-mix(in srgb, var(--bg-2) 95%, white);
+
+  /* ---- foreground ladder (v1 solid hexes — no alpha noise) ---- */
+  --fg-100: #ecece7;   /* primary */
+  --fg-70: #b8b8b2;    /* secondary */
+  --fg-50: #9a9a94;    /* tertiary — dimmest text v1 ever uses; hierarchy via size/weight */
+  --fg-30: rgba(236, 236, 231, 0.3);  /* ghost states only (placeholders, disabled) */
+
+  /* ---- accent: NEUTRAL monochrome (v1 default accent).
+     Primary actions are white-ink buttons, not blue. This single change removes
+     the strongest AI-flavor signal. ---- */
+  --accent: #fafafa;
+  --bubble-user: #0a84ff;  /* apple dark-mode system blue — iMessage parity */
+  --accent-strong: #e4e4e7;
+  --accent-soft: #2a2a2a;          /* neutral deep chip — selected surface accents */
+  --accent-line: rgba(255, 255, 255, 0.25);  /* focus ring */
+  --on-accent: #121212;            /* text on white primary buttons */
+
+  /* ---- semantic colors (v1 dark family — the ONLY color in the UI) ---- */
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --info: #60a5fa;
+  --thinking: #818cf8;
+
+  /* ---- borders: white ink at three alphas (v1) ---- */
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --line-subtle: rgba(255, 255, 255, 0.05);
+
+  /* ---- shadows: reserved for floating layers only (v1 ink shadows) ---- */
+  --shadow-popover: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+  --shadow-modal: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
+
+  /* ---- 4px spacing ladder ---- */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s6: 24px;
+  --s8: 32px;
+  --s12: 48px;
+
+  /* ---- font families (v1 stacks; mono carries CJK fallback before generic
+     monospace — western mono fonts have no hanzi, Windows FontLink would
+     fall to SimSun bitmaps) ---- */
+  /* MiSans VF leads — geometric modern UI face where Latin, digits and CJK are
+     one family's design (no patchwork feel); system stacks stay as fallback */
+  --font-ui:
+    "MiSans VF", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+    "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC",
+    "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --font-brand: "ApixPlantin", Georgia, "Times New Roman", serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "MiSans VF", "PingFang SC", monospace;
+  --font-pixel: "ApixDepartureMono", var(--font-mono);  /* brand/data display only */
+
+  /* ---- font ladder (v1's 9-level semantic system; hierarchy through SIZE,
+     not color noise). Legacy v2 aliases kept at bottom for migration. ---- */
+  --font-size-micro: 11px;
+  --font-size-caption: 12px;
+  --font-size-control: 13px;
+  --font-size-body: 14px;
+  --font-size-chat: var(--font-size-body);
+  --font-size-input: var(--font-size-body);
+  --font-size-title: 16px;
+  --font-size-brand: 18px;
+  --font-size-heading: 20px;
+  /* process layer (tool rows/thinking): derived from chat size, demoted by color/weight */
+  --font-size-chat-row: max(13px, calc(var(--font-size-chat) - 2px));
+  --font-size-chat-detail: max(12px, calc(var(--font-size-chat) - 4px));
+  --line-height-chat: 1.6;
+  --line-height-chat-row: 1.54;
+
+  /* legacy aliases — migration bridge, new code uses the semantic names above */
+  --fs-meta: var(--font-size-caption);
+  --fs-micro: var(--font-size-micro);
+  --fs-body: var(--font-size-control);
+  --fs-small: var(--font-size-micro);
+  --fs-title: var(--font-size-title);
+  --fs-display: 22px;
+  --fs-chat: var(--font-size-chat);
+  --lh-chat: var(--line-height-chat);
+
+  /* ---- radius (v1 shadcn new-york scale) ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+
+  /* motion: 150-300ms, transform/opacity only */
+  --dur-fast: 150ms;
+  --dur-med: 250ms;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ---- light theme: NOT an inversion — hierarchy inverts its carrier.
+   Dark raises elevation by lightening; light raises it by whitening over a
+   gray chrome, with shadows doing more work. Values converged from v1
+   foundation.css light (user-proven palette): pure-white panels float over
+   the #f0f0f0 sidebar chrome, interaction steps are small and neutral-hue-free. ---- */
+html[data-theme="light"] {
+  --bubble-user: #007aff;  /* apple system blue */
+  color-scheme: light;
+
+  --bg-0: #f6f6f6;   /* app canvas — the paper gray beneath everything */
+  --bg-1: #f0f0f0;   /* sidebar chrome (v1 exact) */
+  --bg-2: #ffffff;   /* panel / content surface — pure white floats above */
+  --bg-3: #eaeaea;   /* muted + hover (v1 hover step) */
+  --bg-4: #ffffff;   /* highest elevation */
+  --bg-active: #e4e4e4;  /* selected rows (v1 active — small step, not deep) */
+  --seg-well: rgba(13, 13, 13, 0.07);  /* recessed gray track — chip floats white above */
+  --seg-active: #ffffff;
+  --bg-popover: #ffffff;
+
+  --fg-100: #202124;   /* primary (v1) */
+  --fg-70: #4a4a4a;    /* secondary — AA on white */
+  --fg-50: #666666;    /* tertiary — AA on white */
+  --fg-30: rgba(32, 33, 36, 0.3);
+
+  /* accent inverts with the theme: primary actions become black-ink buttons */
+  --accent: #18181b;
+  --accent-strong: #09090b;
+  --accent-soft: #e5e7eb;
+  --accent-line: rgba(0, 0, 0, 0.28);
+  --on-accent: #ffffff;
+
+  /* semantics deepen for AA contrast on white (v1 light family) */
+  --ok: #14703a;
+  --warn: #854d0e;
+  --err: #b42318;
+  --info: #0e7490;
+  --thinking: #6454a8;
+
+  /* borders invert to black ink at three alphas (v1 values) */
+  --line: rgba(13, 13, 13, 0.13);
+  --line-strong: rgba(13, 13, 13, 0.17);
+  --line-subtle: rgba(13, 13, 13, 0.07);
+
+  /* light shadows are soft gray, not heavy black */
+  --shadow-popover: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.08);
+  --shadow-modal: 0 10px 15px -3px rgba(0, 0, 0, 0.12), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+}
+
+/* ---- theme crossfade: surfaces graduate, nothing snaps.
+   Curated structural surfaces + interactive rows — the color properties only,
+   400ms so the eye reads a wipe rather than a flicker. The brand wordmark
+   crossfades on its own clock (see sidebar-brand-logo). ---- */
+html.theme-animating body,
+html.theme-animating .sidebar,
+html.theme-animating .sidebar-nav,
+html.theme-animating .sidebar-workspace,
+html.theme-animating .sidebar-bottom,
+html.theme-animating .app-main,
+html.theme-animating .app-col,
+html.theme-animating .titlebar,
+html.theme-animating .page,
+html.theme-animating .page-header,
+html.theme-animating .nav-item,
+html.theme-animating .tree-project-row,
+html.theme-animating .tree-session,
+html.theme-animating .sidebar-segment,
+html.theme-animating .sidebar-segment-btn,
+html.theme-animating .sidebar-bottom-btn,
+html.theme-animating .btn,
+html.theme-animating input,
+html.theme-animating textarea,
+html.theme-animating select,
+html.theme-animating .composer-card,
+html.theme-animating .session-row,
+html.theme-animating .st-row,
+html.theme-animating .card,
+html.theme-animating .state-block {
+  transition:
+    background-color 400ms var(--ease),
+    color 400ms var(--ease),
+    border-color 400ms var(--ease) !important;
+}
+
+
+/* ---- font scale: user-driven ladder override (settings 外观 小/中/大).
+   The ladder keys shift as a SYSTEM — hierarchy ratios preserved, floors
+   honored (nothing under 10.5px). medium = the :root defaults, no override. ---- */
+html[data-font-scale="small"] {
+  --font-size-micro: 10.5px;
+  --font-size-caption: 11.5px;
+  --font-size-control: 12.5px;
+  --font-size-body: 13px;
+  --font-size-chat: var(--font-size-body);
+  --font-size-input: 13px;
+  --font-size-title: 15px;
+  --font-size-brand: 17px;
+  --font-size-heading: 18px;
+}
+html[data-font-scale="large"] {
+  --font-size-micro: 11.5px;
+  --font-size-caption: 13px;
+  --font-size-control: 14px;
+  --font-size-body: 15.5px;
+  --font-size-chat: var(--font-size-body);
+  --font-size-input: var(--font-size-body);
+  --font-size-title: 18px;
+  --font-size-brand: 20px;
+  --font-size-heading: 22px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  background: var(--bg-0);
+  color: var(--fg-100);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+input, textarea {
+  font: inherit;
+  color: var(--fg-100);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
+  outline: none;
+}
+input:focus, textarea:focus { border-color: var(--accent-line); }
+
+/* JetBrains Mono — the dedicated code face. ui-monospace/Consolas reads as
+   system-default cheapness; a real coding font carries the code surface's
+   professionalism. Latin-only subset: CJK in comments falls back to the
+   system mono stack, acceptable inside code. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

@@ -1,0 +1,320 @@
+pub mod core;
+pub mod ipc;
+
+use std::path::PathBuf;
+
+use tauri::Manager;
+
+use crate::core::settings::migrate_from_pideck;
+
+/// userData root: %APPDATA%\Apix on Windows — the migration target lineage
+/// (PiDeck-dev data is COPIED here, never moved; source stays untouched).
+pub fn user_data_dir() -> PathBuf {
+    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(appdata).join("Apix")
+}
+
+fn legacy_pideck_dir() -> PathBuf {
+    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(appdata).join("PiDeck-dev")
+}
+
+/// Apply the autostart setting through the OS (registry Run key on Windows).
+/// Failure is non-fatal — the setting stays stored and the toggle reflects it.
+pub fn apply_autostart(app: &tauri::AppHandle, enabled: bool) {
+    use tauri_plugin_autostart::ManagerExt;
+    let mgr = app.autolaunch();
+    let cur = mgr.is_enabled().unwrap_or(false);
+    if cur == enabled {
+        return;
+    }
+    let r = if enabled { mgr.enable() } else { mgr.disable() };
+    if let Err(e) = r {
+        eprintln!("[apix] autostart apply failed: {e}");
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .on_window_event(|window, event| {
+            // close-button behavior: "tray" hides instead of exiting — agents
+            // keep running; "quit" (default) closes normally. Read from the
+            // settings file at close time: rare event, no shared state needed.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let behavior = std::fs::read_to_string(user_data_dir().join("settings.json"))
+                    .ok()
+                    .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+                    .and_then(|v| v.get("close_behavior").and_then(|c| c.as_str()).map(str::to_string))
+                    .unwrap_or_else(|| "quit".into());
+                if behavior == "tray" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .setup(|app| {
+            let user_data = user_data_dir();
+            std::fs::create_dir_all(&user_data).map_err(|e| format!("userData init failed: {e}"))?;
+
+            // Migration is idempotent + non-destructive; runs every startup but only
+            // copies what is missing (never clobbers existing v2 state).
+            let legacy = legacy_pideck_dir();
+            if legacy.exists() {
+                match migrate_from_pideck(&user_data, &legacy) {
+                    Ok(report) => eprintln!("[apix] migration: copied={} skipped_missing={}", report.copied.len(), report.skipped_missing.len()),
+                    Err(e) => eprintln!("[apix] migration warning: {e}"),
+                }
+            }
+
+            // Assembly + bridge spawn background tasks (worker supervision, settlement
+            // loop, event forwarding) — tokio::spawn needs the reactor context, which
+            // setup doesn't have on the main thread. async_runtime::block_on enters it;
+            // spawned tasks live on in tauri's long-lived runtime threads.
+            let handle = app.handle().clone();
+            let state = tauri::async_runtime::block_on(async move {
+                let state = ipc::assemble(user_data)?;
+                ipc::start_event_bridge(handle, std::sync::Arc::clone(&state));
+                Ok::<std::sync::Arc<ipc::AppState>, String>(state)
+            })?;
+            app.manage(state);
+
+            // system tray: click/menu restore the window, 退出 hard-exits.
+            // The tray exists unconditionally — the close-behavior setting only
+            // decides whether closing the window USES it.
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                let show_item = MenuItem::with_id(app, "tray-show", "显示 Apix", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "tray-quit", "退出", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+                let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Apix");
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                tray.on_menu_event(|app, event| match event.id.as_ref() {
+                        "tray-show" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                            }
+                        }
+                        "tray-quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                            if let Some(w) = tray.app_handle().get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                            }
+                        }
+                    })
+                    .build(app)?;
+            }
+
+
+            // apply persisted autostart preference at boot
+            {
+                let autostart = std::fs::read_to_string(user_data_dir().join("settings.json"))
+                    .ok()
+                    .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+                    .and_then(|v| v.get("autostart").and_then(|c| c.as_bool()))
+                    .unwrap_or(false);
+                apply_autostart(&app.handle(), autostart);
+            }
+
+            // Windows 11 rounded window chrome (WeCom-style): frameless windows
+            // skip DWM's automatic corner rounding, leaving square corners and a
+            // broken three-sided frame line. Opting into ROUND restores uniform
+            // clipping + frame + shadow on all four edges. No-op pre-Win11.
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SetWindowLongPtrW, GetWindowLongPtrW, CallWindowProcW,
+                    GetWindowLongW, SetWindowLongW, SetWindowPos,
+                    GWLP_WNDPROC, GWL_EXSTYLE, WM_NCCALCSIZE,
+                    SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE,
+                };
+                // tao applies WS_EX_WINDOWEDGE unconditionally at creation; on
+                // Win10 DWM paints it as a black 1px frame line. It must be
+                // stripped AND kept stripped — the NCCALCSIZE subclass alone
+                // does not suppress its painting. (Regression of ea23903.)
+                const WS_EX_WINDOWEDGE: i32 = 0x00000100;
+                static PREV_WNDPROC: std::sync::atomic::AtomicIsize =
+                    std::sync::atomic::AtomicIsize::new(0);
+                use windows_sys::Win32::Foundation::{HWND, WPARAM, LPARAM, LRESULT};
+                const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+                const DWMWCP_ROUND: u32 = 2;
+                const DWMWA_BORDER_COLOR: u32 = 34;
+                const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFF;
+
+                unsafe extern "system" fn nc_subclass_proc(
+                    hwnd: HWND,
+                    msg: u32,
+                    wparam: WPARAM,
+                    lparam: LPARAM,
+                ) -> LRESULT {
+                    if msg == WM_NCCALCSIZE && wparam != 0 {
+                        // Opportunistic re-strip: some window operations (resize,
+                        // snap, dpi change) can reassert WINDOWEDGE. Cheap guard —
+                        // only written when the bit is actually present.
+                        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                        if ex & WS_EX_WINDOWEDGE != 0 {
+                            SetWindowLongW(hwnd, GWL_EXSTYLE, ex & !WS_EX_WINDOWEDGE);
+                        }
+                        // wparam TRUE: lparam points to NCCALCSIZE_PARAMS whose
+                        // first RECT is the proposed window rect. Returning 0
+                        // without shrinking it makes the client area cover the
+                        // full rect incl. the invisible resize-border ring, so
+                        // no transparent ring exposes the dense inner shadow.
+                        return 0;
+                    }
+                    let prev = PREV_WNDPROC.load(std::sync::atomic::Ordering::SeqCst);
+                    if prev == 0 {
+                        return windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(hwnd, msg, wparam, lparam);
+                    }
+                    let f: windows_sys::Win32::UI::WindowsAndMessaging::WNDPROC = std::mem::transmute(prev);
+                    CallWindowProcW(f, hwnd, msg, wparam, lparam)
+                }
+
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Ok(hwnd) = win.hwnd() {
+                        let raw = hwnd.0 as HWND;
+                        unsafe {
+                            let pref: u32 = DWMWCP_ROUND;
+                            let border: u32 = DWMWA_COLOR_NONE;
+                            DwmSetWindowAttribute(
+                                raw,
+                                DWMWA_WINDOW_CORNER_PREFERENCE,
+                                &pref as *const u32 as *const _,
+                                std::mem::size_of::<u32>() as u32,
+                            );
+                            DwmSetWindowAttribute(
+                                raw,
+                                DWMWA_BORDER_COLOR,
+                                &border as *const u32 as *const _,
+                                std::mem::size_of::<u32>() as u32,
+                            );
+                            let prev = GetWindowLongPtrW(raw, GWLP_WNDPROC);
+                            PREV_WNDPROC.store(prev, std::sync::atomic::Ordering::SeqCst);
+                            SetWindowLongPtrW(raw, GWLP_WNDPROC, nc_subclass_proc as usize as isize);
+                            // Initial strip + force frame recalc (must be in-process;
+                            // cross-process exstyle edits are silently swallowed).
+                            let ex = GetWindowLongW(raw, GWL_EXSTYLE);
+                            if ex & WS_EX_WINDOWEDGE != 0 {
+                                SetWindowLongW(raw, GWL_EXSTYLE, ex & !WS_EX_WINDOWEDGE);
+                            }
+                            SetWindowPos(
+                                raw,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ipc::settings_get,
+            ipc::settings_set,
+            ipc::projects_list,
+            ipc::projects_add,
+            ipc::projects_remove,
+            ipc::projects_rename,
+            ipc::projects_set_pinned,
+            ipc::sessions_scan,
+            ipc::sessions_rename,
+            ipc::sessions_delete,
+            ipc::sessions_search,
+            ipc::files_list,
+            ipc::files_read,
+            ipc::reveal_path,
+            ipc::open_path,
+            ipc::thinking_durations_write,
+            ipc::pick_folder,
+            ipc::files_write,
+            ipc::files_stat,
+            ipc::files_search,
+            ipc::files_mention_index,
+            ipc::arsenal_scan,
+            ipc::providers_list,
+            ipc::provider_save,
+            ipc::provider_delete,
+            ipc::provider_fetch_models,
+            ipc::qoder_setup,
+            ipc::qoder_status,
+            ipc::usage_scan,
+            ipc::sessions_read_history,
+            ipc::debug_emit_test,
+            ipc::fleet_list_tasks,
+            ipc::fleet_get_task,
+            ipc::fleet_list_subtasks,
+            ipc::fleet_list_events,
+            ipc::fleet_create_task,
+            ipc::fleet_step_clarify,
+            ipc::fleet_answer_clarify,
+            ipc::fleet_step_plan,
+            ipc::fleet_approve_plan,
+            ipc::fleet_reject_plan,
+            ipc::fleet_run_review,
+            ipc::fleet_skip_subtask,
+            ipc::fleet_cancel_task,
+            ipc::fleet_pause_task,
+            ipc::fleet_resume_task,
+            ipc::agent_profiles_list,
+            ipc::pi_spawn_session,
+            ipc::pi_prompt,
+            ipc::pi_abort,
+            ipc::pi_set_model,
+            ipc::pi_enhance,
+            ipc::pi_get_state,
+            ipc::pi_rekey_session,
+            ipc::pi_get_stats,
+            ipc::pi_navigate_tree,
+            ipc::pi_fork_session,
+            ipc::pi_resolve_user_entry,
+            ipc::pi_export_html,
+            ipc::pi_import_scan,
+            ipc::pi_import_run,
+            ipc::pi_security_answer,
+            ipc::security_get_level,
+            ipc::security_set_level,
+            ipc::pi_destroy_session,
+            ipc::terminal_spawn,
+            ipc::terminal_write,
+            ipc::terminal_resize,
+            ipc::terminal_close,
+            ipc::fleet_list_agents,
+            ipc::fleet_upsert_agent,
+            ipc::fleet_delete_agent,
+            ipc::fleet_upsert_team,
+            ipc::fleet_delete_team,
+            ipc::fleet_list_teams,
+            ipc::git_is_repo,
+            ipc::git_branches,
+            ipc::git_status,
+            ipc::git_log,
+            ipc::git_diff_file,
+            ipc::git_stage,
+            ipc::git_unstage,
+            ipc::git_push,
+            ipc::git_pull,
+            ipc::git_fetch,
+            ipc::git_discard,
+            ipc::git_commit,
+            ipc::git_checkout,
+            ipc::git_create_branch,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Apix");
+}

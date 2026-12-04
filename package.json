@@ -1,0 +1,464 @@
+{
+  "name": "apix",
+  "version": "1.0.5",
+  "packageManager": "npm@11.6.2",
+  "engines": {
+    "npm": "^11.6.2"
+  },
+  "description": "Apix is an open-source desktop workbench to manage multiple pi AI coding agents across local project folders with session history, Git integration, terminal, and config management.",
+  "private": true,
+  "license": "MIT",
+  "author": {
+    "name": "ayuayue",
+    "email": "ayuayue@users.noreply.github.com"
+  },
+  "contributors": [
+    {
+      "name": "1900EasonJin",
+      "url": "https://github.com/1900EasonJin"
+    }
+  ],
+  "homepage": "https://github.com/m4rr5er/Apix#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/m4rr5er/Apix.git"
+  },
+  "bugs": {
+    "url": "https://github.com/m4rr5er/Apix/issues"
+  },
+  "keywords": [
+    "pi",
+    "pi-agent",
+    "ai-coding-agent",
+    "coding-agent",
+    "electron",
+    "electron-app",
+    "desktop",
+    "desktop-app",
+    "rpc",
+    "agent",
+    "ai-assistant",
+    "local-ai",
+    "developer-tools",
+    "productivity",
+    "workspace",
+    "session-management",
+    "git",
+    "terminal",
+    "monaco-editor",
+    "claude-code",
+    "codex",
+    "multi-project",
+    "typescript",
+    "windows",
+    "macos",
+    "linux",
+    "open-source"
+  ],
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "build": "npm run build:packages && npm run generate:pi-ai-catalog && npm run generate:extensions-manifest && npm run generate:prompts-manifest && npm run generate:skills-manifest && npm run check:xueprompts && npm run build:feishu-sdk && npm run build:xue-index && npm run build:session-index && npm run build:file-index && npm run build:session-store && tsc --noEmit --skipLibCheck --incremental && electron-vite build",
+    "build:packages": "node scripts/build-local-packages.js",
+    "build:fast": "npm run generate:pi-ai-catalog && npm run generate:extensions-manifest && npm run generate:prompts-manifest && npm run generate:skills-manifest && electron-vite build",
+    "build:main": "electron-vite build --config electron.vite.main.mjs",
+    "generate:pi-ai-catalog": "node scripts/generate-pi-ai-catalog.mjs",
+    "check:pi-ai-catalog": "node scripts/generate-pi-ai-catalog.mjs --check",
+    "check:pi-ai-catalog-drift": "node scripts/check-pi-ai-catalog-drift.mjs",
+    "generate:extensions-manifest": "node scripts/generate-extensions-manifest.mjs",
+    "check:extensions-manifest": "node scripts/generate-extensions-manifest.mjs --check",
+    "generate:prompts-manifest": "node scripts/generate-content-manifests.mjs --domain prompts",
+    "check:prompts-manifest": "node scripts/generate-content-manifests.mjs --domain prompts --check",
+    "generate:skills-manifest": "node scripts/generate-content-manifests.mjs --domain skills",
+    "check:skills-manifest": "node scripts/generate-content-manifests.mjs --domain skills --check",
+    "build:xue-index": "node scripts/build-xue-index.mjs",
+    "build:feishu-sdk": "node scripts/pack-feishu-sdk.mjs",
+    "build:session-index": "node scripts/build-session-index.mjs",
+    "build:file-index": "node scripts/build-file-index.mjs",
+    "build:session-store": "node scripts/build-session-store.mjs",
+    "gen:pinyin-table": "node scripts/gen-pinyin-table.mjs",
+    "build:announcements": "node scripts/build-announcements.js",
+    "check:announcements": "node scripts/build-announcements.js --check",
+    "check:xueprompts": "node scripts/check-xueprompts.mjs",
+    "check:electron": "node scripts/check-electron.mjs",
+    "pack:dev": "node scripts/pack-dev.js",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "node scripts/dist-win.js",
+    "dist:win:dev": "node scripts/dist-dev.js --win nsis portable zip",
+    "dist:mac:dev": "node scripts/dist-dev.js --mac dmg zip",
+    "dist:linux:dev": "node scripts/dist-dev.js --linux AppImage deb tar.gz --x64",
+    "dist:linux:dev:arm64": "node scripts/dist-dev.js --linux AppImage deb tar.gz --arm64",
+    "dist:fast": "node scripts/dist-fast.js",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb tar.gz",
+    "dist:linux:arm64": "npm run build && electron-builder --linux AppImage deb tar.gz --arm64",
+    "preview": "electron-vite preview",
+    "test": "node --test --test-concurrency=4 \"tests/*.test.mjs\" \"tests/cua/*.test.mjs\"",
+    "test:serial": "node --test --test-concurrency=1 \"tests/*.test.mjs\" \"tests/cua/*.test.mjs\"",
+    "format": "biome format --write src tests scripts e2e",
+    "check:format": "biome format src tests scripts e2e",
+    "docs:dev": "vitepress dev docs-site",
+    "docs:build": "vitepress build docs-site",
+    "docs:preview": "vitepress preview docs-site",
+    "postinstall": "node scripts/fix-pty-permissions.js && node scripts/patch-electron-builder-rename-retry.js",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "sync:main": "node scripts/sync-main.mjs",
+    "typecheck": "tsc --noEmit",
+    "preflight": "node scripts/release-preflight.mjs",
+    "make-icon": "node scripts/make-icon.js",
+    "compile-exe": "node scripts/compile-exe.js",
+    "test:e2e": "npm run build:fast && playwright test",
+    "e2e": "playwright test",
+    "verify": "npm run typecheck && npm test && npm run test:e2e"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.4.0",
+    "@electron-toolkit/utils": "^4.0.0",
+    "@larksuiteoapi/node-sdk": "^1.67.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@tanstack/react-virtual": "^3.14.22",
+    "@types/three": "^0.186.0",
+    "electron-updater": "^6.8.9",
+    "ignore": "^5.3.2",
+    "koffi": "^3.2.1",
+    "minimatch": "^10.2.5",
+    "node-pty": "^1.1.0",
+    "proper-lockfile": "^4.1.2",
+    "smol-toml": "^1.8.0",
+    "sql.js": "^1.14.1",
+    "tar": "^7.5.15",
+    "three": "^0.186.0",
+    "undici": "^6.28.0",
+    "zod": "^3.25.76"
+  },
+  "build": {
+    "appId": "com.ayuayue.apix",
+    "productName": "Apix",
+    "protocols": [
+      {
+        "name": "Apix Agent Link",
+        "schemes": [
+          "pideck"
+        ]
+      }
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "afterPack": "./scripts/after-pack-cleanup.js",
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/sql.js/dist/*.wasm",
+      "node_modules/node-pty/**",
+      "node_modules/**/@img/sharp-*/**",
+      "node_modules/@koromix/koffi-win32-x64/**",
+      "node_modules/@koromix/koffi-linux-x64/**",
+      "node_modules/@koromix/koffi-linux-arm64/**",
+      "node_modules/@koromix/koffi-darwin-arm64/**",
+      "node_modules/@koromix/koffi-darwin-x64/**",
+      "node_modules/node-addon-require-builtin-win32-x64-msvc/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "icon": "build/icon",
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!node_modules/sql.js/dist/*-asm*",
+      "!node_modules/sql.js/dist/*-debug*",
+      "!node_modules/sql.js/dist/*browser*",
+      "!node_modules/sql.js/dist/worker*",
+      "!node_modules/@larksuiteoapi/node-sdk/es/**",
+      "!node_modules/@larksuiteoapi/**",
+      "!node_modules/@protobufjs/**",
+      "!node_modules/protobufjs/**",
+      "!node_modules/axios/**",
+      "!node_modules/long/**",
+      "!node_modules/lodash.identity/**",
+      "!node_modules/lodash.merge/**",
+      "!node_modules/lodash.pickby/**",
+      "!node_modules/form-data/**",
+      "!node_modules/asynckit/**",
+      "!node_modules/combined-stream/**",
+      "!node_modules/delayed-stream/**",
+      "!node_modules/follow-redirects/**",
+      "!node_modules/proxy-from-env/**",
+      "!node_modules/ws/**",
+      "!node_modules/has-tostringtag/**",
+      "!node_modules/es-set-tostringtag/**",
+      "!node_modules/@types/node/**",
+      "!node_modules/undici-types/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/extensions",
+        "to": "extensions",
+        "filter": [
+          "*.ts",
+          "extensions-manifest.json"
+        ]
+      },
+      {
+        "from": "resources/skills",
+        "to": "skills",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/prompts",
+        "to": "prompts",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/host-plugins",
+        "to": "host-plugins",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/undici",
+        "to": "extensions/node_modules/undici"
+      },
+      {
+        "from": "resources/xue-index/bin",
+        "to": "xue-index",
+        "filter": [
+          "xue-index",
+          "xue-index.exe"
+        ]
+      },
+      {
+        "from": "resources/session-index/bin",
+        "to": "session-index",
+        "filter": [
+          "session-index",
+          "session-index.exe"
+        ]
+      },
+      {
+        "from": "resources/file-index/bin",
+        "to": "file-index",
+        "filter": [
+          "file-index",
+          "file-index.exe"
+        ]
+      },
+      {
+        "from": "resources/session-store/bin",
+        "to": "session-store",
+        "filter": [
+          "session-store",
+          "session-store.exe"
+        ]
+      },
+      {
+        "from": "resources/quick-messages.default.json",
+        "to": "quick-messages.default.json"
+      },
+      {
+        "from": "resources/reply-actions.default.json",
+        "to": "reply-actions.default.json"
+      },
+      {
+        "from": "resources/notification-logo.png",
+        "to": "notification-logo.png"
+      },
+      {
+        "from": "resources/pi-auth-host.mjs",
+        "to": "pi-auth-host.mjs"
+      },
+      {
+        "from": "resources/pi-enhance-host.mjs",
+        "to": "pi-enhance-host.mjs"
+      },
+      {
+        "from": "resources/pi-ai-catalog.json",
+        "to": "pi-ai-catalog.json"
+      },
+      {
+        "from": "resources/pi-ai-catalog.manifest.json",
+        "to": "pi-ai-catalog.manifest.json"
+      },
+      {
+        "from": "build/pets",
+        "to": "pets",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/feishu-sdk",
+        "to": "feishu-sdk",
+        "filter": [
+          "*.tar.gz",
+          "manifest.json"
+        ]
+      }
+    ],
+    "extraMetadata": {
+      "main": "out/main/index.js",
+      "productName": "Apix"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable",
+        "zip"
+      ],
+      "artifactName": "${productName}-${version}-win.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "${productName}-${version}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Apix connects to AI model services and servers on your local network, including SSH hosts opened in the terminal."
+      },
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icons",
+      "target": [
+        "AppImage",
+        "deb",
+        "tar.gz"
+      ],
+      "category": "Development",
+      "maintainer": "m4rr5er <m4rr5er@users.noreply.github.com>",
+      "executableName": "pideck",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "packageName": "pideck",
+      "artifactName": "${productName}_${version}_${arch}.${ext}",
+      "fpm": [
+        "--replaces=pi-desktop",
+        "--conflicts=pi-desktop",
+        "--provides=pi-desktop"
+      ]
+    },
+    "appImage": {
+      "artifactName": "${productName}-${arch}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "m4rr5er",
+      "repo": "Apix"
+    }
+  },
+  "devDependencies": {
+    "@ai-sdk/react": "^4.0.51",
+    "@astron-team/skillhub": "^0.1.8",
+    "@biomejs/biome": "2.3.11",
+    "@codemirror/autocomplete": "^6.20.3",
+    "@codemirror/commands": "^6.10.4",
+    "@codemirror/lang-cpp": "^6.0.3",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-go": "^6.0.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-java": "^6.0.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-less": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/lang-sass": "^6.0.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/lang-xml": "^6.1.0",
+    "@codemirror/lang-yaml": "^6.1.3",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/legacy-modes": "^6.5.3",
+    "@codemirror/lint": "^6.9.7",
+    "@codemirror/search": "^6.7.1",
+    "@codemirror/state": "^6.7.1",
+    "@codemirror/view": "^6.43.8",
+    "@earendil-works/pi-ai": "1.6.0",
+    "@fiahfy/icns": "^0.0.7",
+    "@lezer/highlight": "^1.2.3",
+    "@pierre/diffs": "^1.3.5",
+    "@playwright/test": "^1.62.0",
+    "@streamdown/code": "^1.1.1",
+    "@streamdown/math": "^1.0.2",
+    "@streamdown/mermaid": "^1.0.2",
+    "@tailwindcss/vite": "^4.3.3",
+    "@tiptap/core": "^3.29.2",
+    "@tiptap/pm": "^3.29.2",
+    "@tiptap/react": "^3.29.2",
+    "@tiptap/starter-kit": "^3.29.2",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "ai": "^7.0.48",
+    "app-builder-bin": "^5.0.0-alpha.12",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "electron": "^43.4.0",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^4.0.0",
+    "eslint": "^10.6.0",
+    "html-to-image": "^1.11.13",
+    "jotai": "^2.20.2",
+    "katex": "^0.17.0",
+    "lucide-react": "^1.17.0",
+    "mermaid": "^11.15.0",
+    "motion": "^13.0.0",
+    "opencc-js": "^1.4.2",
+    "png-to-ico": "^3.0.1",
+    "qrcode": "^1.5.4",
+    "radix-ui": "^1.6.7",
+    "react": "^19.0.0",
+    "react-day-picker": "^10.0.1",
+    "react-dom": "^19.0.0",
+    "react-resizable-panels": "^4.12.2",
+    "recharts": "^3.8.0",
+    "rehype-katex": "^7.0.1",
+    "remark-breaks": "^4.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "remove-markdown": "^0.6.4",
+    "sharp": "^0.34.5",
+    "shiki": "^4.4.3",
+    "sonner": "^2.0.7",
+    "streamdown": "^2.5.0",
+    "tailwind-merge": "^3.6.0",
+    "tailwindcss": "^4.3.3",
+    "tw-animate-css": "^1.4.0",
+    "typebox": "1.3.27",
+    "typescript": "^5.9.0",
+    "vite": "^7.3.5",
+    "vitepress": "^1.6.4"
+  },
+  "productName": "Apix"
+}

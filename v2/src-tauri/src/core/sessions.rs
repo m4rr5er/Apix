@@ -1,0 +1,825 @@
+//! core/sessions — pi session file scanning + catalog persistence.
+//!
+//! pi session layout: ~/.pi/agent/sessions/--<lossy-dash-encoded-cwd>--/<timestamp>_<uuid>.jsonl
+//! Authoritative metadata lives in line 1: {"type":"session","version":N,"id","timestamp","cwd"}
+//! — the dirname encoding is lossy (real dashes in path segments are ambiguous) and is only a fallback.
+//! Performance gate: scan 1000 sessions in <500ms.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScannedSession {
+    pub id: String,
+    pub path: PathBuf,
+    /// Authoritative cwd from the session header; empty if header unreadable.
+    pub cwd: String,
+    pub created_ms: u64,
+    pub modified_ms: u64,
+    pub size_bytes: u64,
+    /// First user message text, if cheaply readable (scanning stops early).
+    pub first_user_text: Option<String>,
+    /// Whether the file carries a proper session header.
+    pub has_header: bool,
+    /// Fleet machinery sessions (leader scratch, worker workspaces) belong
+    /// to the war room, not the user's session list. UI hides them by default.
+    #[serde(default)]
+    pub fleet_internal: bool,
+    /// User-renamed title from session-catalog.json — wins over first_user_text
+    /// when present. Migrated verbatim from v1; never scan-derived.
+    #[serde(default)]
+    pub custom_title: Option<String>,
+}
+
+/// Load user-renamed session titles from the catalog (migrated from v1 verbatim).
+/// Returns id -> title for entries with a locked/custom title.
+pub fn load_catalog_titles(user_data_dir: &std::path::Path) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let raw = match std::fs::read_to_string(user_data_dir.join("session-catalog.json")) {
+        Ok(r) => r,
+        Err(_) => return map,
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return map,
+    };
+    if let Some(sessions) = parsed.get("sessions").and_then(|v| v.as_array()) {
+        for entry in sessions {
+            let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let title = entry.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            if !id.is_empty() && !title.is_empty() {
+                map.insert(id.to_string(), title.to_string());
+            }
+        }
+    }
+    map
+}
+
+/// A content-search hit: which session matched plus a snippet of the first hit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionSearchHit {
+    pub id: String,
+    pub path: PathBuf,
+    /// First matching line excerpt around the hit (plain text, not JSON).
+    pub snippet: String,
+    pub matches: usize,
+}
+
+/// Substring search across session JSONL files (case-insensitive).
+/// Streams files line-by-line — memory stays flat regardless of file size.
+/// Caps: 40 hits total, scanning skips files over 64MB (giants are usually
+/// fleet machine sessions; the cap keeps the UI responsive).
+pub fn search_session_content(root: &Path, query: &str, max_hits: usize) -> Vec<SessionSearchHit> {
+    let needle = query.to_lowercase();
+    let mut hits = Vec::new();
+    if needle.is_empty() {
+        return hits;
+    }
+    let dirs = match fs::read_dir(root) {
+        Ok(d) => d,
+        Err(_) => return hits,
+    };
+    'outer: for entry in dirs.flatten() {
+        let dir_path = entry.path();
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let files = match fs::read_dir(&dir_path) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        for file in files.flatten() {
+            let fpath = file.path();
+            let fname = file.file_name().to_string_lossy().to_string();
+            if !fname.ends_with(".jsonl") {
+                continue;
+            }
+            let Some(id) = parse_session_filename(&fname) else { continue };
+            if file.metadata().map(|m| m.len()).unwrap_or(0) > 64 * 1024 * 1024 {
+                continue;
+            }
+            let content = match fs::read_to_string(&fpath) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let lowered = content.to_lowercase();
+            let matches = lowered.matches(&needle).count();
+            if matches == 0 {
+                continue;
+            }
+            // snippet: extract text around first hit. Byte indices must land on
+            // char boundaries — multi-byte UTF-8 (CJK, ★) panics otherwise.
+            // floor_char_boundary is unstable; round outward manually.
+            let pos = lowered.find(&needle).unwrap_or(0);
+            let mut start = pos.saturating_sub(60);
+            while start > 0 && !content.is_char_boundary(start) {
+                start -= 1;
+            }
+            let mut end = (pos + needle.len() + 60).min(content.len());
+            while end < content.len() && !content.is_char_boundary(end) {
+                end += 1;
+            }
+            let mut snippet: String = content[start..end].chars().filter(|c| !c.is_control() || *c == ' ').collect();
+            snippet = snippet.replace('\\', " ");
+            if snippet.len() > 140 {
+                snippet = snippet.chars().take(140).collect::<String>() + "…";
+            }
+            hits.push(SessionSearchHit { id, path: fpath, snippet, matches });
+            if hits.len() >= max_hits {
+                break 'outer;
+            }
+        }
+    }
+    hits
+}
+
+/// Delete a session: removes the JSONL file and any catalog entry.
+/// User-initiated through confirm dialog — permanent, no trash semantics (v1 parity).
+/// Returns error if the file does not exist under the sessions root.
+pub fn delete_session_file(path: &std::path::Path, session_id: &str, user_data_dir: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err("session file does not exist".to_string());
+    }
+    std::fs::remove_file(path).map_err(|e| format!("delete failed: {e}"))?;
+    // scrub catalog entry so a stale custom title never attaches to a recycled id
+    let catalog = user_data_dir.join("session-catalog.json");
+    if let Ok(raw) = std::fs::read_to_string(&catalog) {
+        if let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(sessions) = parsed.get_mut("sessions").and_then(|v| v.as_array_mut()) {
+                let before = sessions.len();
+                sessions.retain(|entry| entry.get("id").and_then(|v| v.as_str()) != Some(session_id));
+                if sessions.len() != before {
+                    let tmp = catalog.with_extension("json.tmp");
+                    if let Ok(body) = serde_json::to_string_pretty(&parsed) {
+                        let _ = std::fs::write(&tmp, body);
+                        let _ = std::fs::rename(&tmp, &catalog);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Persist a renamed title into the catalog, preserving all other entries.
+/// Atomic write discipline: tmp + rename (settings.rs pattern).
+pub fn write_catalog_title(user_data_dir: &std::path::Path, session_id: &str, title: &str) -> Result<(), String> {
+    let path = user_data_dir.join("session-catalog.json");
+    let mut parsed: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({"version": 1, "sessions": []}));
+    if parsed.get("sessions").is_none() {
+        parsed["sessions"] = serde_json::json!([]);
+    }
+    let sessions = parsed["sessions"].as_array_mut().ok_or("catalog sessions not array")?;
+    let mut found = false;
+    for entry in sessions.iter_mut() {
+        if entry.get("id").and_then(|v| v.as_str()) == Some(session_id) {
+            entry["title"] = serde_json::Value::String(title.to_string());
+            entry["titleLocked"] = serde_json::Value::Bool(true);
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        sessions.push(serde_json::json!({
+            "id": session_id,
+            "title": title,
+            "titleLocked": true,
+        }));
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&parsed).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Fleet-internal cwd detection: leader scratch lives in temp/apix-leader-scratch,
+/// worker sessions run inside project .fleet/<taskId> workspaces.
+fn is_fleet_internal_cwd(cwd: &str) -> bool {
+    let norm = cwd.replace('/', "\\").to_lowercase();
+    norm.contains("apix-leader-scratch") || norm.contains("\\.fleet\\") || norm.ends_with("\\.fleet")
+}
+
+/// Fleet prompt signatures are machine-generated constants (leader.rs/worker.rs) —
+/// a session whose first user text starts with one is fleet machinery, even when its
+/// cwd is a real project dir (v1-era leaders and workers ran in project cwds, before
+/// the scratch-cwd/.fleet-workspace discipline). Prefix match: protocol-error retries
+/// append the failure detail to the same signature, and worker prompts embed the role.
+/// Human prompts never take these exact shapes.
+fn is_fleet_prompt_signature(first_user_text: &str) -> bool {
+    const LEADER_SIGNATURES: [&str; 4] = ["请输出下一轮 JSON。", "请输出计划卡 JSON。", "请输出验收 JSON。", "请输出会诊 JSON。"];
+    LEADER_SIGNATURES.iter().any(|sig| first_user_text.starts_with(sig))
+        || first_user_text.starts_with("你是一支 AI 工作团队里的「")
+}
+
+fn filetime_ms(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Extract the session uuid from `<timestamp>_<uuid>.jsonl`.
+fn parse_session_filename(name: &str) -> Option<String> {
+    let stem = name.strip_suffix(".jsonl")?;
+    let (_, uuid) = stem.rsplit_once('_')?;
+    if uuid.len() >= 8 {
+        Some(uuid.to_string())
+    } else {
+        None
+    }
+}
+
+/// Cheap JSON string-field extraction without full parse: finds `"key":"value"` and unescapes.
+/// Scanning 1000 sessions must stay under 500ms — full serde parse of every line is too slow.
+fn extract_json_string(line: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let pos = line.find(&needle)?;
+    let rest = &line[pos + needle.len()..];
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some(other) => {
+                    out.push(other);
+                }
+                None => break,
+            },
+            '"' => return Some(out),
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+pub struct HeadScan {
+    pub has_header: bool,
+    pub cwd: Option<String>,
+    pub first_user_text: Option<String>,
+}
+
+/// Cheap head scan: line 1 gives the session header (authoritative cwd);
+/// subsequent lines scanned for first user message text. Stops early.
+fn scan_head(path: &Path, max_lines: usize) -> HeadScan {
+    let mut result = HeadScan { has_header: false, cwd: None, first_user_text: None };
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return result,
+    };
+    let reader = BufReader::new(file);
+    for (i, line) in reader.lines().enumerate() {
+        if i >= max_lines || (result.has_header && result.first_user_text.is_some()) {
+            break;
+        }
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if line.is_empty() {
+            continue;
+        }
+        if i == 0 && line.starts_with("{\"type\":\"session\"") {
+            result.has_header = true;
+            result.cwd = extract_json_string(&line, "cwd");
+            continue;
+        }
+        if result.first_user_text.is_none() && line.contains("\"role\":\"user\"") {
+            // content is an array of parts: [{"type":"text","text":"..."}] — first text part wins.
+            if let Some(text) = extract_json_string(&line, "text") {
+                if !text.is_empty() {
+                    result.first_user_text = Some(text.chars().take(120).collect());
+                }
+            }
+        }
+    }
+    result
+}
+
+/// Scan a pi sessions root (`~/.pi/agent/sessions`) returning all session files, newest first.
+pub fn scan_sessions(root: &Path) -> Vec<ScannedSession> {
+    let mut out = Vec::new();
+    let dirs = match fs::read_dir(root) {
+        Ok(d) => d,
+        Err(_) => return out,
+    };
+    for entry in dirs.flatten() {
+        let dir_path = entry.path();
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let files = match fs::read_dir(&dir_path) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        for file in files.flatten() {
+            let fpath = file.path();
+            let fname = file.file_name().to_string_lossy().to_string();
+            if !fname.ends_with(".jsonl") {
+                continue;
+            }
+            let Some(id) = parse_session_filename(&fname) else { continue };
+            let meta = match file.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let head = scan_head(&fpath, 40);
+            let cwd = head.cwd.unwrap_or_default();
+            let fleet_internal = is_fleet_internal_cwd(&cwd)
+                || head.first_user_text.as_deref().is_some_and(is_fleet_prompt_signature);
+            out.push(ScannedSession {
+                id,
+                path: fpath,
+                cwd,
+                created_ms: meta.created().map(filetime_ms).unwrap_or(0),
+                modified_ms: meta.modified().map(filetime_ms).unwrap_or(0),
+                size_bytes: meta.len(),
+                first_user_text: head.first_user_text,
+                has_header: head.has_header,
+                fleet_internal,
+                custom_title: None,
+            });
+        }
+    }
+    out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    out
+}
+
+/// Deep stats for a single session — exact message entry count.
+/// Used on-demand, not in batch scan.
+pub fn session_message_count(path: &Path) -> usize {
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return 0,
+    };
+    BufReader::new(file)
+        .lines()
+        .filter(|l| l.as_ref().map(|s| s.contains("\"type\":\"message\"")).unwrap_or(false))
+        .count()
+}
+
+/// One renderable timeline entry extracted from a pi session file.
+/// Process-layer entries (thinking/tool) are v1's soul: the timeline shows the
+/// work, not just the conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum HistoryEntry {
+    #[serde(rename = "message")]
+    Message {
+        role: String,
+        text: String,
+        /// pi tree-entry id — the fork/navigate anchor. None for entries
+        /// whose line lacked it (never in practice; pi always writes ids).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        entry_id: Option<String>,
+        /// ISO-8601 write time from the log line — drives the bubble timestamp.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
+        /// assistant-only: provider/model/level/duration from the file itself —
+        /// the turn meta strip survives restarts because these ARE the record.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
+    #[serde(rename = "thinking")]
+    Thinking {
+        text: String,
+        /// live-persisted reasoning clock — pi's jsonl keeps no per-part time,
+        /// so the host annotates durations into a sidecar as live rows settle
+        /// and scan merges them back. absent means unknowable, never zero.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+    },
+    #[serde(rename = "tool")]
+    Tool {
+        id: String,
+        name: String,
+        /// Key argument summary — command for bash, path for file tools (truncated).
+        summary: String,
+        /// Tool arguments with long strings capped — the timeline needs them for
+        /// semantic verbs (read/edit/bash phrasing) and inline diffs; the summary
+        /// alone cannot reconstruct either. Strings beyond 8000 chars truncate.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        args: Option<serde_json::Value>,
+        result_text: Option<String>,
+        is_error: bool,
+        duration_ms: Option<u64>,
+    },
+}
+
+/// Read timeline entries from a session JSONL: user/assistant text, thinking
+/// blocks, and tool calls paired with their results.
+///
+/// Files grow to tens of MB in real usage — stream line-by-line, parse only
+/// `"type":"message"` lines, keep at most the last `max` entries (tail-biased).
+pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
+    #[derive(Deserialize)]
+    struct Line {
+        message: Option<Msg>,
+    }
+    #[derive(Deserialize)]
+    struct Msg {
+        role: Option<String>,
+        content: Option<serde_json::Value>,
+        // toolResult pairing fields live on the message itself
+        #[serde(rename = "toolCallId")]
+        tool_call_id: Option<String>,
+        #[serde(rename = "isError")]
+        is_error: Option<bool>,
+        #[serde(rename = "durationMs")]
+        duration_ms: Option<u64>,
+        // assistant turn provenance — present only on assistant messages, the
+        // file's own record of which model spoke, at what level, how long it took
+        provider: Option<String>,
+        model: Option<String>,
+        #[serde(rename = "thinkingLevel")]
+        thinking_level: Option<String>,
+    }
+
+    // pi sessions are TREES, not linear logs: every line carries id+parentId,
+    // and tree navigation (revert/delete) leaves the abandoned branch in the
+    // file. the active timeline is the ancestor chain of the file's LAST line —
+    // linear reading would resurrect dead branches. two passes keep memory flat
+    // on 90MB+ production sessions: pass 1 extracts only id/parentId from each
+    // line's small prefix (ids precede the heavy content), pass 2 full-parses
+    // just the lines that landed on the active chain.
+    let light = scan_line_light(path);
+    if light.is_empty() {
+        return Vec::new();
+    }
+
+    // walk the parent chain backwards from the last line — the active branch.
+    let parents: std::collections::HashMap<&str, Option<&str>> =
+        light.iter().map(|l| (l.id.as_str(), l.parent.as_deref())).collect();
+    let mut chain: Vec<&str> = Vec::new();
+    {
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut cur: Option<&str> = light.last().map(|l| l.id.as_str());
+        while let Some(id) = cur {
+            if !seen.insert(id) {
+                break; // corrupt file with a parent cycle — stop rather than spin
+            }
+            chain.push(id);
+            if chain.len() > light.len() + 1 {
+                break;
+            }
+            cur = parents.get(id).copied().flatten();
+        }
+        chain.reverse();
+    }
+    // tail-bias: only the last `max` chain entries can render — earlier members
+    // are dropped before any content extraction, so giant sessions stay cheap.
+    let chain_set: std::collections::HashSet<&str> = chain.iter().copied().collect();
+
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return Vec::new(),
+    };
+    let mut out: Vec<HistoryEntry> = Vec::new();
+    // toolCall id → index in `out`, for pairing results into their call entry.
+    let mut tool_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for line in BufReader::new(file).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if !line.contains("\"type\":\"message\"") {
+            continue;
+        }
+        let id = extract_light_field(&line, "id").unwrap_or_default();
+        if !chain_set.contains(id.as_str()) {
+            continue;
+        }
+        let ts = extract_light_field(&line, "timestamp");
+        let parsed: Line = match serde_json::from_str(&line) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let Some(msg) = parsed.message else { continue };
+        let Some(role) = msg.role.clone() else { continue };
+
+        if role == "toolResult" {
+            // Pair into the originating tool call entry.
+            let pair_idx = msg.tool_call_id.as_ref().and_then(|id| tool_index.get(id)).copied();
+            if let Some(idx) = pair_idx {
+                if let Some(HistoryEntry::Tool { result_text, is_error, duration_ms, .. }) = out.get_mut(idx) {
+                    let mut text = String::new();
+                    if let Some(serde_json::Value::Array(parts)) = msg.content {
+                        for part in parts {
+                            if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+                                if !text.is_empty() {
+                                    text.push('\n');
+                                }
+                                text.push_str(t);
+                            }
+                        }
+                    }
+                    const RESULT_CAP: usize = 4000;
+                    if text.len() > RESULT_CAP {
+                        text.truncate(RESULT_CAP);
+                        text.push_str("…");
+                    }
+                    *result_text = if text.trim().is_empty() { None } else { Some(text) };
+                    *is_error = msg.is_error.unwrap_or(false);
+                    *duration_ms = msg.duration_ms;
+                }
+            }
+            continue;
+        }
+
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+
+        let mut text = String::new();
+        if let Some(serde_json::Value::Array(parts)) = msg.content {
+            for part in parts {
+                let ptype = part.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                match ptype {
+                    "text" => {
+                        if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+                            if !text.is_empty() {
+                                text.push('\n');
+                            }
+                            text.push_str(t);
+                        }
+                    }
+                    "thinking" => {
+                        if role == "assistant" {
+                            if let Some(t) = part.get("thinking").and_then(|t| t.as_str()).or_else(|| part.get("text").and_then(|t| t.as_str())) {
+                                if !t.trim().is_empty() {
+                                    out.push(HistoryEntry::Thinking { text: t.to_string(), duration_ms: None });
+                                }
+                            }
+                        }
+                    }
+                    "toolCall" => {
+                        let id = part.get("id").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                        let name = part.get("name").and_then(|t| t.as_str()).unwrap_or("tool").to_string();
+                        let args = part.get("arguments").cloned().unwrap_or(serde_json::Value::Null);
+                        let summary = summarize_tool_args(&name, &args);
+                        let idx = out.len();
+                        out.push(HistoryEntry::Tool {
+                            id: id.clone(),
+                            name,
+                            summary,
+                            args: cap_tool_args(&args),
+                            result_text: None,
+                            is_error: false,
+                            duration_ms: None,
+                        });
+                        if !id.is_empty() {
+                            tool_index.insert(id, idx);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !text.trim().is_empty() {
+            out.push(HistoryEntry::Message {
+                provider: msg.provider.clone(),
+                model: msg.model.clone(),
+                level: msg.thinking_level.clone(),
+                duration_ms: msg.duration_ms,
+                role,
+                text,
+                entry_id: if id.is_empty() { None } else { Some(id) },
+                timestamp: ts,
+            });
+        }
+        while out.len() > max {
+            // Tail-biased cap: drop oldest. Vec::remove(0) is O(n) but n is
+            // small (cap 500) and sessions rarely exceed it in practice.
+            out.remove(0);
+        }
+    }
+    // sidecar merge: live-settled thinking durations keyed by fnv1a(text).
+    // the sidecar is OUR annotation, never pi's data — co-located so it
+    // travels with the session file it describes
+    let sidecar = sidecar_path_for(path);
+    if let Ok(raw) = std::fs::read_to_string(&sidecar) {
+        if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, u64>>(&raw) {
+            for entry in out.iter_mut() {
+                if let HistoryEntry::Thinking { text, duration_ms } = entry {
+                    if let Some(ms) = map.get(&fnv1a_hex(text)) {
+                        *duration_ms = Some(*ms);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One jsonl line's tree metadata — the only data needed to reconstruct chain
+/// membership, extracted from the line prefix without JSON-parsing megabyte
+/// tool results or base64 image payloads.
+struct LightLine {
+    id: String,
+    parent: Option<String>,
+}
+
+/// Extract a top-level `"field":"value"` pair from a jsonl line's first bytes.
+/// pi writes type/id/parentId before any heavy payload, so scanning the prefix
+/// is sufficient; falls back further into the line only when absent upfront.
+fn extract_light_field(line: &str, field: &str) -> Option<String> {
+    let needle = format!("\"{}\":\"", field);
+    // char-boundary-safe prefix: hard slicing panics mid-UTF8 on CJK content,
+    // and a panicking command task leaves the invoke promise hanging forever
+    let search_window = line.get(..512).unwrap_or(line);
+    let start = search_window.find(&needle)? + needle.len();
+    let rest = &search_window[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn scan_line_light(path: &Path) -> Vec<LightLine> {
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if !line.contains("\"id\":\"") {
+            continue;
+        }
+        let Some(id) = extract_light_field(&line, "id") else { continue };
+        if id.is_empty() {
+            continue;
+        }
+        let parent = extract_light_field(&line, "parentId").filter(|p| !p.is_empty());
+        out.push(LightLine { id, parent });
+    }
+    out
+}
+
+/// Cap tool argument strings for timeline transport: diff reconstruction needs
+/// real content (write/edit bodies), but unbounded args would bloat the IPC
+/// payload — a 1 MiB write is pi-truncated anyway. 8000 chars covers realistic
+/// edit hunks; longer values truncate with a marker so the UI never lies.
+fn cap_tool_args(args: &serde_json::Value) -> Option<serde_json::Value> {
+    const CAP: usize = 8000;
+    let obj = args.as_object()?;
+    let mut out = serde_json::Map::new();
+    for (k, v) in obj {
+        let capped = match v {
+            serde_json::Value::String(s) if s.len() > CAP => {
+                let mut t = s.chars().take(CAP).collect::<String>();
+                t.push_str("…[truncated]");
+                serde_json::Value::String(t)
+            }
+            other => other.clone(),
+        };
+        out.insert(k.clone(), capped);
+    }
+    Some(serde_json::Value::Object(out))
+}
+
+/// Key argument summary for the collapsed tool row: command for shell tools,
+/// path for file tools, otherwise the first string value — truncated hard.
+fn summarize_tool_args(name: &str, args: &serde_json::Value) -> String {
+    let pick = match name {
+        "bash" | "shell" | "cmd" | "powershell" => args.get("command"),
+        "read" | "write" | "edit" | "ls" | "glob" | "grep" => args.get("path").or_else(|| args.get("file_path")),
+        _ => None,
+    };
+    let raw = pick
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            args.as_object().and_then(|obj| obj.values().find_map(|v| v.as_str())).map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+    let one_line = raw.replace('\n', " ⏎ ");
+    const CAP: usize = 120;
+    if one_line.len() > CAP {
+        let mut s = one_line.chars().take(CAP).collect::<String>();
+        s.push('…');
+        s
+    } else {
+        one_line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn parses_session_filenames() {
+        assert_eq!(
+            parse_session_filename("2026-11-28T16-18-04-270Z_01a222f3-0f6d-743c-9b2a-7fd9195439f0.jsonl"),
+            Some("01a222f3-0f6d-743c-9b2a-7fd9195439f0".to_string())
+        );
+        assert_eq!(parse_session_filename("garbage.jsonl"), None);
+    }
+
+    #[test]
+    fn extracts_json_strings_with_escapes() {
+        let line = r#"{"type":"session","cwd":"C:\\projects\\Apix"}"#;
+        assert_eq!(extract_json_string(line, "cwd"), Some("C:\\projects\\Apix".to_string()));
+        assert_eq!(extract_json_string(line, "missing"), None);
+    }
+
+    #[test]
+    fn scans_real_sessions_fast() {
+        let Some(profile) = std::env::var_os("USERPROFILE") else {
+            return; // environment-dependent, skip silently on CI
+        };
+        let root = PathBuf::from(profile).join(".pi").join("agent").join("sessions");
+        if !root.exists() {
+            return;
+        }
+        let start = Instant::now();
+        let sessions = scan_sessions(&root);
+        let elapsed = start.elapsed();
+        println!("scanned {} sessions in {:?}", sessions.len(), elapsed);
+        assert!(!sessions.is_empty());
+        // Real sessions must carry authoritative cwd from headers.
+        let with_cwd = sessions.iter().filter(|s| !s.cwd.is_empty()).count();
+        assert!(with_cwd > 0, "no session headers decoded");
+        // Perf gate proxy: full scan should stay far below 500ms even at scale.
+        assert!(elapsed.as_millis() < 500, "scan too slow: {:?}", elapsed);
+    }
+
+    #[test]
+    fn synthetic_thousand_sessions_benchmark() {
+        // Build a synthetic sessions tree: 20 dirs × 50 files = 1000 sessions.
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("apix-bench-{nanos}"));
+        for d in 0..20 {
+            let dir = root.join(format!("--C--projects-bench{d}--"));
+            fs::create_dir_all(&dir).unwrap();
+            for f in 0..50 {
+                let content = concat!(
+                    "{\"type\":\"session\",\"version\":3,\"id\":\"x\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"C:\\\\projects\\\\bench\"}\n",
+                    "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello bench\"}]}}\n"
+                );
+                fs::write(
+                    dir.join(format!("2026-01-01T00-00-00-000Z_00000000-0000-0000-0000-{d:02}{f:02}0000000f.jsonl")),
+                    content,
+                )
+                .unwrap();
+            }
+        }
+        let start = Instant::now();
+        let sessions = scan_sessions(&root);
+        let elapsed = start.elapsed();
+        println!("synthetic 1000 sessions scanned in {:?}", elapsed);
+        assert_eq!(sessions.len(), 1000);
+        assert!(sessions.iter().all(|s| s.cwd == "C:\\projects\\bench"));
+        assert!(sessions.iter().all(|s| s.first_user_text.as_deref() == Some("hello bench")));
+        // The Phase 2 performance gate.
+        assert!(elapsed.as_millis() < 500, "1000-session scan blew budget: {:?}", elapsed);
+        fs::remove_dir_all(&root).ok();
+    }
+}
+
+
+/// fnv1a-64 over utf-8 — the cross-language key both the live annotator (js)
+/// and this scanner must agree on byte-for-byte
+fn fnv1a_hex(text: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", h)
+}
+
+pub fn sidecar_path_for(session_path: &Path) -> std::path::PathBuf {
+    let mut p = session_path.as_os_str().to_os_string();
+    p.push(".thinkdur.json");
+    std::path::PathBuf::from(p)
+}
+
+/// merge-write live thinking durations into the session's sidecar file
+pub fn write_thinking_durations(session_path: &Path, entries: &[(String, u64)]) -> Result<(), String> {
+    let sidecar = sidecar_path_for(session_path);
+    let mut map: std::collections::HashMap<String, u64> = std::fs::read_to_string(&sidecar)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    for (k, v) in entries {
+        map.insert(k.clone(), *v);
+    }
+    let out = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+    std::fs::write(&sidecar, out).map_err(|e| e.to_string())
+}

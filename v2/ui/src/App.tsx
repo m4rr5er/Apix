@@ -1,0 +1,139 @@
+import { useEffect , useRef} from "react";
+import { useAtom, useAtomValue } from "jotai";
+import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom } from "./atoms";
+import { Sidebar } from "./components/Sidebar";
+import { WindowResizeHandles } from "./components/WindowResizeHandles";
+
+// view-transition flip depth — overlapping theme flips must not
+// strip the suppression class from under a running transition
+let vtDepth = 0;
+import { Splash } from "./components/Splash";
+import { TitleBar } from "./components/TitleBar";
+import { SessionTabs } from "./components/SessionTabs";
+import { SecurityApprovalLayer } from "./components/SecurityApprovalLayer";
+import { TooltipLayer } from "./components/TooltipLayer";
+import { SessionsPage } from "./pages/SessionsPage";
+import { ArsenalPage } from "./pages/ArsenalPage";
+import { UsagePage } from "./pages/UsagePage";
+import { DocsPage } from "./pages/DocsPage";
+import { StubPage } from "./pages/StubPage";
+import { FleetPage } from "./pages/FleetPage";
+import { TerminalPage } from "./pages/TerminalPage";
+import { GitPage } from "./pages/GitPage";
+import { RosterPage } from "./pages/RosterPage";
+import { SettingsModal } from "./components/SettingsModal";
+import { SettingsPage } from "./pages/SettingsPage";
+
+const PAGE_META: Record<string, { title: string; note: string }> = {
+  fleet: { title: "多智能体任务", note: "多 agent 编排控制台——任务卡 / DAG / 验收流水。" },
+  agents: { title: "智能体", note: "智能体配置：角色 / 提示词 / 模型链。" },
+  extensions: { title: "扩展中心", note: "skills / MCP / 扩展 / 提示词统一管理。" },
+  terminal: { title: "终端", note: "PTY 终端面板——portable-pty 驱动。" },
+  git: { title: "Git", note: "Git 面板 + GitHub 身份连接器。" },
+  usage: { title: "用量", note: "今日 token 消耗与成本分布。" },
+  docs: { title: "文档", note: "内置文档与指南。" },
+  settings: { title: "设置", note: "应用设置与偏好。" },
+};
+
+export function App() {
+  const page = useAtomValue(pageAtom);
+  const splashPhase = useAtomValue(splashPhaseAtom);
+  const [, loadProjects] = useAtom(loadProjectsAtom);
+  const [, loadSessions] = useAtom(loadSessionsAtom);
+  const [, loadSettings] = useAtom(loadSettingsAtom);
+
+  // Sessions load at shell level — the sidebar tree is the session browser and
+  // needs them regardless of which page is active (TTL-cached, cheap on repeat).
+  useEffect(() => {
+    void loadProjects();
+    void loadSessions();
+    void loadSettings();
+  }, [loadProjects, loadSessions, loadSettings]);
+
+  // theme lives on <html data-theme> — every token override and the brand
+  // crossfade key off it; settings.theme is the persisted source of truth.
+  // theme-animating scopes the 400ms surface crossfade to the flip moment only
+  // (permanent transitions would drag every hover to 400ms)
+  const theme = useAtomValue(themeAtom);
+  const prevTheme = useRef(theme);
+  useEffect(() => {
+    const root = document.documentElement;
+    const first = prevTheme.current === theme && root.dataset.theme !== theme;
+    prevTheme.current = theme;
+    // diagonal circular reveal (top-left → bottom-right) via view transitions:
+    // the screenshots carry the metamorphosis so live colors must SNAP — the
+    // 400ms crossfade class would double-expose the wipe, it stays off.
+    // no support → fall back to the surface crossfade.
+    const vt = document.startViewTransition?.bind(document);
+    if (vt && !first) {
+      // theme-vt suppresses the switch's own transitions for the flip — the
+      // capture must show the FINAL state (thumb slid, sun up) because the
+      // live animation is invisible under the snapshot overlay anyway; the
+      // observed transformation is the 640ms crossfade of the button's own
+      // capture pair, synchronized to the wipe's clock. concurrent counter
+      // guards rapid re-flips.
+      vtDepth += 1;
+      root.classList.add("theme-vt");
+      const t = vt(() => {
+        root.dataset.theme = theme;
+      });
+      t.finished.finally(() => {
+        vtDepth -= 1;
+        if (vtDepth === 0) root.classList.remove("theme-vt");
+      });
+      return;
+    }
+    root.classList.add("theme-animating");
+    root.dataset.theme = theme;
+    const t = setTimeout(() => root.classList.remove("theme-animating"), 520);
+    return () => clearTimeout(t);
+  }, [theme]);
+
+  // font scale rides the same html element — token ladder overrides key off it
+  const settings = useAtomValue(settingsAtom);
+  useEffect(() => {
+    const scale = settings?.font_scale;
+    document.documentElement.dataset.fontScale = scale === "small" || scale === "large" ? scale : "medium";
+  }, [settings?.font_scale]);
+
+  const shellReady = splashPhase === "exit" || splashPhase === "done";
+
+  return (
+    <div className="app-root">
+      <Splash />
+      <TooltipLayer />
+      <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`}>
+        <Sidebar />
+        <div className="app-col">
+          <TitleBar><SessionTabs /></TitleBar>
+          <main className="app-main">
+            {page === "sessions" ? <SessionsPage /> : page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />}
+            <SettingsModal />
+            <ToastHost />
+          </main>
+        </div>
+      </div>
+      <SecurityApprovalLayer />
+      <WindowResizeHandles />
+    </div>
+  );
+}
+
+// ToastHost — renders the global transient toast (toastAtom), auto-dismiss after 2.4s.
+function ToastHost() {
+  const [toast, setToast] = useAtom(toastAtom);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2400);
+    return () => clearTimeout(timer);
+  }, [toast, setToast]);
+  if (!toast) return null;
+  return (
+    <div className="toast-host">
+      <div className="toast-item">
+        <span className="toast-dot" />
+        {toast}
+      </div>
+    </div>
+  );
+}
