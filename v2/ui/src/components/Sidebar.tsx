@@ -310,7 +310,7 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
     askStage === 1 ? (
       <ConfirmDialog
         title={t("删除会话")}
-        body={t("删除后不可恢复：文件直接移除，不进回收站。会话库跨应用共享——v1 里的这个会话也会一并消失。")}
+        body={t("这是对 pi 会话库级别的删除——文件直接移除、不进回收站。会话库是共享的，任何使用它的应用里这个会话都会一并消失。")}
         confirmLabel={t("继续")}
         danger
         onConfirm={() => setAskStage(2)}
@@ -482,12 +482,20 @@ function ChatTree() {
   const tree = useMemo(() => {
     const defaultId = settings?.default_workspace_id ?? "builtin-chat";
     const defaultExists = projects.some((p) => p.id === defaultId);
+    const archivedIds = new Set(projects.filter((p) => p.archived).map((p) => p.id));
     const byProject = new Map<string, ScannedSession[]>();
     const orphans: ScannedSession[] = [];
+    const hiddenCount = new Map<string, number>();
     for (const s of userSessions) {
       const owner = ownerProjectId(s.cwd, projects) ?? (defaultExists ? defaultId : null);
       if (!owner) {
         orphans.push(s);
+        continue;
+      }
+      if (archivedIds.has(owner)) {
+        // archived workspace sessions hide with their workspace — falling into
+        // the orphans bucket instead would make archive pointless
+        hiddenCount.set(owner, (hiddenCount.get(owner) ?? 0) + 1);
         continue;
       }
       const list = byProject.get(owner) ?? [];
@@ -496,7 +504,7 @@ function ChatTree() {
     }
     for (const list of byProject.values()) list.sort((a, b) => b.modified_ms - a.modified_ms);
     orphans.sort((a, b) => b.modified_ms - a.modified_ms);
-    return { byProject, orphans };
+    return { byProject, orphans, hiddenCount };
   }, [userSessions, projects, settings]);
 
   const openInMain = (s: ScannedSession) => {
@@ -549,7 +557,7 @@ function ChatTree() {
           </button>
         </span>
       </div>
-      {projects.map((p) => {
+      {projects.filter((p) => !p.archived).map((p) => {
         const items = tree.byProject.get(p.id) ?? [];
         const isCollapsed = collapsed[p.id] !== false;
         const isActiveProject = activeProject === p.id;
@@ -581,10 +589,10 @@ function ChatTree() {
                     action: () => {
                       void (async () => {
                         try {
-                          await bridge.projectsRemove(p.id);
+                          await bridge.projectsSetArchived(p.id, true);
                           await loadProjects();
                         } catch {
-                          /* removal failures surface as the node staying put */
+                          /* archive failures surface as the node staying put */
                         }
                       })();
                     },
@@ -681,6 +689,56 @@ function ChatTree() {
               {tree.orphans.map((s) => (
                 <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {projects.some((p) => p.archived) && (
+        <div className="tree-project">
+          <button
+            className="tree-project-row tree-project-row-dim"
+            data-tip={t("已归档的工作区——展开可恢复")}
+            onClick={() => setCollapsed((c) => ({ ...c, "__archived__": c["__archived__"] === false ? true : false }))}
+          >
+            <svg
+              className={`tree-chevron ${collapsed["__archived__"] === false ? "tree-chevron-open" : ""}`}
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              aria-hidden
+            >
+              <path d="M3 1.5 L7 5 L3 8.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+            </svg>
+            <span className="tree-project-name">{t("已归档")}</span>
+            <span className="tree-project-count">{projects.filter((p) => p.archived).length}</span>
+          </button>
+          <div className={`tree-children-shell${collapsed["__archived__"] !== false ? " is-collapsed" : ""}`}>
+            <div className="tree-children">
+              {projects
+                .filter((p) => p.archived)
+                .map((ap) => (
+                  <button
+                    key={ap.id}
+                    className="tree-session tree-session-dim sidebar-row-enter"
+                    data-tip={t("点击恢复此工作区（{count} 个会话随之回来）").replace("{count}", String(tree.hiddenCount.get(ap.id) ?? 0))}
+                    onClick={() => {
+                      void (async () => {
+                        try {
+                          await bridge.projectsSetArchived(ap.id, false);
+                          await loadProjects();
+                        } catch {
+                          /* restore failures surface as the row staying put */
+                        }
+                      })();
+                    }}
+                  >
+                    <span className="tree-session-title">{ap.name}</span>
+                    <span className="tree-session-time">
+                      <MIcon name="undo" size={13} />
+                    </span>
+                  </button>
+                ))}
             </div>
           </div>
         </div>

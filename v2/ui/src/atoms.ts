@@ -300,6 +300,18 @@ export const createDraftSessionAtom = atom(null, (_get, set, projectPath: string
 /// variant off it (only one draft tab exists at a time, so a global epoch is safe).
 export const backdropEpochAtom = atom(0);
 
+/// A fresh session must never land invisibly inside an archived workspace —
+/// creating one resurrects the workspace. The projects atom updates optimistically
+/// (the tree reacts this frame) while the backend write trails behind fire-and-forget.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function resurrectIfArchived(project: { id: string; archived?: boolean }, set: any) {
+  if (!project.archived) return;
+  set(projectsAtom, (prev: Array<{ id: string; archived?: boolean }>) =>
+    prev.map((p) => (p.id === project.id ? { ...p, archived: false } : p)),
+  );
+  void bridge.projectsSetArchived(project.id, false).catch(() => {});
+}
+
 export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
   set(autoHomeSuppressedAtom, false);
   // dedupe: an existing virtual draft IS the new-session surface — reuse it
@@ -320,6 +332,7 @@ export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
     projects.find((p) => p.id === (settings?.default_workspace_id ?? "builtin-chat")) ??
     projects[0];
   if (!project) return;
+  resurrectIfArchived(project, set);
   set(createDraftSessionAtom, project.path);
 });
 
@@ -386,6 +399,7 @@ export const useAgentSessionAtom = atom(null, (get, set, profile: { id: string; 
     virgin: true,
     custom_title: profile.name,
   };
+  if (project) resurrectIfArchived(project, set);
   sessionAgentBindings.set(draft.id, { agentId: profile.id, name: profile.name, icon: profile.icon, systemPrompt: profile.systemPrompt });
   set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
   set(openSessionAtom, draft);

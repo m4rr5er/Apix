@@ -25,6 +25,10 @@ pub struct Project {
     pub path: String,
     #[serde(default)]
     pub pinned: bool,
+    /// Archived workspaces hide from the tree along with their sessions —
+    /// nothing on disk moves; the flag is the whole semantics.
+    #[serde(default)]
+    pub archived: bool,
     #[serde(default)]
     pub last_opened_at: u64,
     #[serde(default)]
@@ -93,6 +97,7 @@ impl ProjectStore {
                 name: CHAT_PROJECT_NAME.into(),
                 path: chat_path,
                 pinned: true,
+                archived: false,
                 last_opened_at: 0,
                 sort_order: 0,
             }),
@@ -142,6 +147,7 @@ impl ProjectStore {
             name: display,
             path: normalized,
             pinned: false,
+            archived: false,
             last_opened_at: now_ms(),
             sort_order,
         };
@@ -162,6 +168,17 @@ impl ProjectStore {
             self.save()?;
         }
         Ok(removed)
+    }
+
+    /// Archive or restore a workspace. Unlike remove this never validates against
+    /// the builtin chat project — hiding the catch-all is a legitimate user choice;
+    /// creating a fresh session there auto-restores it (sidebar-side logic).
+    pub fn set_archived(&mut self, id: &str, archived: bool) -> Result<(), String> {
+        let Some(p) = self.projects.iter_mut().find(|p| p.id == id) else {
+            return Err(format!("project not found: {id}"));
+        };
+        p.archived = archived;
+        self.save()
     }
 
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {

@@ -358,6 +358,7 @@ html[data-theme="light"] .nav-item-active::before {
   transition: color var(--dur-fast) var(--ease);
 }
 .tree-project-row:hover .tree-folder-icon { color: var(--fg-70); }
+.tree-project-row-dim { opacity: 0.62; }
 .tree-project-row-empty .tree-project-name,
 .tree-project-row-empty .tree-folder-icon { color: var(--fg-30); }
 .tree-project-row-empty .tree-chevron { color: transparent; }

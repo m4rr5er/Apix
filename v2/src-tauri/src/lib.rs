@@ -16,6 +16,55 @@ pub fn user_data_dir() -> PathBuf {
     PathBuf::from(appdata).join("ApixData")
 }
 
+/// Panic black box — every panic anywhere in the process is appended to
+/// crash-panics.log with thread, location, message and a backtrace. 0xc0000409
+/// fast-fail crashes (the 2026-12-04 crash-loop incident) taught: a panic with
+/// no evidence is a bug you can never fix. stderr still gets the default output.
+fn install_panic_blackbox() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("<unnamed>").to_string();
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".into());
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "<non-string payload>".into()
+        };
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let record = format!(
+            "
+=== panic ts={} thread={} at {} ===
+{}
+{:?}
+",
+            millis,
+            thread_name,
+            location,
+            payload,
+            backtrace,
+        );
+        let log = user_data_dir().join("crash-panics.log");
+        if let Some(parent) = log.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = f.write_all(record.as_bytes());
+        }
+        default_hook(info);
+    }));
+}
+
 fn legacy_pideck_dir() -> PathBuf {
     let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
     PathBuf::from(appdata).join("PiDeck-dev")
@@ -38,6 +87,7 @@ pub fn apply_autostart(app: &tauri::AppHandle, enabled: bool) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_blackbox();
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .on_window_event(|window, event| {
@@ -232,6 +282,7 @@ pub fn run() {
             ipc::projects_list,
             ipc::projects_add,
             ipc::projects_remove,
+            ipc::projects_set_archived,
             ipc::projects_rename,
             ipc::projects_set_pinned,
             ipc::sessions_scan,

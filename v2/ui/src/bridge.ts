@@ -11,6 +11,7 @@ export interface Project {
   name: string;
   path: string;
   pinned: boolean;
+  archived: boolean;
   lastOpenedAt: number;
   sortOrder: number;
 }
@@ -356,6 +357,7 @@ export const bridge = {
   projectsAdd: (path: string, name?: string) => invoke<Project>("projects_add", { path, name }),
   pickFolder: () => invoke<string | null>("pick_folder"),
   projectsRemove: (id: string) => invoke<boolean>("projects_remove", { id }),
+  projectsSetArchived: (id: string, archived: boolean) => invoke<void>("projects_set_archived", { id, archived }),
   projectsRename: (id: string, name: string) => invoke<void>("projects_rename", { id, name }),
   projectsSetPinned: (id: string, pinned: boolean) => invoke<void>("projects_set_pinned", { id, pinned }),
 

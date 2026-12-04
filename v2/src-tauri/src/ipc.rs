@@ -266,6 +266,12 @@ pub async fn projects_remove(state: State<'_, Arc<AppState>>, id: String) -> Res
 }
 
 #[tauri::command]
+pub async fn projects_set_archived(state: State<'_, Arc<AppState>>, id: String, archived: bool) -> Result<(), String> {
+    let mut store = state.projects.lock().await;
+    store.set_archived(&id, archived)
+}
+
+#[tauri::command]
 pub async fn projects_rename(state: State<'_, Arc<AppState>>, id: String, name: String) -> Result<(), String> {
     let mut store = state.projects.lock().await;
     store.rename(&id, &name)

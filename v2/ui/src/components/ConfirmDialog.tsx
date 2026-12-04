@@ -4,6 +4,7 @@
 // dimmed backdrop, scale-in card, full keyboard semantics (Esc cancels,
 // Enter confirms), safe-default focus on cancel for destructive actions.
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
 
 export interface ConfirmDialogProps {
@@ -40,7 +41,7 @@ export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, on
     return () => window.removeEventListener("keydown", onKey);
   }, [danger, onCancel, onConfirm]);
 
-  return (
+  return createPortal(
     <div className="confirm-overlay" onClick={onCancel}>
       <div className="confirm-card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
         <div className="confirm-row">
@@ -63,6 +64,7 @@ export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, on
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
