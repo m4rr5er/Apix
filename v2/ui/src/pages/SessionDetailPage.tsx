@@ -476,6 +476,24 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     timelineEndRef.current?.scrollIntoView({ block: "end" });
   }, []);
 
+  // pin semantics: the timeline auto-scrolls on new content ONLY while the user
+  // is pinned to the bottom. scrolling up unpins — the stream must never yank
+  // them away from what they are reading — scrolling back down re-pins. The
+  // threshold matches the scroll-end fab's 48px so the two never disagree.
+  const pinnedRef = useRef(true);
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  const scrollToEndIfPinned = useCallback(() => {
+    if (pinnedRef.current) timelineEndRef.current?.scrollIntoView({ block: "end" });
+  }, []);
+
 // sidecar persistence: thinking durations are OUR annotation, captured once
   // at settle time and written through — reloaded sessions read them back from
   // the sidecar instead of guessing. keyed by content hash, immune to ordering
@@ -504,7 +522,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     void (async () => {
       try {
         // Draft sessions have no file yet — empty path means spawn fresh, no history.
-        const history = await (session.path ? bridge.sessionsReadHistory(session.path, 500) : []);
+        const history = await (session.path ? bridge.sessionsReadHistory(session.path, 2000) : []);
         if (cancelled) return;
         setEntries(
           history.flatMap((h): import("../atoms").TimelineEntry[] => {
@@ -625,12 +643,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         const thinking = extractThinkingText(p);
         if (thinking) {
           setEntries((prev) => upsertStreamingThinking(prev, thinking));
-          scrollToEnd();
+          scrollToEndIfPinned();
         }
         const text = extractMessageText(p);
         if (text) {
           setEntries((prev) => upsertStreaming(prev, text));
-          scrollToEnd();
+          scrollToEndIfPinned();
         }
       } else if (type === "message_end") {
         const role = (p.message as Record<string, unknown> | undefined)?.role;
@@ -698,7 +716,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             tool: { id: toolCallId ?? `live-${nextKey()}`, name: toolName, summary, args, is_error: false, running: true, startMs: Date.now() },
           },
         ]);
-        scrollToEnd();
+        scrollToEndIfPinned();
       } else if (type === "tool_execution_end") {
         const toolCallId = p.toolCallId as string | undefined;
         const isError = (p.isError as boolean) ?? false;
@@ -727,11 +745,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         setWorking(false);
       }
     });
-  }, [session, scrollToEnd]);
+  }, [session, scrollToEndIfPinned]);
 
   useEffect(() => {
-    scrollToEnd();
-  }, [entries.length, scrollToEnd]);
+    scrollToEndIfPinned();
+  }, [entries.length, scrollToEndIfPinned]);
 
   if (!session) return null;
 
@@ -811,7 +829,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }
   };
 
+  const sendPinned = () => {
+    pinnedRef.current = true;
+    timelineEndRef.current?.scrollIntoView({ block: "end" });
+  };
   const send = async (overrideText?: string) => {
+    sendPinned();
     const text = (overrideText ?? draft).trim();
     if ((!text && images.length === 0) || working) return;
     // a draft's first send baptizes it: the header stops reading 新会话
@@ -1170,6 +1193,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   if (lazyResetRef.current !== sessionIdentity) {
     lazyResetRef.current = sessionIdentity;
     if (lazyExtra !== 0) setLazyExtra(0);
+    // switching sessions re-pins: a fresh conversation opens at its tail,
+    // never mid-stream wherever the previous session left the scroll
+    pinnedRef.current = true;
   }
   const turnStartIdxs: number[] = [];
   renderList.forEach((item, i) => {

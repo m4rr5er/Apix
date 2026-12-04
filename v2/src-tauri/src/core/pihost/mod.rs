@@ -275,7 +275,11 @@ let (event_tx, _) = broadcast::channel(8192);
                 .map_err(|e| format!("write to pi-host failed: {e}"))?;
         }
 
-        let response = tokio::time::timeout(Duration::from_secs(120), rx)
+        // 30-minute ceiling: agentic tool calls legitimately run for many minutes
+        // (a 120.6s user command tripped the old 120s limit mid-turn). Host death is
+        // detected through the crash channel independently — this timeout only guards
+        // against a live-but-deadlocked host, so generosity costs nothing.
+        let response = tokio::time::timeout(Duration::from_secs(1800), rx)
             .await
             .map_err(|_| "pi-host response timeout".to_string())?
             .map_err(|_| "pi-host response channel dropped".to_string())?;

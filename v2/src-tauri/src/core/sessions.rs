@@ -549,7 +549,15 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                     }
                     const RESULT_CAP: usize = 4000;
                     if text.len() > RESULT_CAP {
-                        text.truncate(RESULT_CAP);
+                        // char-boundary-safe truncation: String::truncate panics when the
+                        // byte index lands inside a multi-byte UTF-8 character — with
+                        // CJK tool output that is the common case, and it was the root
+                        // cause of the 0xc0000409 crash-loop incident (2026-12-04).
+                        let mut end = RESULT_CAP;
+                        while !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        text.truncate(end);
                         text.push_str("…");
                     }
                     *result_text = if text.trim().is_empty() { None } else { Some(text) };
