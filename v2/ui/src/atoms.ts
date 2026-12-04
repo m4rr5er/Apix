@@ -1,10 +1,11 @@
 // atoms — jotai state layer, one file per domain grouping convention.
 import { atom } from "jotai";
+import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
 
 export type PageId = "sessions" | "fleet" | "agents" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
 
-export const pageAtom = atom<PageId>("sessions");
+export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
 /// Settings is a modal overlay, not a page — the sidebar gear toggles this.
 export const settingsOpenAtom = atom(false);
@@ -127,7 +128,7 @@ export interface TimelineEntry {
 }
 
 /// The session open in the detail view; null = list view.
-export const openSessionAtom = atom<ScannedSession | null>(null);
+export const openSessionAtom = atomWithStorage<ScannedSession | null>("apix.ui.active", null);
 
 // ---- sidebar chrome: width + collapse, localStorage-persisted ---------------
 // same write-through pattern as apix-tab-colors: read once at module init,
@@ -181,7 +182,7 @@ export const sidebarCollapsedAtom = atom(
 // is additive state. Opening a session always goes through openSessionInTabsAtom
 // so the strip never misses a session.
 
-export const openTabsAtom = atom<ScannedSession[]>([]);
+export const openTabsAtom = atomWithStorage<ScannedSession[]>("apix.ui.tabs", []);
 
 /// Open a session: add to the tab strip if new, then activate. Dedup by id —
 /// clicking a session already open just switches to its tab.
@@ -269,8 +270,10 @@ export const closeSessionTabAtom = atom(null, (get, set, sessionId: string) => {
 
 // ---- sidebar workspace tree ----
 
-/// Collapsed project ids — absence means expanded (default open).
-export const collapsedProjectsAtom = atom<Record<string, boolean>>({});
+/// Collapsed project ids — absence means collapsed (default closed); presence with
+/// a true value means explicitly collapsed, false means explicitly expanded. Persisted
+/// so a user's manual expand/collapse choices survive restarts.
+export const collapsedProjectsAtom = atomWithStorage<Record<string, boolean>>("apix.ui.collapsed", {});
 
 /// New-session draft shared by the sidebar tree and the sessions dashboard:
 /// a virtual session object — empty path signals the detail page to spawn fresh.

@@ -37,6 +37,7 @@ import {
 import { bridge, type FleetTask, type Project, type ScannedSession } from "../bridge";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
   { id: "agents", label: "智能体", icon: <MIcon name="token" size={18} /> },
@@ -225,6 +226,7 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
   const working = activity[session.id] === true;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [askStage, setAskStage] = useState<0 | 1 | 2>(0);
   const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
 
   const propagateRename = useSetAtom(propagateSessionRenameAtom);
@@ -273,19 +275,7 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
       {
         label: t("删除会话"),
         danger: true,
-        action: () => {
-          if (!window.confirm(t("删除后不可恢复（文件直接移除，不进回收站）。确定删除这个会话吗？"))) return;
-          if (!window.confirm(t("二次确认：这是最后一步——删除将永久生效，且所有应用里的此会话都会消失。仍要删除吗？"))) return;
-          void (async () => {
-            try {
-              await bridge.sessionsDelete(session.path, session.id);
-              closeTab(session.id);
-              await loadSessions();
-            } catch {
-              /* deletion failures surface as the entry staying put */
-            }
-          })();
-        },
+        action: () => setAskStage(1),
       },
     ]);
 
@@ -304,7 +294,43 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
     />
   ) : null;
 
-  return { menu, handleContextMenu, editing, renameInput };
+  const executeDelete = () => {
+    void (async () => {
+      try {
+        await bridge.sessionsDelete(session.path, session.id);
+        closeTab(session.id);
+        await loadSessions();
+      } catch {
+        /* deletion failures surface as the entry staying put */
+      }
+    })();
+  };
+
+  const confirmUI =
+    askStage === 1 ? (
+      <ConfirmDialog
+        title={t("删除会话")}
+        body={t("删除后不可恢复：文件直接移除，不进回收站。会话库跨应用共享——v1 里的这个会话也会一并消失。")}
+        confirmLabel={t("继续")}
+        danger
+        onConfirm={() => setAskStage(2)}
+        onCancel={() => setAskStage(0)}
+      />
+    ) : askStage === 2 ? (
+      <ConfirmDialog
+        title={t("最后确认")}
+        body={t("这是最后一步——删除立即永久生效，无法撤回。")}
+        confirmLabel={t("永久删除")}
+        danger
+        onConfirm={() => {
+          setAskStage(0);
+          executeDelete();
+        }}
+        onCancel={() => setAskStage(0)}
+      />
+    ) : null;
+
+  return { menu, handleContextMenu, editing, renameInput, confirmUI };
 }
 
 function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedSession; isOpen: boolean; onOpen: () => void; live: boolean; index: number }) {
@@ -312,7 +338,7 @@ function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedS
   const label = raw || "(空会话)";
   const asks = useAtomValue(securityAsksAtom);
   const pendingAsk = asks.some((a) => a.sessionId === session.id);
-  const { menu, handleContextMenu, editing, renameInput } = useSessionRowMenu(session, onOpen);
+  const { menu, handleContextMenu, editing, renameInput, confirmUI } = useSessionRowMenu(session, onOpen);
   return (
     <>
       <button
@@ -328,6 +354,7 @@ function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedS
         <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
       </button>
       {menu && <ContextMenu {...menu} />}
+      {confirmUI}
     </>
   );
 }
@@ -436,7 +463,7 @@ function ChatTree() {
   // collapse semantics: absence means expanded — "any expanded" reads the
   // union of project rows and the orphans bucket
   const anyExpanded = useMemo(
-    () => projects.some((p) => collapsed[p.id] !== true) || collapsed["__orphans__"] !== true,
+    () => projects.some((p) => collapsed[p.id] === false) || collapsed["__orphans__"] === false,
     [projects, collapsed],
   );
   const openSession = useAtomValue(openSessionAtom);
@@ -524,7 +551,7 @@ function ChatTree() {
       </div>
       {projects.map((p) => {
         const items = tree.byProject.get(p.id) ?? [];
-        const isCollapsed = collapsed[p.id] === true;
+        const isCollapsed = collapsed[p.id] !== false;
         const isActiveProject = activeProject === p.id;
         const isEmpty = items.length === 0;
         return (
@@ -635,10 +662,10 @@ function ChatTree() {
           <button
             className="tree-project-row"
             data-tip="工作区之外的会话（迁移/遗留）"
-            onClick={() => setCollapsed((c) => ({ ...c, "__orphans__": c["__orphans__"] !== true }))}
+            onClick={() => setCollapsed((c) => ({ ...c, "__orphans__": c["__orphans__"] === false ? true : false }))}
           >
             <svg
-              className={`tree-chevron ${collapsed["__orphans__"] === true ? "" : "tree-chevron-open"}`}
+              className={`tree-chevron ${collapsed["__orphans__"] === false ? "tree-chevron-open" : ""}`}
               width="10"
               height="10"
               viewBox="0 0 10 10"
@@ -649,7 +676,7 @@ function ChatTree() {
             <span className="tree-project-name">其他</span>
             <span className="tree-project-count">{tree.orphans.length}</span>
           </button>
-          <div className={`tree-children-shell${collapsed["__orphans__"] === true ? " is-collapsed" : ""}`}>
+          <div className={`tree-children-shell${collapsed["__orphans__"] !== false ? " is-collapsed" : ""}`}>
             <div className="tree-children">
               {tree.orphans.map((s) => (
                 <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
@@ -702,7 +729,7 @@ function SessionTreeRow({ session, isOpen, onOpen }: { session: ScannedSession; 
   const asks = useAtomValue(securityAsksAtom);
   const working = activity[session.id] === true;
   const pendingAsk = asks.some((a) => a.sessionId === session.id);
-  const { menu, handleContextMenu, editing, renameInput } = useSessionRowMenu(session, onOpen);
+  const { menu, handleContextMenu, editing, renameInput, confirmUI } = useSessionRowMenu(session, onOpen);
   return (
     <>
       <button
@@ -716,6 +743,7 @@ function SessionTreeRow({ session, isOpen, onOpen }: { session: ScannedSession; 
         <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
       </button>
       {menu && <ContextMenu {...menu} />}
+      {confirmUI}
     </>
   );
 }
