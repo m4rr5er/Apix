@@ -7,11 +7,13 @@ use tauri::Manager;
 
 use crate::core::settings::migrate_from_pideck;
 
-/// userData root: %APPDATA%\Apix on Windows — the migration target lineage
+/// userData root: %APPDATA%\ApixData on Windows — the migration target lineage
 /// (PiDeck-dev data is COPIED here, never moved; source stays untouched).
+/// NB: not "%APPDATA%\Apix" — Windows paths are case-insensitive, so that
+/// would collide with the installed v1's live data dir (%APPDATA%\APIX).
 pub fn user_data_dir() -> PathBuf {
     let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    PathBuf::from(appdata).join("Apix")
+    PathBuf::from(appdata).join("ApixData")
 }
 
 fn legacy_pideck_dir() -> PathBuf {
