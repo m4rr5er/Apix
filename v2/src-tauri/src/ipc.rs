@@ -288,9 +288,16 @@ pub async fn projects_set_pinned(state: State<'_, Arc<AppState>>, id: String, pi
 /// Scan pi sessions. Root defaults to the global pi sessions dir (~/.pi/agent/sessions).
 #[tauri::command]
 pub async fn sessions_scan(state: State<'_, Arc<AppState>>, root: Option<String>) -> Result<Value, String> {
+    let is_default_root = root.is_none();
     let root = root.map(PathBuf::from).unwrap_or_else(default_sessions_root);
     let root_clone = root.clone();
     let sessions = tokio::task::spawn_blocking(move || {
+        // legacy headerless files are browse-only until the one-line header
+        // heal makes them resumable — live root only: archives are dead
+        // storage and custom roots are not ours to mutate
+        if is_default_root {
+            crate::core::sessions::heal_legacy_headers(&root_clone);
+        }
         let mut scanned = scan_sessions(&root_clone);
         let user_data = crate::user_data_dir();
         let titles = crate::core::sessions::load_catalog_titles(&user_data);
@@ -366,6 +373,45 @@ pub async fn sessions_archive(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let p = std::path::PathBuf::from(&path);
         crate::core::sessions::archive_session_file(&p).map(|d| d.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// List archived sessions: scan the archive root with the same two-level
+/// walker as the live root (structure-preserving archives make this free).
+/// Flat pre-structure leftovers are healed into per-project subdirs first —
+/// best-effort, byte-preserving, nothing is ever deleted by the heal.
+/// Deliberately does NOT feed session_cwds: archive contents are dead storage,
+/// not file-operation jurisdiction.
+#[tauri::command]
+pub async fn sessions_list_archived() -> Result<Value, String> {
+    let archive_root = default_sessions_root().parent().map(|p| p.join("sessions-archive")).unwrap_or_else(|| PathBuf::from("sessions-archive"));
+    let sessions = tokio::task::spawn_blocking(move || {
+        crate::core::sessions::heal_flat_archive(&archive_root);
+        let mut scanned = scan_sessions(&archive_root);
+        let user_data = crate::user_data_dir();
+        let titles = crate::core::sessions::load_catalog_titles(&user_data);
+        for session in scanned.iter_mut() {
+            if let Some(title) = titles.get(&session.id) {
+                session.custom_title = Some(title.clone());
+            }
+        }
+        scanned
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    serde_json::to_value(sessions).map_err(|e| e.to_string())
+}
+
+/// Restore an archived session back into the live sessions root.
+/// Structure self-evident: the encoded project dir travels with the file.
+#[tauri::command]
+pub async fn sessions_restore_archived(path: String) -> Result<String, String> {
+    let sessions_root = default_sessions_root();
+    tokio::task::spawn_blocking(move || {
+        let p = std::path::PathBuf::from(&path);
+        crate::core::sessions::restore_session_file(&p, &sessions_root).map(|d| d.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -569,6 +615,35 @@ pub async fn sessions_read_history(path: String, max: Option<usize>) -> Result<V
     serde_json::to_value(messages).map_err(|e| e.to_string())
 }
 
+/// Lazy single-image ferry for the timeline lightbox — see read_tool_image.
+#[tauri::command]
+pub async fn sessions_read_tool_image(path: String, tool_call_id: String) -> Result<Value, String> {
+    Ok(crate::core::sessions::read_tool_image(&PathBuf::from(&path), &tool_call_id).unwrap_or(Value::Null))
+}
+
+// ---- paste-file vault (long-clipboard transcription) ----
+
+#[tauri::command]
+pub async fn paste_file_write(content: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || crate::core::pastefiles::write_paste(&content))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn paste_file_read(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || crate::core::pastefiles::read_paste(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn paste_file_delete(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crate::core::pastefiles::delete_paste(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Persist live-settled thinking durations into the session sidecar.
 /// entries arrive as [fnv1a(text), ms] pairs already hashed by the caller.
 #[tauri::command]
@@ -691,20 +766,157 @@ pub async fn agent_profiles_list(state: State<'_, Arc<AppState>>) -> Result<Valu
 
 #[tauri::command]
 pub async fn pi_spawn_session(state: State<'_, Arc<AppState>>, session_id: String, cwd: String, session_file: Option<String>, model: Option<String>, system_prompt: Option<String>, thinking_level: Option<String>) -> Result<Value, String> {
-    state.require_host()?.spawn_session_full(&session_id, &cwd, session_file.as_deref(), system_prompt.as_deref(), model.as_deref(), None, thinking_level.as_deref()).await
+    // the scope doctrine is a settings-level contract, not a per-call choice —
+    // read it fresh at spawn so mid-session settings changes apply to the
+    // next spawn without any frontend threading
+    let boundary = state.settings.lock().await.settings.boundary_constraint;
+    state.require_host()?.spawn_session_full(&session_id, &cwd, session_file.as_deref(), system_prompt.as_deref(), model.as_deref(), None, thinking_level.as_deref(), boundary).await
 }
 
 #[tauri::command]
-pub async fn pi_prompt(state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
-    match images {
-        Some(imgs) if !imgs.is_empty() => state.require_host()?.prompt_with_images(&session_id, &message, imgs).await,
-        _ => state.require_host()?.prompt(&session_id, &message).await,
+pub async fn pi_prompt(app: AppHandle, state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
+    let host = state.require_host()?;
+
+    // ---- send-with-retry state machine -------------------------------------
+    // The host acks a prompt within milliseconds when healthy (preflightResult
+    // semantics — see host.mjs). A timeout therefore means something is genuinely
+    // wrong, but NOT necessarily that the prompt never landed — the ack itself
+    // may be the only casualty. Blindly retrying would double-send the user's
+    // message, so every retry is gated on a get_state probe: idle host ⇒ the
+    // prompt provably never registered ⇒ safe to resend; streaming host ⇒ the
+    // prompt almost certainly DID land ⇒ reconcile as success and let the event
+    // stream carry the turn. Only a wedged host (probe also times out) burns a
+    // retry attempt on backoff.
+    const ACK_CEILING: Duration = Duration::from_secs(25); // in-host ack timer is 15s; margin for transport
+    const PROBE_CEILING: Duration = Duration::from_secs(6);
+    const MAX_ATTEMPTS: u32 = 3;
+    const TIMEOUT_ERR: &str = "pi-host response timeout";
+
+    let mut cmd = json!({"cmd": "prompt", "sessionId": session_id, "message": message});
+    if let Some(imgs) = images.as_ref().filter(|i| !i.is_empty()) {
+        cmd["images"] = json!(imgs);
+    }
+
+    let emit_status = |phase: &str, extra: Value| {
+        let mut payload = json!({"type": "send_status", "phase": phase});
+        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                p.insert(k.clone(), v.clone());
+            }
+        }
+        let _ = app.emit("pihost://event", json!({"sessionId": session_id, "payload": payload}));
+    };
+
+    let started = std::time::Instant::now();
+    let elapsed = move || started.elapsed().as_millis() as u64;
+
+    // fast path — the overwhelmingly common case: healthy host acks at once.
+    match host.call_with_timeout(cmd.clone(), ACK_CEILING).await {
+        Ok(v) => return Ok(v),
+        Err(e) if e == TIMEOUT_ERR => {
+            emit_status("timeout_detected", json!({"elapsedMs": elapsed()}));
+        }
+        // validation/auth/compaction errors surface synchronously and are real
+        // failures — retrying them would fail identically. pass through.
+        Err(e) => return Err(e),
+    }
+
+    let epoch_at_start = prompt_epochs()
+        .lock()
+        .ok()
+        .and_then(|e| e.get(&session_id).copied())
+        .unwrap_or(0);
+    let cancelled = |session_id: &str| {
+        prompt_epochs()
+            .lock()
+            .ok()
+            .and_then(|e| e.get(session_id).copied())
+            .unwrap_or(0)
+            != epoch_at_start
+    };
+
+    let mut attempt = 0u32;
+    loop {
+        if cancelled(&session_id) {
+            emit_status("cancelled", json!({"elapsedMs": elapsed()}));
+            return Err("发送已取消".to_string());
+        }
+        if attempt >= MAX_ATTEMPTS {
+            // final failure — user ruling: declare total failure, terminate the
+            // turn (best-effort abort; a wedged host may not even hear it).
+            let _ = host.abort(&session_id).await;
+            emit_status("failed", json!({"elapsedMs": elapsed(), "reason": "retry_exhausted"}));
+            return Err("pi-host 无响应：重试 3 次均失败，已终止本轮".to_string());
+        }
+        attempt += 1;
+        emit_status("retrying", json!({"attempt": attempt, "maxAttempts": MAX_ATTEMPTS, "elapsedMs": elapsed()}));
+
+        let probe = host
+            .call_with_timeout(json!({"cmd": "get_state", "sessionId": session_id}), PROBE_CEILING)
+            .await;
+        match probe {
+            Ok(state) => {
+                let streaming = state.get("isStreaming").and_then(|v| v.as_bool()).unwrap_or(false);
+                if streaming {
+                    // prompt almost certainly landed — do NOT double-send.
+                    emit_status("reconciled", json!({"elapsedMs": elapsed()}));
+                    return Ok(json!({"accepted": true, "status": "reconciled"}));
+                }
+                // host alive + idle ⇒ prompt never registered ⇒ safe resend.
+                match host.call_with_timeout(cmd.clone(), ACK_CEILING).await {
+                    Ok(v) => {
+                        emit_status("success", json!({"attempt": attempt, "elapsedMs": elapsed()}));
+                        return Ok(v);
+                    }
+                    Err(e) if e == TIMEOUT_ERR => continue,
+                    Err(e) => {
+                        emit_status("failed", json!({"elapsedMs": elapsed(), "reason": e}));
+                        return Err(e);
+                    }
+                }
+            }
+            Err(_) => {
+                // host wedged — resending into a frozen host is meaningless;
+                // burn the attempt on backoff and let the loop probe again.
+                let backoff = match attempt {
+                    1 => Duration::from_secs(5),
+                    2 => Duration::from_secs(10),
+                    _ => Duration::from_secs(20),
+                };
+                tokio::time::sleep(backoff).await;
+                continue;
+            }
+        }
     }
 }
 
 #[tauri::command]
 pub async fn pi_abort(state: State<'_, Arc<AppState>>, session_id: String) -> Result<Value, String> {
+    // bump the send-retry epoch FIRST — an in-flight pi_prompt retry loop for
+    // this session must observe the user's stop intent before its next probe,
+    // otherwise "probe idle ⇒ prompt never landed ⇒ resend" resurrects the
+    // very message the user just aborted. epoch check is cheap insurance.
+    {
+        let mut epochs = prompt_epochs().lock().map_err(|e| e.to_string())?;
+        *epochs.entry(session_id.clone()).or_insert(0) += 1;
+    }
     state.require_host()?.abort(&session_id).await
+}
+
+#[tauri::command]
+pub async fn pi_steer(state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
+    // deliberately outside the pi_prompt retry state machine: steer either
+    // queues instantly or degrades into an ack-fast prompt — a timeout here is
+    // a wedged host, and the honest error beats a stealth resend of a message
+    // whose timing intent ("into the running turn") has already expired.
+    state.require_host()?.steer(&session_id, &message, images.unwrap_or_default()).await
+}
+
+/// Per-session abort epoch — the cancellation channel between pi_abort and the
+/// pi_prompt retry state machine. std Mutex (never held across await).
+fn prompt_epochs() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static EPOCHS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::OnceLock::new();
+    EPOCHS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Inspect a live session's runtime state (streaming/idle/model/message count).

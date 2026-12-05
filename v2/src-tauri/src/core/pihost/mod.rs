@@ -256,6 +256,12 @@ let (event_tx, _) = broadcast::channel(8192);
 
     /// Send a command and await the correlated response.
     pub async fn call(&self, cmd: Value) -> Result<Value, String> {
+        self.call_with_timeout(cmd, Duration::from_secs(1800)).await
+    }
+
+    /// Timeout-parameterized variant — prompt ack retries need a much shorter
+    /// ceiling than the generous 30-min default (see ipc.rs pi_prompt).
+    pub async fn call_with_timeout(&self, cmd: Value, ceiling: Duration) -> Result<Value, String> {
         self.ensure_host().await?;
         let id = Self::alloc_id(&self.next_id);
         let mut payload = cmd;
@@ -275,11 +281,12 @@ let (event_tx, _) = broadcast::channel(8192);
                 .map_err(|e| format!("write to pi-host failed: {e}"))?;
         }
 
-        // 30-minute ceiling: agentic tool calls legitimately run for many minutes
-        // (a 120.6s user command tripped the old 120s limit mid-turn). Host death is
-        // detected through the crash channel independently — this timeout only guards
-        // against a live-but-deadlocked host, so generosity costs nothing.
-        let response = tokio::time::timeout(Duration::from_secs(1800), rx)
+        // default 30-minute ceiling: agentic tool calls legitimately run for many
+        // minutes (a 120.6s user command tripped the old 120s limit mid-turn).
+        // Host death is detected through the crash channel independently — this
+        // timeout only guards against a live-but-deadlocked host, so generosity
+        // costs nothing. Short-ceiling callers (prompt ack) pass their own.
+        let response = tokio::time::timeout(ceiling, rx)
             .await
             .map_err(|_| "pi-host response timeout".to_string())?
             .map_err(|_| "pi-host response channel dropped".to_string())?;
@@ -297,7 +304,7 @@ let (event_tx, _) = broadcast::channel(8192);
 
     /// Convenience wrappers.
     pub async fn spawn_session(&self, session_id: &str, cwd: &str, session_file: Option<&str>) -> Result<Value, String> {
-        self.spawn_session_full(session_id, cwd, session_file, None, None, None, None).await
+        self.spawn_session_full(session_id, cwd, session_file, None, None, None, None, true).await
     }
 
     /// Full spawn surface: per-session system prompt injection + model slot + tool allowlist
@@ -312,8 +319,9 @@ let (event_tx, _) = broadcast::channel(8192);
         model: Option<&str>,
         tools: Option<Vec<String>>,
         thinking_level: Option<&str>,
+        boundary: bool,
     ) -> Result<Value, String> {
-        let mut cmd = json!({"cmd": "spawn_session", "sessionId": session_id, "cwd": cwd});
+        let mut cmd = json!({"cmd": "spawn_session", "sessionId": session_id, "cwd": cwd, "boundary": boundary});
         if let Some(file) = session_file {
             cmd["sessionFile"] = json!(file);
         }
@@ -345,6 +353,18 @@ let (event_tx, _) = broadcast::channel(8192);
     /// Interrupt the in-flight turn of a session (fleet timeouts/manual stops).
     pub async fn abort(&self, session_id: &str) -> Result<Value, String> {
         self.call(json!({"cmd": "abort", "sessionId": session_id})).await
+    }
+
+    /// Mid-turn insertion. The host degrades atomically to a normal prompt when
+    /// the turn has already ended (see host.mjs case "steer"), so both outcomes
+    /// share the prompt's ack-fast timing — the 25s ceiling only guards a wedged
+    /// host, exactly as in pi_prompt.
+    pub async fn steer(&self, session_id: &str, message: &str, images: Vec<Value>) -> Result<Value, String> {
+        let mut cmd = json!({"cmd": "steer", "sessionId": session_id, "message": message});
+        if !images.is_empty() {
+            cmd["images"] = json!(images);
+        }
+        self.call_with_timeout(cmd, Duration::from_secs(25)).await
     }
 
     /// Export the session branch to a standalone HTML file — pi renders its own

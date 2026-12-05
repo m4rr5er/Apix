@@ -90,9 +90,25 @@ export const loadSessionsAtom = atom(null, async (get, set) => {
 
 // ---- session detail ----
 
+export interface BubbleAttachment {
+  kind: "image" | "paste";
+  /// image: raw base64 + mime for the thumbnail/lightbox
+  data?: string;
+  mimeType?: string;
+  /// paste: size meta + first-line preview + full content for the overlay
+  chars?: number;
+  lines?: number;
+  preview?: string;
+  content?: string;
+}
+
 export interface TimelineEntry {
   key: number;
-  role: "user" | "assistant" | "error" | "thinking" | "tool";
+  /// structured attachments — images/pastes render in the bubble's attachment
+  /// zone, never as bracket-litter inside the text. live echoes carry them;
+  /// history rows can't reconstruct bytes and stay annotation-free plain text.
+  attachments?: BubbleAttachment[];
+  role: "user" | "assistant" | "error" | "thinking" | "tool" | "aborted";
   text: string;
   streaming?: boolean;
   /// pi tree-entry id — the revert/fork/delete anchor. present on history-
@@ -118,6 +134,9 @@ export interface TimelineEntry {
     args?: Record<string, unknown>;
     result_text?: string;
     is_error: boolean;
+    /// the tool result carried image bytes — lazy-fetched on click, never
+    /// riding bulk history. the badge's promise that a lightbox exists
+    has_image?: boolean;
     duration_ms?: number;
     /// local birth clock — the end event settles duration_ms from it when
     /// the payload carries none; never survives into display
@@ -504,4 +523,32 @@ if (!(globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY]) {
       }
     });
   });
+}
+
+// ---- mid-turn message queue ----
+// Client-side intent queue (NOT pi's native queue — pi's clearQueue is
+// batch-only and its queue_update events carry no images, so per-item
+// edit/cancel/insert would all be impossible). Memory-only by design: the
+// queue's semantics are "about to be sent", a minutes-scale lifecycle that
+// persistence complexity cannot justify. Keyed per session so parallel
+// sessions never cross-talk and tab switches lose nothing.
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  images: { id: string; data: string; mimeType: string; preview: string }[];
+  pastes?: { id: string; path: string; chars: number; lines: number; bytes: number; preview: string; content: string }[];
+  createdAt: number;
+}
+
+// atomFamily is gone from jotai v3's utils — the pattern is six lines anyway:
+// one atom per key, memoized, memory-only.
+const queueAtoms = new Map<string, ReturnType<typeof atom<QueuedMessage[]>>>();
+export function messageQueueFamily(sessionId: string) {
+  let a = queueAtoms.get(sessionId);
+  if (!a) {
+    a = atom<QueuedMessage[]>([]);
+    queueAtoms.set(sessionId, a);
+  }
+  return a;
 }

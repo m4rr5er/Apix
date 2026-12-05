@@ -110,11 +110,11 @@ export function SettingsPage() {
 
         <section className="settings-section">
           <div className="settings-section-title">输入</div>
-          <SettingRow label="发送快捷键" hint="Enter 发送或 Ctrl+Enter 发送">
+          <SettingRow label="发送快捷键" hint="Enter 发送或 Shift+Enter 发送">
             <div className="settings-segmented">
               {[
                 ["enter-send", "Enter 发送"],
-                ["ctrl-enter-send", "Ctrl+Enter 发送"],
+                ["shift-enter-send", "Shift+Enter 发送"],
               ].map(([v, label]) => (
                 <button key={v} className={`settings-seg${settings.send_shortcut === v ? " active" : ""}`} onClick={() => void update({ send_shortcut: v })}>
                   {label}

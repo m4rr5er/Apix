@@ -153,6 +153,7 @@ export interface FleetEvent {
 
 export type HistoryEntry =
   | { kind: "message"; role: string; text: string; entry_id?: string; timestamp?: string; provider?: string; model?: string; level?: string; duration_ms?: number }
+  | { kind: "aborted" }
   | { kind: "thinking"; text: string; duration_ms?: number }
   | {
       kind: "tool";
@@ -314,6 +315,7 @@ export interface AppSettings {
   theme: string;
   accent: string;
   send_shortcut: string;
+  boundary_constraint: boolean;
   agent_idle_timeout_secs: number;
   migration_version: number;
   default_workspace_id: string;
@@ -365,9 +367,15 @@ export const bridge = {
   sessionsRename: (sessionId: string, title: string) => invoke<void>("sessions_rename", { sessionId, title }),
   sessionsDelete: (path: string, sessionId: string) => invoke<void>("sessions_delete", { path, sessionId }),
   sessionsArchive: (path: string) => invoke<string>("sessions_archive", { path }),
+  sessionsListArchived: () => invoke<ScannedSession[]>("sessions_list_archived"),
+  sessionsRestoreArchived: (path: string) => invoke<string>("sessions_restore_archived", { path }),
   sessionsSearch: (root: string | null, query: string) =>
     invoke<{ id: string; path: string; snippet: string; matches: number }[]>("sessions_search", { root, query }),
-  sessionsReadHistory: (path: string, max?: number) =>
+    sessionsReadToolImage: (path: string, toolCallId: string) => invoke<{ data: string; mimeType: string } | null>("sessions_read_tool_image", { path, toolCallId }),
+  pasteFileWrite: (content: string) => invoke<{ path: string; bytes: number }>("paste_file_write", { content }),
+  pasteFileRead: (path: string) => invoke<string>("paste_file_read", { path }),
+  pasteFileDelete: (path: string) => invoke<void>("paste_file_delete", { path }),
+sessionsReadHistory: (path: string, max?: number) =>
     invoke<HistoryEntry[]>("sessions_read_history", { path, max }),
 
   fleetListTasks: (projectId: string) => invoke<FleetTask[]>("fleet_list_tasks", { projectId }),
@@ -434,6 +442,8 @@ export const bridge = {
   filesMentionIndex: (root: string) => invoke<string[]>("files_mention_index", { root }),
   piPrompt: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
     invoke("pi_prompt", { sessionId, message, images: images ?? null }),
+  piSteer: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
+    invoke<{ steered: boolean }>("pi_steer", { sessionId, message, images: images ?? null }),
   piAbort: (sessionId: string) => invoke("pi_abort", { sessionId }),
   piDestroySession: (sessionId: string) => invoke("pi_destroy_session", { sessionId }),
 

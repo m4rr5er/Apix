@@ -266,6 +266,43 @@ When the user asks for documentation, reports, design docs, plans, reviews, or a
 
 Short answers, small code snippets, and conversation still belong in the chat directly — this rule is only for document-scale deliverables.`;
 
+// Shell craft: measured across every session on this host — the top
+// command-failure modes are all multi-layer-escaping injuries, not bad logic.
+// unterminated strings, unicodeescape, f-string-backslash, GBK codec walls.
+// this doctrine is environment truth, not preference: it loads for every
+// session on win32 regardless of toggles, fleet workers included.
+const SHELL_CRAFT_APPEND = `## Shell craft on this Windows host
+
+bash here is MSYS-git-bash layered over Windows — multi-layer escaping is the measured #1 cause of command failure. Hard rules:
+
+- NEVER inline nontrivial scripts (python -c, node -e, heredocs) that contain quotes, backslashes or multiple lines: the bash→inline layers eat backslashes and quotes. Write the script to a file with the write tool, then run the file. Trivial one-liners may stay inline.
+- Windows paths inside Python/JS string literals: forward slashes (C:/x/y) or Python raw strings only — a bare "C:\\path" lets \\n \\t \\u become escapes (unicodeescape / invalid-escape errors).
+- Printing non-ASCII (e.g. Chinese) from Python: prefix PYTHONIOENCODING=utf-8, or the console GBK codec raises UnicodeEncodeError mid-run.
+- Quote every path containing spaces or CJK characters.
+- A nonzero exit code is NOT automatically failure: grep/rg/diff/test exit 1 means "no match / difference found" — legitimate information. Read the output before retrying or "fixing" a command that already did its job.`;
+
+// Scope doctrine: the instruction IS the boundary. Neither a gold-plater nor
+// a corner-cutter be — both are failure modes of the same sin: substituting
+// your own judgment of the task for the user's.
+const BOUNDARY_APPEND = `## Scope fidelity — the instruction defines the boundary
+
+The user's instruction defines the COMPLETE boundary of every task: nothing more, nothing less. 用户说什么就是什么——把任务做完全是义务，超出边界做任何事情都需要先问。
+
+NEVER do more than asked (不多做):
+- Do not refactor, restructure, or "improve" code you were not asked to change — even if the improvement is objectively correct.
+- Do not optimize performance, clean up files, fix unrelated bugs, or delete dead code you notice along the way.
+- Do not add features, options, configurability, or extra error handling the user did not request.
+- When the goal is met, STOP: close with the summary and end the turn. You may mention a suggestion in one sentence — never act on it.
+
+NEVER do less than asked (不少做):
+- Do not declare completion while the user's actual goal is unmet. "Done" means every verifiable criterion the user stated is satisfied — not "I did most of it".
+- When blocked, report the blocker — never silently detour into a partial version of the task and present it as finished.
+- If part of the work fails, say exactly which part and why. Never round a failure up to a success.
+
+When the instruction is ambiguous, ASK rather than expand by guessing. One exception: steps that are obviously necessary parts of the requested task need no permission — a multi-step job must never stall waiting for trivial confirmations.
+
+The user's live instructions override every clause above: whatever they explicitly ask for in the moment IS the boundary, even when it contradicts this doctrine.`;
+
 // ---- session registry ----------------------------------------------------
 // sessionId -> { session, cwd, unsubscribe, createdAt, sessionFile }
 const sessions = new Map();
@@ -380,7 +417,12 @@ async function spawnSession(cmd) {
     // narration rides the OVERRIDE channel so a user's own append-system-prompt
     // file survives — composing with discovery rather than replacing it
     if (!noExtensions) {
-      loaderOptions.appendSystemPromptOverride = (base) => [...base, NARRATION_APPEND, DELIVERABLES_APPEND];
+      // scope doctrine rides unless the user switched it off in settings —
+      // open-ended creation sessions legitimately want a roaming agent
+      const appends = [NARRATION_APPEND, DELIVERABLES_APPEND];
+      if (process.platform === "win32") appends.push(SHELL_CRAFT_APPEND);
+      if (cmd.boundary !== false) appends.push(BOUNDARY_APPEND);
+      loaderOptions.appendSystemPromptOverride = (base) => [...base, ...appends];
     }
     if (noSkills) loaderOptions.noSkills = true;
     if (noExtensions) {
@@ -502,6 +544,56 @@ async function loadImporter(source) {
   return instance;
 }
 
+// promptWithAck — ack-fast send primitive shared by the prompt and steer
+// commands. session.prompt()'s promise only resolves when the ENTIRE agent
+// run settles — every tool call, every continuation. awaiting it would hold
+// the RPC response hostage for the turn's full duration (compile-monitor
+// turns run for hours — any fixed reply timeout gets blown through, producing
+// phantom "send failure" while the work is in fact proceeding). pi's
+// preflightResult callback is the correct ack point: it fires the moment the
+// run is accepted ("started"/"queued"/"handled"), validation/auth errors
+// throw BEFORE it, and everything after it is turn-level outcome that the
+// event stream already carries.
+function promptWithAck(entry, message, images) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => finish(reject, new Error("prompt_ack_timeout")), 15000);
+    entry.session.prompt(message, {
+      images,
+      // image-carrying sends historically bypassed template expansion
+      // (sendUserMessage semantics) — preserve that asymmetry.
+      expandPromptTemplates: !images,
+      // the client's working latch and pi's busy reality have honest race
+      // windows (the queue auto-drain fires the instant turn_end lands, while
+      // pi may just be spinning up the continuation of a steered message).
+      // without this pi hard-errors "Agent is already processing"; with it pi
+      // queues the message as a native followUp — which is exactly what the
+      // user meant: send it, right after the current work. the option is
+      // documented as ignored when the agent is idle, so the common path is
+      // bit-identical.
+      streamingBehavior: "followUp",
+      preflightResult: (status) => finish(resolve, { accepted: true, status }),
+    }).then(
+      () => finish(resolve, { accepted: true, status: "completed" }),
+      (err) => {
+        if (!settled) {
+          finish(reject, err instanceof Error ? err : new Error(String(err)));
+        } else {
+          // post-ack rejection is turn-level failure — the event stream
+          // (agent_settled/error) already carries it to the client.
+          log("warn", "post-ack prompt rejection: " + ((err && err.message) || err));
+        }
+      }
+    );
+  });
+}
+
 // ---- command dispatch ----------------------------------------------------
 async function handle(cmd) {
   const { id, cmd: type, sessionId } = cmd;
@@ -535,17 +627,30 @@ async function handle(cmd) {
       }
       case "prompt": {
         const entry = requireSession(sessionId);
-        const images = Array.isArray(cmd.images) ? cmd.images : undefined;
-        if (images && images.length > 0) {
-          const content = [{ type: "text", text: cmd.message }];
-          for (const img of images) {
-            content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-          }
-          await entry.session.sendUserMessage(content);
+        const images = Array.isArray(cmd.images) && cmd.images.length > 0 ? cmd.images : undefined;
+        reply(id, true, await promptWithAck(entry, cmd.message, images));
+        break;
+      }
+      case "steer": {
+        // mid-turn insertion: pi's steer() delivers after the current tool
+        // execution finishes, before the next LLM call — course correction
+        // without hard-interrupting tool work. the race that matters: the turn
+        // ends between the user's click and this command's arrival. steer()
+        // does NOT throw there — the message would sit in pi's internal queue
+        // until the NEXT turn, delivered silently out of time. pi's own
+        // dispatch pattern (sendCustomMessage) checks isStreaming first and so
+        // do we: not streaming means the intent "insert into the running turn"
+        // has already become "just send it", so degrade atomically into the
+        // normal prompt path — same ack semantics, zero extra round trips.
+        const entry = requireSession(sessionId);
+        const images = Array.isArray(cmd.images) && cmd.images.length > 0 ? cmd.images : undefined;
+        if (!entry.session.isStreaming) {
+          const ack = await promptWithAck(entry, cmd.message, images);
+          reply(id, true, { ...ack, steered: false });
         } else {
-          await entry.session.prompt(cmd.message);
+          const status = await entry.session.steer(cmd.message, images);
+          reply(id, true, { steered: true, status: typeof status === "string" ? status : "queued" });
         }
-        reply(id, true, { accepted: true });
         break;
       }
       case "abort": {
@@ -594,7 +699,11 @@ async function handle(cmd) {
             const text = Array.isArray(content)
               ? content.filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join("\n").trim()
               : String(content || "").trim();
-            if (text === want) found = { id: e.id, parentId: e.parentId || null };
+            // attachment echoes never equal the wire text byte-for-byte: the
+            // client strips its annotation lines down to the draft, while the
+            // wire carries draft + inlined paste content. exact match first,
+            // then draft-prefix (wire = draft + "\n" + attachments).
+            if (text === want || (want.length >= 2 && text.startsWith(want + "\n"))) found = { id: e.id, parentId: e.parentId || null };
           }
           cur = e.parentId;
           if (++guard > 20000) break;

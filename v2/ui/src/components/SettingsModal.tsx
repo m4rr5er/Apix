@@ -7,8 +7,9 @@ import { loadSettingsAtom, projectsAtom, settingsAtom, settingsOpenAtom, toastAt
 import type { AppSettings } from "../bridge";
 import { useT } from "../i18n";
 import { ModelTab } from "./settings/ModelTab";
+import { ArchiveTab } from "./settings/ArchiveTab";
 
-type TabId = "general" | "appearance" | "models" | "shortcuts" | "runtime" | "about";
+type TabId = "general" | "appearance" | "models" | "shortcuts" | "runtime" | "archive" | "about";
 
 const TAB_KEYS: { id: TabId; label: string }[] = [
   { id: "general", label: "通用" },
@@ -16,6 +17,7 @@ const TAB_KEYS: { id: TabId; label: string }[] = [
   { id: "models", label: "模型" },
   { id: "shortcuts", label: "快捷键" },
   { id: "runtime", label: "运行时" },
+  { id: "archive", label: "归档" },
   { id: "about", label: "关于" },
 ];
 
@@ -165,6 +167,21 @@ export function SettingsModal() {
                       </select>
                     </SettingRow>
                   </section>
+                  <section className="settings-section">
+                    <div className="settings-section-title">{t("AI 行为")}</div>
+                    <SettingRow label={t("严格任务边界")} hint={t("AI 不多做也不少做——不擅自重构优化顺手清理，不半途而废谎报完成。开放式创作场景可关闭——对新发起的会话生效")}>
+                      <div className="settings-segmented">
+                        {[
+                          [true, t("开")],
+                          [false, t("关")],
+                        ].map(([v, label]) => (
+                          <button key={String(v)} className={`settings-seg${settings.boundary_constraint === v ? " active" : ""}`} onClick={() => void update({ boundary_constraint: v as boolean })}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </SettingRow>
+                  </section>
                 </>
               ) : null}
 
@@ -220,18 +237,46 @@ export function SettingsModal() {
               {tab === "shortcuts" ? (
                 <section className="settings-section">
                   <div className="settings-section-title">{t("输入")}</div>
-                  <SettingRow label={t("发送快捷键")} hint={t("Enter 发送或 Ctrl+Enter 发送")}>
-                    <div className="settings-segmented">
-                      {[
-                        ["enter-send", t("Enter 发送")],
-                        ["ctrl-enter-send", t("Ctrl+Enter 发送")],
-                      ].map(([v, label]) => (
-                        <button key={v} className={`settings-seg${settings.send_shortcut === v ? " active" : ""}`} onClick={() => void update({ send_shortcut: v })}>
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </SettingRow>
+                  <div className="settings-row-label" style={{ marginBottom: 8 }}>{t("发送快捷键")}</div>
+                  <div className="shortcut-cards">
+                    {(
+                      [
+                        { value: "enter-send", sendKeys: ["Enter"], newlineKeys: ["Shift", "Enter"] },
+                        { value: "shift-enter-send", sendKeys: ["Shift", "Enter"], newlineKeys: ["Enter"] },
+                      ] as const
+                    ).map((card) => (
+                      <button
+                        key={card.value}
+                        type="button"
+                        className={`shortcut-card${settings.send_shortcut === card.value ? " active" : ""}`}
+                        onClick={() => void update({ send_shortcut: card.value })}
+                      >
+                        <span className="shortcut-card-row">
+                          <span className="shortcut-keys">
+                            {card.sendKeys.map((k, i) => (
+                              <span key={k} className="shortcut-keys-group">
+                                {i > 0 && <span className="shortcut-plus">+</span>}
+                                <kbd className="keycap">{k}</kbd>
+                              </span>
+                            ))}
+                          </span>
+                          <span className="shortcut-action">{t("发送")}</span>
+                        </span>
+                        <span className="shortcut-card-row">
+                          <span className="shortcut-keys">
+                            {card.newlineKeys.map((k, i) => (
+                              <span key={k} className="shortcut-keys-group">
+                                {i > 0 && <span className="shortcut-plus">+</span>}
+                                <kbd className="keycap">{k}</kbd>
+                              </span>
+                            ))}
+                          </span>
+                          <span className="shortcut-action">{t("换行")}</span>
+                        </span>
+                        <span className="shortcut-card-check" aria-hidden>{settings.send_shortcut === card.value ? "●" : "○"}</span>
+                      </button>
+                    ))}
+                  </div>
                 </section>
               ) : null}
 
@@ -254,6 +299,8 @@ export function SettingsModal() {
                   </SettingRow>
                 </section>
               ) : null}
+
+              {tab === "archive" ? <ArchiveTab /> : null}
 
               {tab === "about" ? (
                 <section className="settings-section">

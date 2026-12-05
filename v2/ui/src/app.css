@@ -1004,6 +1004,55 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* ---- abort pill — the turn's full stop, not an alarm. manual stopping is
+   the operator's own intent, so red would be a visual lie: warm amber at
+   whisper saturation, divider-chip geometry (hairlines reaching outward),
+   one gentle rise on arrival and never again ---- */
+.tl-abort-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: var(--s2) 0;
+  animation: tl-abort-arrive 150ms ease-out;
+}
+
+.tl-abort-row::before,
+.tl-abort-row::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-subtle);
+}
+
+.tl-abort-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+  color: color-mix(in srgb, var(--warn) 82%, var(--fg-100));
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+@keyframes tl-abort-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-abort-row { animation: none; }
+}
+
 .tl-error-label {
   display: block;
   font-family: var(--font-ui);
@@ -2859,6 +2908,160 @@ html[data-theme="light"] .agent-card:hover {
 .settings-about-value {
   font-size: 10.5px;
   color: var(--fg-30);
+}
+
+/* ---- archive tab — the attic door. rows read as inventory, not chrome:
+   title carries identity, mono meta carries provenance, the restore action
+   sits quiet until the row is hovered ---- */
+.archive-intro {
+  font-size: calc(var(--fs-body) - 1px);
+  color: var(--fg-30);
+  line-height: 1.55;
+  margin-bottom: var(--s3);
+}
+
+.archive-group-title {
+  font-size: 10.5px;
+  color: var(--fg-30);
+  letter-spacing: 0.06em;
+  margin: var(--s3) 0 var(--s1);
+}
+
+.archive-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.archive-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.archive-row-title {
+  font-size: var(--fs-body);
+  color: var(--fg-100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-row-meta {
+  font-size: 10px;
+  color: var(--fg-30);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-row .btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.archive-empty {
+  padding: var(--s4) 0;
+  text-align: center;
+  font-size: calc(var(--fs-body) - 1px);
+  color: var(--fg-30);
+}
+
+/* ---- shortcut cards — the keycap is the whole argument: seeing the keys
+   side by side with their verb beats any paragraph of explanation. keycaps
+   carry the mechanical hint (heavier bottom edge = the cap's skirt); the
+   active card lifts with an accent spine + wash, never a fill-flip ---- */
+.shortcut-cards {
+  display: flex;
+  gap: var(--s3);
+}
+
+.shortcut-card {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+
+.shortcut-card:hover {
+  border-color: var(--line-strong);
+}
+
+.shortcut-card.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-2));
+}
+
+.shortcut-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.shortcut-keys-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.shortcut-plus {
+  font-size: 10px;
+  color: var(--fg-30);
+}
+
+.keycap {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-100);
+  background: var(--bg-3);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.shortcut-action {
+  font-size: calc(var(--fs-body) - 1px);
+  color: var(--fg-70);
+}
+
+.shortcut-card.active .shortcut-action {
+  color: var(--fg-100);
+}
+
+.shortcut-card-check {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: 9px;
+  color: var(--fg-30);
+}
+
+.shortcut-card.active .shortcut-card-check {
+  color: var(--accent);
 }
 
 /* ---- action strip: status-adaptive war room interactions ---- */
@@ -8323,7 +8526,9 @@ html[data-theme="light"] .working-mark-orbit {
 .session-detail { position: relative; }
 .session-rail {
   position: absolute;
-  right: 4px;
+  /* clear of the timeline's own scrollbar — overlapping chrome reads as a
+     rendering accident, not a feature */
+  right: 16px;
   top: 50%;
   transform: translateY(-50%);
   width: 16px;
@@ -8333,26 +8538,46 @@ html[data-theme="light"] .working-mark-orbit {
 .rail-tick {
   position: absolute;
   right: 0;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--fg-30);
-  opacity: 0.55;
+  /* content-box is load-bearing here: the hit-area padding trick relies on
+     height measuring the CONTENT box. under the global border-box reset the
+     4px+4px padding devoured the entire 2-3px height — the paintable area
+     was literally zero and no tick ever rendered (only the red-paint probe's
+     accidental 8px height betrayed the mechanism). */
+  box-sizing: content-box;
+  height: 3px;
+  border-radius: 1.5px;
+  /* visibility verdict (CDP red-paint experiment): the marks rendered all
+     along — fg-30 at 0.55 opacity is ~16% effective ink on the dark ground,
+     beneath perception. navigation infrastructure must be QUIET but never
+     invisible: fg-50 at full opacity reads as present-at-rest, and the hover
+     lift to fg-100/accent carries the interaction. */
+  background: var(--fg-100);
+  opacity: 0.85;
   cursor: pointer;
-  transition: opacity 120ms, background 120ms;
-  /* fattened invisible hit area — the 2px line is a target only a stylus
+  transition: opacity 150ms ease, background-color 150ms ease, transform 150ms ease;
+  /* fattened invisible hit area — the 3px line is a target only a stylus
      could love; the click belongs to the operator, not to precision */
-  padding: 3px 0;
+  padding: 4px 0;
   background-clip: content-box;
-  margin-top: -3px;
+  margin-top: -4px;
 }
-.rail-tick:hover { opacity: 1; background-color: var(--fg-70); }
+.rail-tick:hover {
+  opacity: 1;
+  background-color: var(--fg-100);
+  transform: scaleY(1.6) scaleX(1.12);
+  transform-origin: right center;
+}
 .rail-tick.is-active { opacity: 1; background-color: var(--accent); }
 .rail-tick.is-cluster { height: 4px; border-radius: 2px; margin-top: -4px; padding: 2px 0; }
 .rail-tip {
   position: fixed;
   z-index: 60;
-  max-width: 280px;
-  padding: 7px 10px;
+  /* fixed width, not max-width — shrink-to-fit on absolutely positioned boxes
+     is constrained by space remaining to the viewport's right edge, and this
+     tip anchors at the right edge: it squeezed itself into a one-character
+     vertical strip (verified by CDP screenshot). */
+  width: 260px;
+  padding: 8px 12px;
   background: var(--bg-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -8410,4 +8635,548 @@ html[data-theme="light"] .working-mark-orbit {
 }
 .deck-gap.is-open {
   height: 80px;
+}
+
+/* ---- mid-turn message queue ----
+   one row per message, actions inline: a density-first utility surface.
+   quiet at rest (fg-30/50), meaning on hover; the accent tick alone carries
+   the queue identity. spacing rides the 4-step ladder, rows share one left
+   edge, motion is transform/opacity only and says "something arrived". */
+.queue-strip {
+  margin: 0 0 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--bg-1);
+  overflow: hidden;
+  animation: queue-strip-in 150ms ease-out;
+}
+@keyframes queue-strip-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.queue-strip-head {
+  padding: 4px 12px 0;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--fg-30);
+  user-select: none;
+}
+.queue-item {
+  border-left: 2px solid var(--accent-line);
+  margin: 4px 8px 0;
+  padding-left: 8px;
+  animation: queue-strip-in 150ms ease-out;
+}
+.queue-item:last-child { margin-bottom: 8px; }
+.queue-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+.queue-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.queue-item-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-50);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 120ms;
+}
+.queue-item-main:hover .queue-item-text,
+.queue-item.is-open .queue-item-text { color: var(--fg-100); }
+.queue-item-badge {
+  flex: none;
+  font-size: 10px;
+  color: var(--fg-30);
+  border: 1px solid var(--line-subtle);
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 16px;
+}
+.queue-act {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--fg-30);
+  cursor: pointer;
+  transition: color 120ms, border-color 120ms, background 120ms;
+}
+.queue-act:hover { color: var(--fg-100); background: var(--bg-2); }
+.queue-act.is-primary { color: var(--accent); }
+.queue-act.is-primary:hover { color: var(--accent-strong); background: var(--accent-soft); }
+.queue-act.is-danger:hover { color: var(--warn, #d9a13b); }
+.queue-item-full {
+  margin: 4px 4px 4px 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-70);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.queue-item-thumbs {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.queue-item-thumbs img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--line-subtle);
+}
+
+/* ---- turn process artifact (#7) — the settled turn's archive box.
+   container, not a link: faint tint + hairline + radius. the band carries
+   enough memory (stats · cost · last action) that opening is a choice,
+   not a necessity. failure and interruption never demote behind the fold. */
+.tp-artifact {
+  margin: 4px 0 4px 0;
+  border: 1px solid color-mix(in srgb, var(--fg-100) 10%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg-100) 3%, transparent);
+  overflow: hidden;
+}
+.tp-band {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-100);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.tp-band:hover {
+  background: color-mix(in srgb, var(--fg-100) 5%, transparent);
+}
+.tp-gear { opacity: 0.55; flex: none; }
+.tp-title { font-weight: 500; flex: none; }
+.tp-stats {
+  color: color-mix(in srgb, var(--fg-100) 55%, transparent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.tp-fail {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--red-100, #e5534b) 90%, transparent);
+  background: color-mix(in srgb, var(--red-100, #e5534b) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red-100, #e5534b) 30%, transparent);
+}
+/* has-fail retired: routine retries are not alarm-grade */
+.tp-aborted {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--amber-100, #d29922) 85%, transparent);
+  background: color-mix(in srgb, var(--amber-100, #d29922) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber-100, #d29922) 25%, transparent);
+}
+.tp-last {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 12px 7px 34px;
+  font-size: 12px;
+  cursor: pointer;
+  min-width: 0;
+}
+.tp-last-label {
+  flex: none;
+  color: color-mix(in srgb, var(--fg-100) 40%, transparent);
+}
+.tp-last-text {
+  color: color-mix(in srgb, var(--fg-100) 60%, transparent);
+  font-family: var(--mono, ui-monospace, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tp-body {
+  padding: 4px 8px 8px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--fg-100) 8%, transparent);
+}
+/* expanded rows keep live anatomy — folding is space management */
+.tp-narration {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--fg-100);
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* archive box to its own formal reply is one breath — same rhythm the
+   group era kept */
+.timeline .tp-artifact + .tl-assistant {
+  margin-top: 2px;
+}
+
+/* ---- image visibility (#10): the badge promises what the click shows */
+.tool-img-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  border-radius: 5px;
+  color: color-mix(in srgb, var(--fg-100) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg-100) 14%, transparent);
+  background: color-mix(in srgb, var(--fg-100) 4%, transparent);
+  cursor: zoom-in;
+}
+.tool-img-badge:hover {
+  color: var(--fg-100);
+  background: color-mix(in srgb, var(--fg-100) 9%, transparent);
+}
+.img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 10100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  cursor: zoom-out;
+}
+.img-lightbox img {
+  max-width: 92vw;
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+  cursor: default;
+}
+.img-lightbox-caption {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+  max-width: 80vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* flexbox compression trap: the timeline is a flex column where shrink:1 is
+   the default and overflow:hidden strips the min-height:auto protection —
+   the artifact squashed to its 2px borders in any long session. refuse to
+   shrink: the archive box keeps its height, the scroll takes the overflow */
+.tp-artifact { flex-shrink: 0; }
+
+/* ---- image thumbnail (#10 redesign) — the thumbnail IS the information.
+   sits inside the row next to the path it belongs to; hover lifts it with a
+   scale breath (150ms, transform-only) and a border brightening — the zoom-in
+   affordance without a word of copy */
+.tool-img-thumb {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--fg-100) 18%, transparent);
+  background: color-mix(in srgb, var(--fg-100) 4%, transparent);
+  cursor: zoom-in;
+  padding: 0;
+  transition: transform 150ms ease, border-color 150ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tool-img-thumb:hover {
+  transform: scale(1.1);
+  border-color: color-mix(in srgb, var(--fg-100) 38%, transparent);
+  z-index: 2;
+}
+.tool-img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tool-img-thumb-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg-100) 22%, transparent);
+  animation: thumbpulse 1.1s ease-in-out infinite;
+}
+@keyframes thumbpulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+/* ---- paste chips — the composer's second attachment species (#4) ----
+   density-first: one line per chip, actions hover-revealed inline.
+   same visual family as the queue strip — borders, not shadows. */
+.paste-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 6px;
+}
+.paste-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-popover);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 150ms ease;
+}
+.paste-chip:hover {
+  border-color: var(--accent, #7c9cff);
+}
+.paste-chip-icon {
+  color: var(--accent, #7c9cff);
+  display: flex;
+  flex-shrink: 0;
+}
+.paste-chip-meta {
+  color: var(--fg);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.paste-chip-preview {
+  color: var(--fg-dim, #888);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.paste-chip-actions {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.paste-chip:hover .paste-chip-actions {
+  opacity: 1;
+}
+.paste-chip-act {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-dim, #888);
+  cursor: pointer;
+}
+.paste-chip-act:hover {
+  background: var(--line-strong);
+  color: var(--fg);
+}
+.paste-chip-act.is-danger:hover {
+  color: #e88;
+}
+
+/* preview overlay — readonly full text on a dimmed stage, lightbox family */
+.paste-preview-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 10100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, #000 60%, transparent);
+  backdrop-filter: blur(3px);
+  animation: confirm-dim var(--dur-fast, 160ms) ease;
+}
+.paste-preview-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 86vw);
+  max-height: 78vh;
+  background: var(--bg-popover);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  animation: confirm-pop var(--dur-fast, 160ms) ease;
+}
+.paste-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-strong);
+  flex-shrink: 0;
+}
+.paste-preview-title {
+  font-size: 12px;
+  color: var(--fg-dim, #888);
+}
+.paste-preview-close {
+  display: flex;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim, #888);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 5px;
+}
+.paste-preview-close:hover {
+  color: var(--fg);
+  background: var(--line-strong);
+}
+.paste-preview-body {
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  font-family: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg);
+  user-select: text;
+}
+
+/* ---- bubble attachment zone — the bubble's second layer (#4 重设计) ----
+   images are real thumbnails (the byte IS the recognition cue); pastes are
+   document cards. borders, not shadows; hover lifts are transform-only. */
+.att-zone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.att-zone:empty { display: none; }
+
+/* image thumbnails — rounded material squares, hover lift + brighten */
+.att-img {
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+  cursor: zoom-in;
+  height: 56px;
+  width: 56px;
+  flex-shrink: 0;
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+.att-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.att-img:hover {
+  transform: translateY(-2px) scale(1.04);
+  border-color: var(--accent, #7c9cff);
+}
+
+/* paste document card — icon tile + two-line meta, paper-like presence */
+.att-paste {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 300px;
+  min-width: 180px;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-popover);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+.att-paste:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent, #7c9cff);
+}
+.att-paste-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent, #7c9cff) 14%, transparent);
+  color: var(--accent, #7c9cff);
+  flex-shrink: 0;
+}
+.att-paste-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.att-paste-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.att-paste-preview {
+  font-size: 11px;
+  color: var(--fg-dim, #888);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- composer paste chip — texture upgrade: icon tile material echoing
+   the bubble card, so attachment identity is consistent across both ends ---- */
+.paste-chip {
+  gap: 8px;
+  padding-left: 4px;
+}
+.paste-chip-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent, #7c9cff) 14%, transparent);
+  color: var(--accent, #7c9cff);
 }

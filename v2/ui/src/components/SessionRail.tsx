@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface RailTurn {
   key: number;
@@ -48,8 +49,6 @@ export function SessionRail(props: {
     return out;
   }, [props.turns, props.positions, props.height]);
 
-  const maxVol = useMemo(() => Math.max(1, ...props.turns.map((t) => t.volume)), [props.turns]);
-
   const fmtTime = (ts?: string) => {
     if (!ts) return "";
     const d = new Date(ts);
@@ -60,9 +59,9 @@ export function SessionRail(props: {
     const lines: string[] = [];
     if (c.indices.length === 1) {
       const t = props.turns[c.indices[0]];
-      const preview = t.text.replace(/\s+/g, " ").trim().slice(0, 80);
+      const preview = t.text.replace(/\s+/g, " ").trim().slice(0, 140);
       lines.push(`#${c.indices[0] + 1} · ${fmtTime(t.ts)}`);
-      lines.push(preview + (t.text.length > 80 ? "…" : ""));
+      lines.push(preview + (t.text.length > 140 ? "…" : ""));
     } else {
       lines.push(`#${c.indices[0] + 1} – #${c.indices[c.indices.length - 1] + 1} · 共 ${c.indices.length} 轮`);
       const first = props.turns[c.indices[0]];
@@ -74,7 +73,10 @@ export function SessionRail(props: {
   return (
     <div className="session-rail" style={{ height: props.height }} onMouseLeave={() => setHover(null)}>
       {clusters.map((c, ci) => {
-        const len = 8 + Math.min(20, (c.volume / maxVol) * 20);
+        // absolute scale, sqrt-spread: 10px for a terse command, 28px at ~400+
+        // chars — relative-to-max scaling lied whenever one huge prompt dwarfed
+        // the rest; the operator reads length as prompt size, full stop
+        const len = 8 + Math.sqrt(Math.min(1, c.volume / 400)) * 14;
         const isActive = c.indices.includes(props.activeIndex);
         return (
           <div
@@ -86,12 +88,13 @@ export function SessionRail(props: {
           />
         );
       })}
-      {hover && (
-        <div className="rail-tip" style={{ left: hover.x - 16, top: hover.y, transform: "translate(-100%, -50%)" }}>
+      {hover && createPortal(
+        <div className="rail-tip" style={{ left: hover.x - 20, top: hover.y, transform: "translate(-100%, -50%)" }}>
           {hover.lines.map((l, i) => (
             <div key={i} className={i === 0 ? "rail-tip-head" : "rail-tip-text"}>{l}</div>
           ))}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

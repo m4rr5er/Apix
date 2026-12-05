@@ -31,6 +31,7 @@ import {
   sidebarTabAtom,
   themeAtom,
   settingsOpenAtom,
+  toastAtom,
   type PageId,
   propagateSessionRenameAtom,
 } from "../atoms";
@@ -222,6 +223,7 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
   const [menu, openMenu] = useContextMenuState();
   const loadSessions = useSetAtom(loadSessionsAtom);
   const closeTab = useSetAtom(closeSessionTabAtom);
+  const setToast = useSetAtom(toastAtom);
   const activity = useAtomValue(sessionActivityAtom);
   const working = activity[session.id] === true;
   const [editing, setEditing] = useState(false);
@@ -266,6 +268,7 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
               await bridge.sessionsArchive(session.path);
               closeTab(session.id);
               await loadSessions();
+              setToast(t("已归档——可在 设置 → 归档 中恢复"));
             } catch {
               /* archive failures surface as the entry staying put */
             }
@@ -471,6 +474,7 @@ function ChatTree() {
   const createDraft = useSetAtom(createDraftSessionAtom);
   const setPage = useSetAtom(pageAtom);
   const loadProjects = useSetAtom(loadProjectsAtom);
+  const setToast = useSetAtom(toastAtom);
   const [projMenu, openProjMenu] = useContextMenuState();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -591,6 +595,7 @@ function ChatTree() {
                         try {
                           await bridge.projectsSetArchived(p.id, true);
                           await loadProjects();
+                          setToast(t("已归档——可在 设置 → 归档 中恢复"));
                         } catch {
                           /* archive failures surface as the node staying put */
                         }
@@ -689,56 +694,6 @@ function ChatTree() {
               {tree.orphans.map((s) => (
                 <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
               ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {projects.some((p) => p.archived) && (
-        <div className="tree-project">
-          <button
-            className="tree-project-row tree-project-row-dim"
-            data-tip={t("已归档的工作区——展开可恢复")}
-            onClick={() => setCollapsed((c) => ({ ...c, "__archived__": c["__archived__"] === false ? true : false }))}
-          >
-            <svg
-              className={`tree-chevron ${collapsed["__archived__"] === false ? "tree-chevron-open" : ""}`}
-              width="10"
-              height="10"
-              viewBox="0 0 10 10"
-              aria-hidden
-            >
-              <path d="M3 1.5 L7 5 L3 8.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-            </svg>
-            <span className="tree-project-name">{t("已归档")}</span>
-            <span className="tree-project-count">{projects.filter((p) => p.archived).length}</span>
-          </button>
-          <div className={`tree-children-shell${collapsed["__archived__"] !== false ? " is-collapsed" : ""}`}>
-            <div className="tree-children">
-              {projects
-                .filter((p) => p.archived)
-                .map((ap) => (
-                  <button
-                    key={ap.id}
-                    className="tree-session tree-session-dim sidebar-row-enter"
-                    data-tip={t("点击恢复此工作区（{count} 个会话随之回来）").replace("{count}", String(tree.hiddenCount.get(ap.id) ?? 0))}
-                    onClick={() => {
-                      void (async () => {
-                        try {
-                          await bridge.projectsSetArchived(ap.id, false);
-                          await loadProjects();
-                        } catch {
-                          /* restore failures surface as the row staying put */
-                        }
-                      })();
-                    }}
-                  >
-                    <span className="tree-session-title">{ap.name}</span>
-                    <span className="tree-session-time">
-                      <MIcon name="undo" size={13} />
-                    </span>
-                  </button>
-                ))}
             </div>
           </div>
         </div>

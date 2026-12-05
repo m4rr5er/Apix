@@ -154,7 +154,7 @@ impl WorkerSurface for PihostWorkerSurface {
             .and_then(|chain| chain.first())
             .map(|m| format!("{}/{}", m.provider, m.model_id))
             .or_else(|| Some("qoder/Fast".to_string()));
-        self.host.spawn_session_full(&session_id, &workspace, None, Some(agent_message), model.as_deref(), None, None).await?;
+        self.host.spawn_session_full(&session_id, &workspace, None, Some(agent_message), model.as_deref(), None, None, false).await?;
         // Register tracker BEFORE the first prompt — events may arrive immediately.
         let hard_cap = Duration::from_millis(hard_cap_ms(ctx.subtask.timeout_minutes, self.silence_ms));
         {

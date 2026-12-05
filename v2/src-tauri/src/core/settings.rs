@@ -34,6 +34,11 @@ pub struct Settings {
     pub autostart: bool,
     /// UI language: "zh" | "en" — Chinese-as-key dictionaries, zh is fallback.
     pub language: String,
+    /// Scope doctrine injection: when on, every interactive session carries the
+    /// BOUNDARY_APPEND block (do exactly what was asked — no gold-plating, no
+    /// corner-cutting). Default ON — the escape hatch exists for open-ended
+    /// creative roaming, where rigid scope discipline works against the task.
+    pub boundary_constraint: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +54,7 @@ impl Default for Settings {
             close_behavior: "quit".into(),
             autostart: false,
             language: "zh".into(),
+            boundary_constraint: true,
         }
     }
 }
@@ -82,10 +88,27 @@ impl SettingsStore {
     /// Load settings from dir, or default if absent.
     pub fn load(dir: PathBuf) -> Self {
         let path = dir.join("settings.json");
-        let settings = match read_json(&path) {
+        let mut settings = match read_json(&path) {
             Ok(value) => serde_json::from_value(value).unwrap_or_default(),
             Err(_) => Settings::default(),
         };
+        // send_shortcut domain collapsed to enter-send / shift-enter-send: ctrl
+        // variants are retired (IME composing hazards, terminal muscle memory).
+        // ctrl shapes migrate to shift-enter-send — nearest cousin: both are
+        // "modifier+Enter sends, bare Enter newlines". v1-legacy bare "enter"
+        // maps to enter-send. Unknown values pass through untouched. The
+        // rewrite persists immediately so the disk stops carrying dead values.
+        let normalized = match settings.send_shortcut.as_str() {
+            "ctrl-enter-send" | "ctrl-enter" => Some("shift-enter-send"),
+            "enter" => Some("enter-send"),
+            _ => None,
+        };
+        if let Some(target) = normalized {
+            settings.send_shortcut = target.to_string();
+            let store = Self { dir: dir.clone(), settings };
+            let _ = store.save();
+            return store;
+        }
         Self { dir, settings }
     }
 
@@ -282,7 +305,9 @@ mod tests {
         assert!(pideck.join("fleet").join("fleet.db").exists());
 
         let store = SettingsStore::load(apix.clone());
-        assert_eq!(store.settings.send_shortcut, "ctrl-enter");
+        // ctrl shapes are retired — load-time migration rewrites to the
+        // nearest living shape (shift-enter-send) before anyone can read it
+        assert_eq!(store.settings.send_shortcut, "shift-enter-send");
         assert_eq!(store.settings.migration_version, MIGRATION_VERSION);
 
         // idempotent: second run reports already_done

@@ -61,7 +61,7 @@ impl LeaderModelPort for PihostLeaderPort {
         // tools: empty vec = toolless completion — the doctrine states "你没有任何工具";
         // declaring it in the spawn makes the physical loadout match the doctrine.
         self.host
-            .spawn_session_full(&session_id, &cwd, None, Some(system_prompt), model_str.as_deref(), Some(vec![]), None)
+            .spawn_session_full(&session_id, &cwd, None, Some(system_prompt), model_str.as_deref(), Some(vec![]), None, false)
             .await
             .map_err(|e| format!("leader spawn failed: {e}"))?;
 

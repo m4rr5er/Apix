@@ -137,18 +137,41 @@ pub fn search_session_content(root: &Path, query: &str, max_hits: usize) -> Vec<
     hits
 }
 
+/// pi's cwd → session-dir-name encoding (session-manager.js:294 verbatim):
+/// strip one leading slash, replace every `/ \ :` with `-`, wrap in `--…--`.
+/// Deterministic in the forward direction — re-encoding a header cwd always
+/// reproduces the dir pi itself would use. (Decoding is lossy; never decode.)
+pub fn pi_encode_cwd_dirname(cwd: &str) -> String {
+    let stripped = cwd.strip_prefix(['/', '\\']).unwrap_or(cwd);
+    let dashed: String = stripped.chars().map(|c| if c == '/' || c == '\\' || c == ':' { '-' } else { c }).collect();
+    format!("--{dashed}--")
+}
+
 /// Archive a session: MOVES the JSONL to a sibling `sessions-archive/` dir
 /// next to the sessions root — the file is preserved byte-for-byte, nothing
 /// is deleted, and the scan no longer surfaces it (the archive dir is outside
-/// the scanned root). Restoring is a manual file move back, so the catalog
-/// entry (custom titles) is deliberately left in place.
+/// the scanned root). The project subdirectory is preserved verbatim
+/// (`sessions-archive/<same-encoded-dir>/<file>`) — one stone two birds:
+/// the archive scans with the same two-level walker as the live root, and the
+/// restore path is self-evident from the structure itself (no manifest).
+/// The catalog entry (custom titles) is deliberately left in place.
 /// Returns the archive destination path on success.
 pub fn archive_session_file(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     if !path.exists() {
         return Err("session file does not exist".to_string());
     }
-    let root = path.parent().ok_or("session path has no parent dir")?;
-    let archive_dir = root.parent().ok_or("sessions root has no parent")?.join("sessions-archive");
+    let project_dir = path.parent().ok_or("session path has no parent dir")?;
+    let project_dir_name = project_dir.file_name().ok_or("session parent dir has no name")?;
+    // up TWO levels: <project-dir> → sessions root → agent dir. the archive is
+    // a SIBLING of the sessions root, never nested inside it — nested would sit
+    // one careless scan-depth change away from archived sessions rising back
+    // into the live list (and the list/restore IPC reads the sibling location).
+    let archive_dir = project_dir
+        .parent()
+        .and_then(|root| root.parent())
+        .ok_or("sessions root has no parent")?
+        .join("sessions-archive")
+        .join(project_dir_name);
     std::fs::create_dir_all(&archive_dir).map_err(|e| format!("create archive dir failed: {e}"))?;
     let name = path.file_name().ok_or("session path has no file name")?;
     let dest = archive_dir.join(name);
@@ -157,6 +180,63 @@ pub fn archive_session_file(path: &std::path::Path) -> Result<std::path::PathBuf
     }
     std::fs::rename(path, &dest).map_err(|e| format!("archive move failed: {e}"))?;
     Ok(dest)
+}
+
+/// Restore an archived session: the exact inverse of archive_session_file.
+/// The encoded project dir travels with the file, so home is self-evident:
+/// `<sessions-root>/<same-encoded-dir>/<file>`. The target dir is recreated
+/// if the project it belonged to no longer exists on disk — a restore must
+/// never be held hostage by a deleted workspace. Refuses to overwrite a
+/// same-named live file (a collision means the user re-created the session;
+/// overwriting would silently bury the new one).
+pub fn restore_session_file(path: &std::path::Path, sessions_root: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if !path.exists() {
+        return Err("archived session file does not exist".to_string());
+    }
+    let project_dir = path.parent().ok_or("archived path has no parent dir")?;
+    let project_dir_name = project_dir.file_name().ok_or("archive parent dir has no name")?;
+    let dest_dir = sessions_root.join(project_dir_name);
+    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create restore dir failed: {e}"))?;
+    let name = path.file_name().ok_or("archived path has no file name")?;
+    let dest = dest_dir.join(name);
+    if dest.exists() {
+        return Err("a live session with this file name already exists — refusing to overwrite".to_string());
+    }
+    std::fs::rename(path, &dest).map_err(|e| format!("restore move failed: {e}"))?;
+    Ok(dest)
+}
+
+/// One-shot self-healing for the pre-structure era: the first archive
+/// implementation moved files FLAT into sessions-archive/, orphaning them
+/// from any two-level scan. Sweep flat *.jsonl into per-project subdirs by
+/// re-encoding their header cwd. Best-effort per file — a headerless file
+/// stays flat (invisible to scans, but byte-preserved; nothing is ever
+/// deleted here).
+pub fn heal_flat_archive(archive_root: &std::path::Path) {
+    let entries = match fs::read_dir(archive_root) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let fpath = entry.path();
+        if !fpath.is_file() {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if !fname.ends_with(".jsonl") {
+            continue;
+        }
+        let head = scan_head(&fpath, 4);
+        let Some(cwd) = head.cwd.filter(|c| !c.is_empty()) else { continue };
+        let dest_dir = archive_root.join(pi_encode_cwd_dirname(&cwd));
+        if std::fs::create_dir_all(&dest_dir).is_err() {
+            continue;
+        }
+        let dest = dest_dir.join(&fname);
+        if !dest.exists() {
+            let _ = std::fs::rename(&fpath, &dest);
+        }
+    }
 }
 
 /// Delete a session: removes the JSONL file and any catalog entry.
@@ -324,6 +404,126 @@ fn scan_head(path: &Path, max_lines: usize) -> HeadScan {
     result
 }
 
+/// Inverse of pi_encode_cwd_dirname — lossy in theory (a dash inside a real
+/// directory name is indistinguishable from a separator), rescued in practice
+/// by filesystem existence: greedy longest-merge, each segment must exist as
+/// a real directory. headerless legacy sessions (pre-header pi format) carry
+/// no cwd anywhere in the file — the folder name is the only witness, and
+/// without this decode those sessions can browse but never resume.
+pub fn pi_decode_cwd_dirname(dirname: &str) -> Option<String> {
+    let stem = dirname.strip_prefix("--")?.strip_suffix("--")?;
+    let bytes: Vec<char> = stem.chars().collect();
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || bytes[1] != '-' || bytes[2] != '-' {
+        return None;
+    }
+    let drive = bytes[0].to_ascii_uppercase();
+    let rest: String = bytes[3..].iter().collect();
+    if rest.is_empty() {
+        return None;
+    }
+    let segs: Vec<&str> = rest.split('-').collect();
+    let mut path = format!("{}:\\", drive);
+    let mut i = 0;
+    while i < segs.len() {
+        let mut matched = false;
+        for end in (i + 1..=segs.len()).rev() {
+            let cand = segs[i..end].join("-");
+            let test = format!("{}{}", path, cand);
+            if std::path::Path::new(&test).is_dir() {
+                path = format!("{}\\", test);
+                i = end;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return None;
+        }
+    }
+    Some(path.trim_end_matches('\\').to_string())
+}
+
+/// Legacy headerless sessions (pre-header pi format) are browse-only: pi's own
+/// resume validation requires the v3 header line, but these files start
+/// directly with messages. everything the header needs is already known —
+/// id+timestamp ride the filename, the cwd is the folder name (existence-
+/// verified decode) — so the heal prepends exactly one line, byte-preserving
+/// the rest. crash-safe through temp-file + rename; files whose cwd cannot
+/// decode keep their honest browse-only state. proven against pi's live
+/// validation: an injected session resumed and answered (2026-12-05).
+pub fn heal_legacy_headers(root: &Path) {
+    let dirs = match fs::read_dir(root) {
+        Ok(d) => d,
+        Err(_) => return,
+    };
+    for entry in dirs.flatten() {
+        let dir_path = entry.path();
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let dirname = entry.file_name().to_string_lossy().to_string();
+        let files = match fs::read_dir(&dir_path) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        for file in files.flatten() {
+            let fpath = file.path();
+            let fname = file.file_name().to_string_lossy().to_string();
+            if !fname.ends_with(".jsonl") {
+                continue;
+            }
+            // header check is a 1-line read — cheap enough for every scan
+            let first = {
+                use std::io::BufRead;
+                match fs::File::open(&fpath) {
+                    Ok(f) => BufReader::new(f).lines().next().and_then(|l| l.ok()).unwrap_or_default(),
+                    Err(_) => continue,
+                }
+            };
+            if first.starts_with("{\"type\":\"session\"") || first.is_empty() {
+                continue;
+            }
+            let Some(uuid) = parse_session_filename(&fname) else { continue };
+            let Some(cwd) = pi_decode_cwd_dirname(&dirname) else { continue };
+            // filename timestamp 2026-12-03T08-29-45-198Z → ISO 2026-12-03T08:29:45.198Z
+            let Some(stem) = fname.strip_suffix(".jsonl") else { continue };
+            let Some((ts_part, _)) = stem.rsplit_once('_') else { continue };
+            let iso = match ts_part.split_once('T') {
+                Some((date, time)) => {
+                    let segs: Vec<&str> = time.trim_end_matches('Z').split('-').collect();
+                    if segs.len() == 4 {
+                        format!("{}T{}:{}:{}.{}Z", date, segs[0], segs[1], segs[2], segs[3])
+                    } else {
+                        continue;
+                    }
+                }
+                None => continue,
+            };
+            let cwd_json = cwd.replace('\\', "\\\\").replace('"', "\\\"");
+            let header = format!(
+                "{{\"type\":\"session\",\"version\":3,\"id\":\"{}\",\"timestamp\":\"{}\",\"cwd\":\"{}\"}}\n",
+                uuid, iso, cwd_json
+            );
+            // crash-safe: write sibling temp then rename over the original
+            let tmp = fpath.with_extension("jsonl.healtmp");
+            let written = (|| -> std::io::Result<()> {
+                use std::io::{Read, Write};
+                let mut src = fs::File::open(&fpath)?;
+                let mut dst = fs::File::create(&tmp)?;
+                dst.write_all(header.as_bytes())?;
+                std::io::copy(&mut src, &mut dst)?;
+                dst.flush()?;
+                Ok(())
+            })();
+            if written.is_ok() {
+                let _ = fs::rename(&tmp, &fpath);
+            } else {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
 /// Scan a pi sessions root (`~/.pi/agent/sessions`) returning all session files, newest first.
 pub fn scan_sessions(root: &Path) -> Vec<ScannedSession> {
     let mut out = Vec::new();
@@ -352,7 +552,10 @@ pub fn scan_sessions(root: &Path) -> Vec<ScannedSession> {
                 Err(_) => continue,
             };
             let head = scan_head(&fpath, 40);
-            let cwd = head.cwd.unwrap_or_default();
+            let cwd = head.cwd.unwrap_or_else(|| {
+                let dirname = entry.file_name().to_string_lossy().to_string();
+                pi_decode_cwd_dirname(&dirname).unwrap_or_default()
+            });
             let fleet_internal = is_fleet_internal_cwd(&cwd)
                 || head.first_user_text.as_deref().is_some_and(is_fleet_prompt_signature);
             out.push(ScannedSession {
@@ -414,6 +617,10 @@ pub enum HistoryEntry {
         #[serde(skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
     },
+    /// The turn's full stop: the operator ended this themselves. dual-form
+    /// detection below — structured fields only, never copy-matching alone.
+    #[serde(rename = "aborted")]
+    Aborted {},
     #[serde(rename = "thinking")]
     Thinking {
         text: String,
@@ -437,7 +644,52 @@ pub enum HistoryEntry {
         result_text: Option<String>,
         is_error: bool,
         duration_ms: Option<u64>,
+        /// The tool result carried image bytes (pi read of a png/jpg/…). the
+        /// bytes themselves never ride bulk history — 55KB each would explode
+        /// the IPC payload; sessions_read_tool_image ferries one lazily, so
+        /// the badge can promise what the click will actually show
+        #[serde(default)]
+        has_image: bool,
     },
+}
+
+/// Lazily fetch one image payload out of a session jsonl: the exact bytes the
+/// model saw at read time (the disk file has long been overwritten by the
+/// next screencap — the jsonl is the only honest archive). returns
+/// { data, mimeType } or None when the call never produced image bytes.
+pub fn read_tool_image(path: &Path, tool_call_id: &str) -> Option<serde_json::Value> {
+    let file = std::fs::File::open(path).ok()?;
+    use std::io::BufRead;
+    for line in BufReader::new(file).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if !line.contains("\"type\":\"message\"") || !line.contains(tool_call_id) {
+            continue;
+        }
+        let parsed: serde_json::Value = match serde_json::from_str(&line) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let msg = parsed.get("message")?;
+        if msg.get("role").and_then(|r| r.as_str()) != Some("toolResult") {
+            continue;
+        }
+        if msg.get("toolCallId").and_then(|t| t.as_str()) != Some(tool_call_id) {
+            continue;
+        }
+        if let Some(parts) = msg.get("content").and_then(|c| c.as_array()) {
+            for part in parts {
+                if part.get("type").and_then(|t| t.as_str()) == Some("image") {
+                    let data = part.get("data").and_then(|d| d.as_str())?;
+                    let mime = part.get("mimeType").and_then(|m| m.as_str()).unwrap_or("image/png");
+                    return Some(serde_json::json!({ "data": data, "mimeType": mime }));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Read timeline entries from a session JSONL: user/assistant text, thinking
@@ -467,6 +719,10 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
         model: Option<String>,
         #[serde(rename = "thinkingLevel")]
         thinking_level: Option<String>,
+        #[serde(rename = "stopReason")]
+        stop_reason: Option<String>,
+        #[serde(rename = "errorMessage")]
+        error_message: Option<String>,
     }
 
     // pi sessions are TREES, not linear logs: every line carries id+parentId,
@@ -535,7 +791,7 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
             // Pair into the originating tool call entry.
             let pair_idx = msg.tool_call_id.as_ref().and_then(|id| tool_index.get(id)).copied();
             if let Some(idx) = pair_idx {
-                if let Some(HistoryEntry::Tool { result_text, is_error, duration_ms, .. }) = out.get_mut(idx) {
+                if let Some(HistoryEntry::Tool { result_text, is_error, duration_ms, has_image, .. }) = out.get_mut(idx) {
                     let mut text = String::new();
                     if let Some(serde_json::Value::Array(parts)) = msg.content {
                         for part in parts {
@@ -544,6 +800,9 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                                     text.push('\n');
                                 }
                                 text.push_str(t);
+                            }
+                            if part.get("type").and_then(|t| t.as_str()) == Some("image") {
+                                *has_image = true;
                             }
                         }
                     }
@@ -608,6 +867,7 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                             result_text: None,
                             is_error: false,
                             duration_ms: None,
+                            has_image: false,
                         });
                         if !id.is_empty() {
                             tool_index.insert(id, idx);
@@ -617,6 +877,7 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                 }
             }
         }
+        let is_assistant = role == "assistant";
         if !text.trim().is_empty() {
             out.push(HistoryEntry::Message {
                 provider: msg.provider.clone(),
@@ -628,6 +889,19 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                 entry_id: if id.is_empty() { None } else { Some(id) },
                 timestamp: ts,
             });
+        }
+        // aborted-turn marker — dual-form for pi version drift: modern pi
+        // writes stopReason "aborted"; 2026-11 era wrote "error" with the
+        // abort evidence inside errorMessage. structured fields are the
+        // evidence, the copy is only corroboration — a genuine model error
+        // must never wear the badge of the operator's own intent.
+        if is_assistant {
+            let is_abort = msg.stop_reason.as_deref() == Some("aborted")
+                || (msg.stop_reason.as_deref() == Some("error")
+                    && msg.error_message.as_deref().is_some_and(|m| m.contains("aborted")));
+            if is_abort {
+                out.push(HistoryEntry::Aborted {});
+            }
         }
         while out.len() > max {
             // Tail-biased cap: drop oldest. Vec::remove(0) is O(n) but n is
