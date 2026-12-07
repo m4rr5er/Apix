@@ -445,6 +445,8 @@ sessionsReadHistory: (path: string, max?: number) =>
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   thinkingDurationsWrite: (sessionPath: string, entries: [string, number][]) =>
     invoke<void>("thinking_durations_write", { sessionPath, entries }),
+  debugAppendUiLog: (sessionId: string, lines: string[]) =>
+    invoke<void>("debug_append_ui_log", { sessionId, lines }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   filesWrite: (path: string, content: string) => invoke<void>("files_write", { path, content }),
   filesSearch: (root: string, query: string) => invoke<FileEntry[]>("files_search", { root, query }),

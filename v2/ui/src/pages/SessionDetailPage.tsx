@@ -23,7 +23,7 @@ import { FileDrawer } from "./FileDrawer";
 import { FileChip, linkAsFilePath, textAsFilePath, fileBaseName, fileChipMenuItems } from "../components/FileChip";
 import { MermaidBlock, MermaidStreamingContext } from "../components/MermaidBlock";
 import { DiagramBlock } from "../components/DiagramBlock";
-import { applyAssistantFrame, applyToolFrame, assistantMessage, settleTimelineRun, terminalAssistant, type AssistantRows } from "./sessionDetailEvents";
+import { applyAssistantFrame, applyToolFrame, assistantMessage, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
 import { toolIcon, skillIcon } from "./toolIcons";
@@ -221,6 +221,12 @@ export function SessionDetailPage() {
   const [runStartKey, setRunStartKey] = useState<number | null>(null);
   const working = runStartKey !== null;
   const liveRun = useRef<LiveRun | null>(null);
+  const pendingAssistantFrame = useRef<{ rows: AssistantRows; frame: SessionEvent; now: number } | null>(null);
+  const assistantFrameFlush = useRef<number | undefined>(undefined);
+  // turn telemetry — decisive evidence for the live-row investigation: what
+  // the webview processed, when, and whether the main thread was saturated.
+  // flushed to disk at settle; zero cost beyond a few array pushes per event.
+  const telemetry = useRef<{ t0: number; lines: string[]; longtasks: number; maxTask: number; flushed: number } | null>(null);
   const beginRun = useCallback(() => {
     if (liveRun.current) return liveRun.current;
     const run: LiveRun = { firstKey: nextKey(), startedAt: Date.now() };
@@ -599,6 +605,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   useEffect(() => {
     if (!sessionId || sessionCwd === undefined) return;
     let cancelled = false;
+    // load-effect telemetry: if this line ever lands mid-turn (after a
+    // turn_start in the same buffer), the wipe theory is proven — the effect
+    // re-ran and the setEntries([]) below erased the live rows.
+    {
+      const tel = (telemetry.current ??= { t0: Date.now(), lines: [], longtasks: 0, maxTask: 0, flushed: 0 });
+      tel.lines.push(`${Date.now() - tel.t0} load-effect-run entriesAtRun=${entriesRef.current.length}`);
+    }
     spawnedRef.current = false;
     clearRun();
     abortPendingRef.current = false;
@@ -718,10 +731,87 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (!sessionId) return;
     let active = true;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    // longtask probe: direct evidence of main-thread saturation during a turn.
+    // if rows go missing while this stays silent, rendering is exonerated and
+    // the pipe is the suspect; if it screams, the inverse.
+    let longtaskObs: PerformanceObserver | undefined;
+    try {
+      longtaskObs = new PerformanceObserver((list) => {
+        const tel = telemetry.current;
+        if (!tel) return;
+        for (const entry of list.getEntries()) {
+          tel.longtasks += 1;
+          if (entry.duration > tel.maxTask) tel.maxTask = Math.round(entry.duration);
+        }
+      });
+      longtaskObs.observe({ entryTypes: ["longtask"] });
+    } catch { /* probe optional — never break the timeline over telemetry */ }
+    const flushPendingAssistant = () => {
+      if (assistantFrameFlush.current !== undefined) {
+        window.clearTimeout(assistantFrameFlush.current);
+        assistantFrameFlush.current = undefined;
+      }
+      const pending = pendingAssistantFrame.current;
+      pendingAssistantFrame.current = null;
+      if (pending) setEntries((prev) => applyAssistantFrame(prev, pending.rows, pending.frame, pending.now));
+    };
+    const telMark = (label: string) => {
+      const tel = (telemetry.current ??= { t0: Date.now(), lines: [], longtasks: 0, maxTask: 0, flushed: 0 });
+      tel.lines.push(`${Date.now() - tel.t0} ${label}`);
+    };
+    // immediate-flush telemetry: settle-time-only flushing proved useless when
+    // the settle path itself is the suspect. ship the buffer every 500ms so the
+    // evidence lands even if finishRun never runs.
+    const telFlush = () => {
+      const tel = telemetry.current;
+      if (!tel || tel.lines.length === tel.flushed) return;
+      const fresh = tel.lines.slice(tel.flushed);
+      tel.flushed = tel.lines.length;
+      void bridge.debugAppendUiLog(sessionId, fresh).catch(() => {});
+    };
+    const telTimer = window.setInterval(telFlush, 500);
+    // DOM-level probe: the event pipeline is fully exonerated — the remaining
+    // question is whether streaming rows reach the DOM at all. once per second
+    // during a live run, record existence/size/viewport position of the
+    // streaming thinking row. row=yes + sized + in viewport while invisible
+    // means compositor; row=no means the commit never landed.
+    let domProbeLast = "";
+    const domProbeTimer = window.setInterval(() => {
+      if (!liveRun.current) return;
+      // measure EVERY streaming row, not just the first in DOM order: a stale
+      // row that never cleared its streaming flag would shadow the live one in
+      // a first-match query and misreport the whole picture. ancestor chain
+      // names the exact zero-height container instead of guessing at it.
+      const rows = Array.from(document.querySelectorAll(".thinking-row.is-streaming")) as HTMLElement[];
+      const total = document.querySelectorAll(".thinking-row").length;
+      let line: string;
+      if (rows.length > 0) {
+        const parts = rows.slice(0, 4).map((row) => {
+          const r = row.getBoundingClientRect();
+          const chain: string[] = [];
+          let p = row.parentElement;
+          for (let d = 0; d < 4 && p; d++, p = p.parentElement) {
+            chain.push(`${p.tagName.toLowerCase()}.${(p.className || "").toString().split(" ")[0] || "?"}`);
+          }
+          return `h=${Math.round(r.height)}@top${Math.round(r.top)}<${chain.join("<")}`;
+        });
+        line = `dom streaming=${rows.length}/${total} ${parts.join(" | ")}`;
+      } else {
+        line = `dom row=no rows=${total} entries=${entriesRef.current.length}`;
+      }
+      if (line !== domProbeLast) {
+        domProbeLast = line;
+        telMark(line);
+      }
+    }, 1000);
     const finishRun = (aborted: boolean) => {
       clearTimeout(idleTimer);
       const run = liveRun.current;
       if (!run) return;
+      flushPendingAssistant();
+      telMark(`settle-fired longtasks=${telemetry.current?.longtasks ?? -1} maxTaskMs=${telemetry.current?.maxTask ?? -1}`);
+      telFlush();
+      telemetry.current = null;
       const last = run.lastAssistant;
       const stopReason = last?.stopReason;
       const errorMessage = typeof last?.errorMessage === "string" ? last.errorMessage : undefined;
@@ -786,14 +876,17 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         return;
       }
       if (type === "agent_start" || type === "turn_start") {
+        telMark(type);
         clearTimeout(idleTimer);
         beginRun().rows = undefined;
       } else if (type === "message_start" || type === "message_update" || type === "message_end" || type === "turn_end" || type === "agent_end") {
         const message = type === "agent_end" ? terminalAssistant(p) : assistantMessage(p);
         if (!message) {
+          telMark(type + ":skip-nonassistant");
           if (type === "agent_end" && liveRun.current) checkMissingSettlement(liveRun.current, p.willRetry === true);
           return;
         }
+        telMark(type === "message_update" ? `mu:${String((p.assistantMessageEvent as { type?: string } | undefined)?.type ?? "?")}` : type);
         const run = beginRun();
         const rows = run.rows ??= { thinkingKey: nextKey(), textKey: nextKey() };
         const ended = type === "message_end" || type === "turn_end" || type === "agent_end";
@@ -801,8 +894,26 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         if (type === "agent_end") checkMissingSettlement(run, p.willRetry === true);
         const now = Date.now();
         const frame = type === "agent_end" ? { type: "message_end", message } : p;
-        setEntries((prev) => applyAssistantFrame(prev, rows, frame, now));
+        // qoder can stream hundreds of cumulative-snapshot deltas per second;
+        // each one carries the full message-so-far, so intermediate frames are
+        // display-redundant. coalesce message_update at frame cadence — every
+        // boundary event flushes first, so ordering semantics stay exact.
+        if (type === "message_update" && !ended) {
+          pendingAssistantFrame.current = { rows, frame, now };
+          if (assistantFrameFlush.current === undefined) {
+            assistantFrameFlush.current = window.setTimeout(() => {
+              assistantFrameFlush.current = undefined;
+              const pending = pendingAssistantFrame.current;
+              pendingAssistantFrame.current = null;
+              if (pending) setEntries((prev) => applyAssistantFrame(prev, pending.rows, pending.frame, pending.now));
+            }, 33);
+          }
+        } else {
+          flushPendingAssistant();
+          setEntries((prev) => applyAssistantFrame(prev, rows, frame, now));
+        }
       } else if (type === "tool_execution_start" || type === "tool_execution_update" || type === "tool_execution_end") {
+        telMark(type);
         beginRun();
         const key = nextKey();
         const now = Date.now();
@@ -816,6 +927,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     return () => {
       active = false;
       clearTimeout(idleTimer);
+      window.clearInterval(telTimer);
+      window.clearInterval(domProbeTimer);
+      telFlush();
+      longtaskObs?.disconnect();
+      if (assistantFrameFlush.current !== undefined) window.clearTimeout(assistantFrameFlush.current);
+      assistantFrameFlush.current = undefined;
+      pendingAssistantFrame.current = null;
       unsubscribe();
     };
   }, [sessionId, beginRun, clearRun, rescanSessions]);
@@ -2832,8 +2950,13 @@ const ProcessGroup = memo(function ProcessGroup({
   // closure only reads the override for THIS group's key, and any change to
   // that override flips the `open` prop, which forces the re-render that
   // refreshes the closure.
+  // the parent rebuilds the group wrapper (and its entries array) on every
+  // render, so a reference compare of the array itself can never hit — the
+  // elements are what carry identity. entries are immutable-updated all the
+  // way up the chain, so per-element reference equality is the whole truth.
 }, (prev, next) =>
-  prev.entries === next.entries &&
+  prev.entries.length === next.entries.length &&
+  prev.entries.every((entry, i) => entry === next.entries[i]) &&
   prev.open === next.open &&
   prev.aborted === next.aborted &&
   prev.durationMs === next.durationMs &&

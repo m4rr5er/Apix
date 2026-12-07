@@ -934,6 +934,14 @@ body {
   flex-direction: column;
   gap: var(--s4);
 }
+/* a scrollable column-flex container must never shrink its children: the
+   flex algorithm compresses items proportionally once content overflows the
+   fixed-height container regardless of overflow-y scrolling — the smallest
+   rows (26px streaming thinking rows) were crushed to zero height and the
+   live process display vanished in long sessions */
+.timeline > * {
+  flex-shrink: 0;
+}
 
 /* -- user: right-aligned bubble card -- */
 .tl-user-row {

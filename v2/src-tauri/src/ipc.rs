@@ -669,6 +669,33 @@ pub async fn thinking_durations_write(session_path: String, entries: Vec<(String
         .map_err(|e| e.to_string())?
 }
 
+/// Turn telemetry sink for the live-process-row investigation — the webview
+/// records what it processed and when, flushed here at settle. plain appending
+/// text so the operator can hand the file back untouched.
+#[tauri::command]
+pub async fn debug_append_ui_log(state: State<'_, Arc<AppState>>, session_id: String, lines: Vec<String>) -> Result<(), String> {
+    let dir = state.user_data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let path = dir.join("ui-debug.log");
+        // rotate crudely past 4 MiB — the log is diagnostic, not an archive
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 4 * 1024 * 1024 {
+                let _ = std::fs::rename(&path, dir.join("ui-debug.prev.log"));
+            }
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| e.to_string())?;
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        writeln!(f, "---- turn session={} wallMs={} ----", session_id, millis).map_err(|e| e.to_string())?;
+        for line in &lines {
+            writeln!(f, "{}", line).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ---- fleet commands (read surface first; mutations wire as UI lands) ----
 
 #[tauri::command]

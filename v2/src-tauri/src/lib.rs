@@ -297,6 +297,7 @@ pub fn run() {
             ipc::reveal_path,
             ipc::open_path,
             ipc::thinking_durations_write,
+            ipc::debug_append_ui_log,
             ipc::pick_folder,
             ipc::files_write,
             ipc::files_stat,

@@ -52,3 +52,52 @@ cd /mnt/c/projects/APIX/v2/ui && npm run build
 - Windows node 不能直接识别 `/mnt/c/...` 路径。
 - pi-host 有 orphan watchdog；独立探针可复制 `node.exe` 为临时 `apix.exe` 当父进程。
 - 不要提交仓库根和 `v2/ui/` 下大量临时截图、probe、patch 脚本；只提交源码、测试、文档、必要脚本。
+
+## 2026-12-07 晚 第二轮：live-rows 调查关键进展（未结）
+
+### 已部署状态
+- Apix 当前运行的是 17:32 构建（pid 35028），含：Rust 新命令 debug_append_ui_log + 前端新包 index-DD7L8uAH.js（合帧 30fps、空占位行删除分支移除、ProcessGroup memo 逐元素比较、遥测）。
+- **重要教训**：tauri.conf.json 没有 beforeBuildCommand，pipe8.ps1 不会重编译前端！改前端后必须先 `cd v2/ui && npm run build` 再跑 pipe8。16:08 的第一次部署因此是"假"新构建。
+
+### 已验证事实链
+1. qoder/DeepSeek-Flash 在 524K 上下文：message_start 提前 ~0.5s 到达，然后 ~15s 光纤期零 delta，真正 delta 流只有 ~2s。有时整回合零 delta。占位行是唯一可显示的 live 内容。
+2. 状态逻辑/部署/传输链路/CSS/组件全部静态验证无罪（replay 重放真实帧通过）。
+3. **决定性新证据（17:56 复现）**：sidecar thinkdur.json 写入了 ~14s 时长条目——只能由 webview 实时 settle 算出（行确实实时进 state）；但 ui-debug.log 不存在。
+4. 矛盾收束点：finishRun 里 `if (!run) return` 在遥测 flush 之前。若 liveRun.current 提前被 clearRun 置空（如 load effect 中途重跑），settle 可能走别的路径而遥测不执行。重点怀疑：load effect 因 session 对象重建中途重跑 setEntries([]) 清掉 live 行。
+5. 用户观察到新细节："会让出空行"——行位置有空白但内容不显示。
+
+### 下一轮优先动作（按序）
+1. 验证运行中 exe embed 的前端是否真是 index-DD7L8uAH（解压 exe 内嵌资源或运行时 devtools 确认）；若仍是旧的，修 pipe8（加 npm run build 前置步骤）重打包。
+2. 检查 load effect 依赖 patchOpenSession 的引用稳定性 + rescanSessions 是否会中途改变 session 对象身份导致 effect 重跑（这是最有希望的理论：行被 setEntries([]) 清掉，finishRun 因 run 已 null 提前返回→无遥测；而 sidecar 写入来自 reload 后的 persist effect 循环+真实 thinkStartMs 时钟）。
+3. 用户会话在 --C--projects-reverse-xhs-xhs_9.57.0--（不是 Android_phone），17:56 活跃。
+4. 未提交的修复文件：sessionDetailEvents.ts 等 8 个 untracked 文件仍未 git add。
+
+### 临时探针位置
+C:\tmp\apixprobe\（probe3.mjs 抓帧、replay.mjs 重放、verify-fix.mjs 行为验证，均可复用）
+
+## 2026-12-07 深夜 第三轮：live-rows 根因锁定（最后一步未走完）
+
+### 三轮遥测彻底排除的（不要再查）
+- 事件实时到达（message_start +247ms）、状态实时更新、无 load-effect 中途擦除、无主线程饱和（longtasks=0）、settle 正常触发。
+- DOM 探针（.thinking-row.is-streaming 每秒采样）决定性结果：**行在 DOM 中，vis=visible disp=block op=1，但 h=0 零高度**！rows 计数随回合增长。
+- 用户新症状描述："第一条提示词的回答有，后面的都没有"（首轮可见、后续轮不可见）。
+
+### 根因方向（已锁定，未验证修复）
+零高度 + 在 DOM + 样式正常 ⇒ 行被放进了 **grid-rows 折叠容器**。嫌疑：`app.css` `.tree-children-shell` (7296-7302)：`grid-template-rows: 1fr` 展开 / `.is-collapsed` 时 `0fr`——折叠时内部所有行保持 display:block 但布局高度为 0，与探针数据完全吻合。
+- 时间线条目有 tree 嵌套结构（tree-children-shell 装子条目），live 流式行被嵌进某个 collapsed 的 shell 里。
+- "第一轮有后面没有"提示：首轮时 shell 状态不同（可能首轮无嵌套/默认展开），首轮 settle 后树结构变化，后续 live 行落入折叠区。
+- 下一步：在 SessionDetailPage.tsx 找 tree-children-shell 的 JSX 渲染处（搜 tree-children 或 visibleList 分组逻辑），确认为何 live 行进入 collapsed shell；修复方向：live run 的条目应在顶层渲染或强制其父 shell 展开。
+
+### 已部署的修复（本轮）
+1. sessionDetailEvents.ts L75-82：streaming 状态持续整条 assistant 消息（不再只跟 thinking 帧）——语义正确但不够，行仍因折叠不可见。
+2. pipe8.ps1 已修：永远先 npm run build 再打包（杜绝假构建）。
+3. 遥测全套在产：事件时间线 + longtask + DOM 探针 + load-effect 日志，写 %APPDATA%\ApixData\ui-debug.log，500ms 即写。
+4. 当前部署 pid 28584（含 streaming 修复 + 全部遥测）。
+
+### 关键代码位置
+- 折叠 CSS：v2/ui/src/app.css .tree-children-shell ~7296
+- 行渲染：SessionDetailPage.tsx 1887（平铺）/2925（tp-artifact 内 open 才渲染）
+- 事件逻辑：sessionDetailEvents.ts applyAssistantFrame L60-90
+- 探针：SessionDetailPage.tsx ~774-797（domProbeTimer）
+
+### 更正：tree-children-shell 不在 SessionDetailPage（grep 无命中，属于侧栏/文件树）——折叠容器理论待重估。下轮第一优先：在 DOM 探针里加 row.parentElement.className + 祖先链记录，一次复现直接拿到行所在容器身份，不再猜。同时检查 lazy windowing（visibleList 窗口外的占位渲染）与 probe 是否测到了隐藏副本（querySelector 只取 DOM 序第一个匹配，可能 multiple streaming rows 并存）。
