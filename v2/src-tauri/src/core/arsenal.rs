@@ -7,6 +7,7 @@
 //!   prompts   ~/.pi/agent/prompts/*.md
 //!   packages  ~/.pi/agent/settings.json -> packages[] (npm specs), skills[] (+/-path overrides)
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,10 @@ pub struct ArsenalSkill {
     /// settings.json skills[] overrides: explicit `-` disables, otherwise discovered = enabled.
     pub enabled: bool,
     pub size_bytes: u64,
+    /// true when the skill is shipped inside Apix (pi-host/skills) rather than
+    /// installed in the user's pi home. Built-ins are read-only fallbacks; a
+    /// user skill with the same name/directory takes precedence in pi itself.
+    pub builtin: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,7 +47,9 @@ pub struct ArsenalScan {
 }
 
 pub fn pi_agent_dir() -> PathBuf {
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".pi").join("agent")
 }
 
@@ -74,7 +81,9 @@ fn disabled_skill_paths(settings_raw: &str) -> Vec<String> {
         Ok(v) => v,
         Err(_) => return vec![],
     };
-    let Some(skills) = parsed.get("skills").and_then(|v| v.as_array()) else { return vec![] };
+    let Some(skills) = parsed.get("skills").and_then(|v| v.as_array()) else {
+        return vec![];
+    };
     skills
         .iter()
         .filter_map(|v| v.as_str())
@@ -91,8 +100,99 @@ fn packages_from_settings(settings_raw: &str) -> Vec<String> {
     parsed
         .get("packages")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
+}
+
+fn scan_skills_root(skills_dir: &Path, disabled: &[String], builtin: bool) -> Vec<ArsenalSkill> {
+    let mut skills = vec![];
+    if let Ok(entries) = fs::read_dir(skills_dir) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let skill_file = dir.join("SKILL.md");
+            let Ok(body) = fs::read_to_string(&skill_file) else {
+                continue;
+            };
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            let path_str = skill_file.to_string_lossy().to_string();
+            let normalized = path_str.replace('/', "\\").to_lowercase();
+            let enabled = !disabled
+                .iter()
+                .any(|d| normalized.contains(d.as_str()) || d.contains(normalized.as_str()));
+            let size_bytes = fs::metadata(&skill_file).map(|m| m.len()).unwrap_or(0);
+            let name = frontmatter_field(&body, "name");
+            skills.push(ArsenalSkill {
+                name: if name.is_empty() {
+                    dir_name.clone()
+                } else {
+                    name
+                },
+                dir_name,
+                description: frontmatter_field(&body, "description"),
+                when_to_use: frontmatter_field(&body, "when_to_use"),
+                path: path_str,
+                enabled,
+                size_bytes,
+                builtin,
+            });
+        }
+    }
+    skills
+}
+
+/// Bundled skills live inside the packaged pi-host resource. Probe both install
+/// layouts Tauri has used in the field, then the dev-tree path for cargo test /
+/// dev runs. Missing candidates are normal on partial installs and simply skip.
+fn bundled_skills_dirs() -> Vec<PathBuf> {
+    let mut candidates = vec![];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(base) = exe.parent() {
+            candidates.push(base.join("pi-host").join("skills"));
+            candidates.push(base.join("resources").join("pi-host").join("skills"));
+        }
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("pi-host")
+            .join("skills"),
+    );
+
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .filter(|path| seen.insert(path.to_string_lossy().replace('/', "\\").to_lowercase()))
+        .collect()
+}
+
+/// pi itself loads user/default skills before additional skill paths, so on a
+/// name collision the user copy wins and the bundled copy is only a fallback.
+/// Mirror that exact precedence in the inventory instead of showing duplicates.
+fn merge_skill_lists(mut user: Vec<ArsenalSkill>, bundled: Vec<ArsenalSkill>) -> Vec<ArsenalSkill> {
+    let mut seen = HashSet::new();
+    for skill in &user {
+        seen.insert(skill.dir_name.to_lowercase());
+        seen.insert(skill.name.to_lowercase());
+    }
+    for skill in bundled {
+        if seen.contains(&skill.dir_name.to_lowercase())
+            || seen.contains(&skill.name.to_lowercase())
+        {
+            continue;
+        }
+        seen.insert(skill.dir_name.to_lowercase());
+        seen.insert(skill.name.to_lowercase());
+        user.push(skill);
+    }
+    user
 }
 
 pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
@@ -100,33 +200,12 @@ pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
     let disabled = disabled_skill_paths(&settings_raw);
     let packages = packages_from_settings(&settings_raw);
 
-    let mut skills = vec![];
-    let skills_dir = agent_dir.join("skills");
-    if let Ok(entries) = fs::read_dir(&skills_dir) {
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            if !dir.is_dir() {
-                continue;
-            }
-            let skill_file = dir.join("SKILL.md");
-            let Ok(body) = fs::read_to_string(&skill_file) else { continue };
-            let dir_name = entry.file_name().to_string_lossy().to_string();
-            let path_str = skill_file.to_string_lossy().to_string();
-            let normalized = path_str.replace('/', "\\").to_lowercase();
-            let enabled = !disabled.iter().any(|d| normalized.contains(d.as_str()) || d.contains(normalized.as_str()));
-            let size_bytes = fs::metadata(&skill_file).map(|m| m.len()).unwrap_or(0);
-            let name = frontmatter_field(&body, "name");
-            skills.push(ArsenalSkill {
-                name: if name.is_empty() { dir_name.clone() } else { name },
-                dir_name,
-                description: frontmatter_field(&body, "description"),
-                when_to_use: frontmatter_field(&body, "when_to_use"),
-                path: path_str,
-                enabled,
-                size_bytes,
-            });
-        }
+    let user_skills = scan_skills_root(&agent_dir.join("skills"), &disabled, false);
+    let mut bundled = vec![];
+    for dir in bundled_skills_dirs() {
+        bundled.extend(scan_skills_root(&dir, &[], true));
     }
+    let mut skills = merge_skill_lists(user_skills, bundled);
     skills.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
 
     let mut prompts = vec![];
@@ -139,7 +218,11 @@ pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
             }
             let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
             prompts.push(ArsenalPrompt {
-                name: entry.file_name().to_string_lossy().trim_end_matches(".md").to_string(),
+                name: entry
+                    .file_name()
+                    .to_string_lossy()
+                    .trim_end_matches(".md")
+                    .to_string(),
                 path: path.to_string_lossy().to_string(),
                 size_bytes,
             });
@@ -147,7 +230,11 @@ pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
     }
     prompts.sort_by(|a, b| a.name.cmp(&b.name));
 
-    ArsenalScan { skills, prompts, packages }
+    ArsenalScan {
+        skills,
+        prompts,
+        packages,
+    }
 }
 
 #[cfg(test)]
@@ -180,6 +267,56 @@ mod tests {
     fn packages_parse_array() {
         let raw = r#"{"packages":["npm:@x/y","npm:z"]}"#;
         assert_eq!(packages_from_settings(raw), vec!["npm:@x/y", "npm:z"]);
+    }
+
+    fn skill_fixture(dir_name: &str, name: &str, builtin: bool) -> ArsenalSkill {
+        ArsenalSkill {
+            dir_name: dir_name.into(),
+            name: name.into(),
+            description: String::new(),
+            when_to_use: String::new(),
+            path: format!("{dir_name}/SKILL.md"),
+            enabled: true,
+            size_bytes: 0,
+            builtin,
+        }
+    }
+
+    #[test]
+    fn builtin_skills_are_fallbacks_and_user_copies_win() {
+        let merged = merge_skill_lists(
+            vec![skill_fixture("diagram-json", "diagram-json", false)],
+            vec![
+                skill_fixture("diagram-json", "diagram-json", true),
+                skill_fixture("apix-context-handoff", "apix-context-handoff", true),
+            ],
+        );
+        assert_eq!(merged.len(), 2);
+        let diagram = merged.iter().find(|s| s.name == "diagram-json").unwrap();
+        assert!(
+            !diagram.builtin,
+            "same-named user skill must shadow the bundled fallback"
+        );
+        assert!(merged
+            .iter()
+            .any(|s| s.name == "apix-context-handoff" && s.builtin));
+    }
+
+    #[test]
+    fn scan_empty_agent_dir_surfaces_bundled_product_skills() {
+        let root = std::env::temp_dir().join(format!("apix-arsenal-empty-{}", std::process::id()));
+        let agent = root.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let scan = scan_arsenal(&agent);
+        assert!(scan
+            .skills
+            .iter()
+            .any(|s| s.name == "diagram-json" && s.builtin && s.enabled));
+        assert!(scan
+            .skills
+            .iter()
+            .any(|s| s.name == "apix-context-handoff" && s.builtin && s.enabled));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

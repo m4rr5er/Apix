@@ -9,10 +9,12 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import os from "node:os";
 import { makeSecurityGateFactory } from "./security-gate.mjs";
 import { makeStatsLedgerFactory } from "./stats-ledger.mjs";
 import { applySessionModel, sessionModelState } from "./session-model.mjs";
+import { DIAGRAM_APPEND } from "./prompts/diagram-append.mjs";
 
 // v1 pi-deck extension fleet, shipped as siblings in pi-host/extensions/.
 // Resolution is host-relative so it survives userData copies.
@@ -26,6 +28,21 @@ function piDeckExtensionPaths() {
       .map((f) => join(dir, f));
   } catch {
     return [];
+  }
+}
+
+// Product skills shipped inside pi-host/skills/. They are passed as additional
+// skill paths rather than copied into ~/.pi/agent/skills: upgrades replace them
+// atomically with the app, user edits remain in the user's own skill directory,
+// and a same-named user skill wins because pi loads default/user skills before
+// additional paths. Keeping this read-only also avoids first-run mutation of the
+// user's pi home just to make Apix work.
+function bundledSkillsPath() {
+  try {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), "skills");
+    return readdirSync(dir).length > 0 ? dir : null;
+  } catch {
+    return null;
   }
 }
 
@@ -419,12 +436,17 @@ async function spawnSession(cmd) {
     if (!noExtensions) {
       // scope doctrine rides unless the user switched it off in settings —
       // open-ended creation sessions legitimately want a roaming agent
-      const appends = [NARRATION_APPEND, DELIVERABLES_APPEND];
+      const appends = [NARRATION_APPEND, DELIVERABLES_APPEND, DIAGRAM_APPEND];
       if (process.platform === "win32") appends.push(SHELL_CRAFT_APPEND);
       if (cmd.boundary !== false) appends.push(BOUNDARY_APPEND);
       loaderOptions.appendSystemPromptOverride = (base) => [...base, ...appends];
     }
-    if (noSkills) loaderOptions.noSkills = true;
+    if (noSkills) {
+      loaderOptions.noSkills = true;
+    } else {
+      const bundledSkills = bundledSkillsPath();
+      if (bundledSkills) loaderOptions.additionalSkillPaths = [bundledSkills];
+    }
     if (noExtensions) {
       loaderOptions.noExtensions = true;
     } else {
@@ -867,6 +889,38 @@ async function handle(cmd) {
     reply(id, false, undefined, String(e?.message || e).slice(0, 500));
     log("error", `command ${type} failed: ${e?.message || e}`);
   }
+}
+
+// ---- orphan self-reap: the host must never outlive its parent --------------
+// Leak forensic (operator report): a host whose parent Apix.exe died kept
+// burning 562MB — nothing here ever listened for stdin EOF, and Windows handle
+// inheritance can keep the pipe write-end open inside grandchildren anyway.
+// Two layers: EOF is the clean path, the ppid watchdog is the guarantee.
+process.stdin.on("end", () => {
+  log("info", "stdin ended — parent gone, self-reaping");
+  process.exit(0);
+});
+const parentPid = process.ppid;
+if (parentPid && parentPid > 1) {
+  // PID-existence alone is not proof of parentage — Windows recycles pids, so a
+  // dead parent's slot can be reincarnated as a stranger. tasklist settles it:
+  // the pid must exist AND its image must be the apix shell. tasklist itself
+  // erroring is inconclusive (skip the cycle) — only a definitive answer acts.
+  const reaper = setInterval(() => {
+    execFile("tasklist", ["/FI", "PID eq " + parentPid, "/FO", "CSV", "/NH"], (err, stdout) => {
+      if (err) return;
+      const row = (stdout || "").trim().toLowerCase();
+      // locale-proof: positive identification only. tasklist's empty-result
+      // message is localized text we cannot match — but it never starts with
+      // the quoted image name, so anything that is not exactly our parent is death
+      const alive = row.startsWith('"apix.exe"');
+      if (!alive) {
+        log("info", "parent pid " + parentPid + " gone or reincarnated — self-reaping orphan host");
+        process.exit(0);
+      }
+    });
+  }, 5000);
+  reaper.unref?.();
 }
 
 // ---- stdin NDJSON loop ----------------------------------------------------

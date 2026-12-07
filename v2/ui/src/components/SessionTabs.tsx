@@ -11,7 +11,7 @@
 // marches. HTML5 DnD is dead here: WebView2's OS gesture pipeline eats it.
 import { useEffect, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { closeSessionTabAtom, openSessionAtom, openTabsAtom, securityAsksAtom, sessionActivityAtom, tabColorsPersistAtom as tabColorsAtom } from "../atoms";
+import { closeSessionTabAtom, openSessionAtom, openTabsAtom, securityAsksAtom, sessionActivityAtom, tabColorsPersistAtom as tabColorsAtom , pageAtom } from "../atoms";
 import { ContextMenu } from "./ContextMenu";
 import type { ScannedSession } from "../bridge";
 
@@ -48,6 +48,7 @@ export function SessionTabs() {
   const tabs = useAtomValue(openTabsAtom);
   const setTabs = useSetAtom(openTabsAtom);
   const [active, setActive] = useAtom(openSessionAtom);
+  const [, setPage] = useAtom(pageAtom);
   const closeTab = useSetAtom(closeSessionTabAtom);
   const activity = useAtomValue(sessionActivityAtom);
   const asks = useAtomValue(securityAsksAtom);
@@ -200,13 +201,17 @@ export function SessionTabs() {
           shiftX={drag && drag.tabId !== tab.id ? shiftFor(index, tab.id) : 0}
           onActivate={() => {
             if (suppressClickRef.current) return;
+            // activating a tab is a navigation intent — from any page it must
+            // land in the sessions view, not silently flip invisible state
             setActive(tab);
+            setPage("sessions");
           }}
           onClose={() => closeTab(tab.id)}
           onPress={(e) => beginPress(tab.id, index, (e.currentTarget as HTMLElement).getBoundingClientRect().width, e)}
           onContextMenu={(x, y) => setMenu({ x, y, tabId: tab.id })}
         />
       ))}
+      <div className="tabs-drag-tail" data-tauri-drag-region aria-hidden="true" />
       {menu && (
         <ContextMenu
           x={menu.x}

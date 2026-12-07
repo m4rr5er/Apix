@@ -69,6 +69,7 @@ export function ArsenalPage() {
                   <div className="arsenal-skill-head">
                     <span className="arsenal-skill-name">{skill.name}</span>
                     {!skill.enabled && <span className="fleet-chip tone-blocked">已禁用</span>}
+                    {skill.builtin && <span className="fleet-chip tone-ok">内置</span>}
                     <span className="arsenal-skill-size fleet-mono">{formatSize(skill.sizeBytes)}</span>
                   </div>
                   {skill.description && <div className="arsenal-skill-desc">{skill.description}</div>}

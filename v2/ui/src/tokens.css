@@ -50,7 +50,7 @@
      Primary actions are white-ink buttons, not blue. This single change removes
      the strongest AI-flavor signal. ---- */
   --accent: #fafafa;
-  --bubble-user: #0a84ff;  /* apple dark-mode system blue — iMessage parity */
+  --bubble-user: #2b5278;  /* deep slate blue — telegram-dark proven; saturated neon blue contradicts the neutral system */
   --accent-strong: #e4e4e7;
   --accent-soft: #2a2a2a;          /* neutral deep chip — selected surface accents */
   --accent-line: rgba(255, 255, 255, 0.25);  /* focus ring */

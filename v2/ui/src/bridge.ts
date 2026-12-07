@@ -73,6 +73,7 @@ export interface ArsenalSkill {
   path: string;
   enabled: boolean;
   sizeBytes: number;
+  builtin?: boolean;
 }
 
 export interface ArsenalPrompt {
@@ -279,6 +280,14 @@ export interface SessionModelState {
   levels?: string[];
 }
 
+interface SessionRuntimeState extends SessionModelState {
+  piSessionId?: string;
+  sessionFile?: string;
+  isStreaming?: boolean;
+  isIdle?: boolean;
+  isCompacting?: boolean;
+}
+
 export interface ProvidersSnapshot {
   providers: ProviderInfo[];
   qoder: QoderStatus;
@@ -402,7 +411,7 @@ sessionsReadHistory: (path: string, max?: number) =>
   fleetListAgents: () => invoke<{ role: string; name: string }[]>("fleet_list_agents"),
 
   piSpawnSession: (sessionId: string, cwd: string, sessionFile?: string, model?: string, systemPrompt?: string, thinkingLevel?: string) =>
-    invoke<SessionModelState>("pi_spawn_session", { sessionId, cwd, sessionFile, model: model ?? null, systemPrompt: systemPrompt ?? null, thinkingLevel: thinkingLevel ?? null }),
+    invoke<SessionRuntimeState>("pi_spawn_session", { sessionId, cwd, sessionFile, model: model ?? null, systemPrompt: systemPrompt ?? null, thinkingLevel: thinkingLevel ?? null }),
   agentProfilesList: () =>
     invoke<{ agents: AgentProfile[] }>("agent_profiles_list"),
   securityGetLevel: () =>
@@ -411,7 +420,7 @@ sessionsReadHistory: (path: string, max?: number) =>
     invoke<void>("security_set_level", { level }),
   piSetModel: (sessionId: string, model: string, thinkingLevel?: string) =>
     invoke<SessionModelState>("pi_set_model", { sessionId, model, thinkingLevel: thinkingLevel ?? null }),
-  piGetState: (sessionId: string) => invoke<SessionModelState>("pi_get_state", { sessionId }),
+  piGetState: (sessionId: string) => invoke<SessionRuntimeState>("pi_get_state", { sessionId }),
   /// Identity adoption — see pi_rekey_session on the Rust side. Host retires
   /// the draft's provisional key in favor of pi's file uuid.
   piRekeySession: (oldId: string, newId: string) =>
@@ -441,7 +450,7 @@ sessionsReadHistory: (path: string, max?: number) =>
   filesSearch: (root: string, query: string) => invoke<FileEntry[]>("files_search", { root, query }),
   filesMentionIndex: (root: string) => invoke<string[]>("files_mention_index", { root }),
   piPrompt: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
-    invoke("pi_prompt", { sessionId, message, images: images ?? null }),
+    invoke<{ status?: string }>("pi_prompt", { sessionId, message, images: images ?? null }),
   piSteer: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
     invoke<{ steered: boolean }>("pi_steer", { sessionId, message, images: images ?? null }),
   piAbort: (sessionId: string) => invoke("pi_abort", { sessionId }),

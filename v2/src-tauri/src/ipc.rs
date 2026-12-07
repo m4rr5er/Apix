@@ -204,8 +204,23 @@ async fn worker_done_loop(fleet: Arc<FleetService>, mut rx: mpsc::UnboundedRecei
 }
 
 fn host_script_path() -> PathBuf {
-    // Dev layout: v2/pi-host/host.mjs relative to the crate. Packaged layout will
-    // resolve through the resource dir — bridged when packaging lands (Phase 4).
+    // Packaged layout: pi-host ships inside the installer's resource payload
+    // (bundle.resources maps ../pi-host -> pi-host) and lands beside the exe.
+    // Probe the plausible resource roots FIRST — the dev path is only a
+    // fallback, so a field install never depends on a compile-time machine path.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for cand in [
+                dir.join("pi-host").join("host.mjs"),
+                dir.join("resources").join("pi-host").join("host.mjs"),
+            ] {
+                if cand.exists() {
+                    return cand;
+                }
+            }
+        }
+    }
+    // Dev layout: v2/pi-host/host.mjs relative to the crate.
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("pi-host").join("host.mjs");
     let canonical = dev.canonicalize().unwrap_or(dev);
     // canonicalize() on Windows yields \\?\ verbatim paths which node.js cannot

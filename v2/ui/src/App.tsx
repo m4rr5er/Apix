@@ -107,7 +107,10 @@ export function App() {
         <div className="app-col">
           <TitleBar><SessionTabs /></TitleBar>
           <main className="app-main">
-            {page === "sessions" ? <SessionsPage /> : page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />}
+            {/* keep-alive: the session tree stays mounted once visited — jumping
+                away and back flips visibility instead of teardown+rescan+rerender */}
+            <div className={`page-keepalive${page === "sessions" ? "" : " is-hidden"}`}><SessionsPage /></div>
+            {page !== "sessions" && (page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />)}
             <SettingsModal />
             <ToastHost />
           </main>

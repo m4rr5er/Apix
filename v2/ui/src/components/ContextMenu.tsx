@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
 
@@ -120,10 +120,13 @@ export function useContextMenuState(): [
   (e: React.MouseEvent, items: MenuItem[]) => void,
 ] {
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const open = (e: React.MouseEvent, items: MenuItem[]) => {
+  // stable identity: consumers pass this into useMemo dependency arrays
+  // (streamdown component maps, memoized rows) — a fresh closure per render
+  // would cascade-invalidate every memo downstream for zero reason
+  const open = useCallback((e: React.MouseEvent, items: MenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, items });
-  };
+  }, []);
   return [menu ? { ...menu, onClose: () => setMenu(null) } : null, open];
 }

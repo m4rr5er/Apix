@@ -125,7 +125,7 @@ export function RosterPage() {
 
       {/* tab 3: the forge — 女娲 creates/updates personas through conversation,
           no forms; the archive watcher refreshes the list within a breath */}
-      {tab === "forge" && <NuwaForge nuwa={profiles.find((p) => p.name === "女娲")} />}
+      {tab === "forge" && <NuwaForge nuwa={profiles.find((p) => p.name === "女娲")} roster={profiles} />}
 
       {/* tab 2: teams as the protagonist — each team is a battalion panel,
           members are dense rows inside the unit; unassigned agents fall to
@@ -465,13 +465,23 @@ function ProfileCard({ profile, onUse }: { profile: AgentProfile & { builtin?: b
       }}
     >
       <div className="profile-card-head">
-        <span className="profile-name" data-tip={profile.name}>
-          {profile.name}
+        <span className="profile-roundel" aria-hidden>
+          {profile.icon?.trim() || profile.name.trim().charAt(0) || "?"}
         </span>
-        {profile.builtin === true && <span className="profile-builtin-tag">内置</span>}
+        <span className="profile-titling">
+          <span className="profile-name" data-tip={profile.name}>
+            {profile.name}
+          </span>
+          <span className="profile-subline">
+            {profile.builtin === true && <span className="profile-builtin-tag">内置</span>}
+            {usage > 0 && <span className="profile-usage">已用 {usage} 次</span>}
+          </span>
+        </span>
+        <span className="profile-go" aria-hidden>
+          <MIcon name="chevron_right" size={14} />
+        </span>
       </div>
       {profile.description && <div className="profile-desc">{profile.description}</div>}
-      {usage > 0 && <div className="profile-usage">已使用 {usage} 次</div>}
     </div>
   );
 }
@@ -561,15 +571,19 @@ function MemberRow({ agent, onEdit, onDelete }: { agent: FleetAgent; onEdit?: ()
   const roleHuman = !UUID_RE.test(agent.role);
   return (
     <div className="member-row">
-      <span className="member-name" data-tip={agent.name || agent.role}>
-        {agent.name || agent.role}
-      </span>
-      {roleHuman && agent.name && (
-        <span className="member-role fleet-mono" data-tip={`调度角色：${agent.role}`}>
-          {agent.role}
+      <span className="member-identity">
+        <span className="member-name-line">
+          <span className="member-name" data-tip={agent.name || agent.role}>
+            {agent.name || agent.role}
+          </span>
+          {agent.builtin && <span className="member-builtin fleet-mono">内置</span>}
         </span>
-      )}
-      {agent.builtin && <span className="member-builtin fleet-mono">内置</span>}
+        {roleHuman && agent.name ? (
+          <span className="member-role fleet-mono" data-tip={`调度角色：${agent.role}`}>
+            {agent.role}
+          </span>
+        ) : null}
+      </span>
       <span className="member-desc" data-tip={agent.description}>
         {agent.description}
       </span>

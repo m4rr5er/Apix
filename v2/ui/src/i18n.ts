@@ -233,6 +233,7 @@ const en: Record<string, string> = {
   "聊天": "Chat",
   "新会话": "New session",
   "暂无活跃会话": "No active sessions",
+  "执行中": "Running",
   "设置更新已保存": "Settings saved",
   "更新模型列表": "Update model list",
   "更新中…": "Updating…",

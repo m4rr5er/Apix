@@ -647,10 +647,6 @@ html[data-theme="light"] .nav-item-active::before {
   white-space: nowrap;
 }
 
-
-
-
-
 @keyframes status-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
@@ -696,7 +692,6 @@ html[data-theme="light"] .nav-item-active::before {
 .composer-input::placeholder {
   color: var(--fg-50);
 }
-
 
 .btn-primary {
   background: var(--accent);
@@ -794,7 +789,6 @@ body {
   font-size: 18px;
   font-weight: 400;
 }
-
 
 /* composer: recessed input well, focus ring as the single accent moment */
 .composer {
@@ -1016,6 +1010,179 @@ body {
   animation: tl-abort-arrive 150ms ease-out;
 }
 
+/* working indicator — the live "ai at work" line at the timeline tail.
+   quiet by design: no box, no border — it floats in the document flow like a
+   thought in progress. the cube is the only chromatic element; text rides the
+   fg hierarchy (word secondary, timer tertiary). */
+.working-indicator {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s2) 0 var(--s2) 2px;
+  min-height: 32px;
+  animation: working-arrive 200ms ease-out;
+}
+
+.working-cube {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
+}
+
+/* the rotating word is the protagonist — full chat-body size (tracks the
+   user's font scale automatically), primary ink, medium weight. the timer
+   and separator stay a rung lower so the hierarchy reads at a glance */
+.working-word {
+  font-size: var(--fs-chat);
+  font-weight: 500;
+  color: var(--fg-100);
+  animation: working-word-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: nowrap;
+}
+
+.working-sep {
+  color: var(--fg-30);
+  font-size: var(--fs-chat);
+}
+
+.working-time {
+  font-size: max(12px, calc(var(--fs-chat) - 1px));
+  color: var(--fg-50);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes working-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* word rotation: the new word rolls up from below while sharpening out of a
+   slight blur — reads as materializing, carries "the work is alive" without
+   any persistent glitter. 240ms settle with an overshoot-free ease-out */
+@keyframes working-word-in {
+  0% {
+    opacity: 0;
+    transform: translateY(0.45em);
+    filter: blur(3px);
+  }
+  60% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+/* ---- mermaid diagram block ---- */
+/* borders over shadows: the canvas is a quiet 1px frame on the timeline
+   paper, diagram ink comes from the app's own tokens via themeVariables */
+.mmd-block {
+  position: relative;
+  margin: var(--s2) 0 var(--s3);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  /* elevation ladder: the panel sits one step above the timeline paper, so
+     the diagram reads as a crafted artifact instead of bare wires on the page */
+  background: var(--bg-2);
+}
+
+.mmd-toolbar {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+  display: flex;
+  gap: 6px;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.mmd-block:hover .mmd-toolbar,
+.mmd-toolbar:focus-within {
+  opacity: 1;
+}
+
+.mmd-tool {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  color: var(--fg-70);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mmd-tool:hover {
+  color: var(--fg-100);
+  border-color: var(--fg-50);
+}
+
+.mmd-canvas {
+  padding: var(--s4, 16px) var(--s4, 16px);
+  overflow-x: auto;
+}
+
+.mmd-canvas svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.mmd-raw {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-70);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.mmd-pending-note,
+.mmd-error-note {
+  padding: var(--s1) var(--s3);
+  font-size: 11px;
+  color: var(--fg-50);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.mmd-error-note {
+  color: color-mix(in srgb, var(--warn) 82%, var(--fg-100));
+}
+
+.mmd-loading {
+  padding: var(--s3);
+}
+
+.mmd-loading-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--bg-3) 25%, var(--line-subtle) 50%, var(--bg-3) 75%);
+  background-size: 200% 100%;
+  animation: mmd-shimmer 1.2s linear infinite;
+}
+
+@keyframes mmd-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
 .tl-abort-row::before,
 .tl-abort-row::after {
   content: "";
@@ -1094,7 +1261,6 @@ body {
 .composer-input:focus {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
 }
-
 
 .composer-actions .btn {
   border-radius: 8px;
@@ -1231,7 +1397,6 @@ body {
   font-size: var(--fs-chat-detail, 12px);
   color: var(--fg-30);
 }
-
 
 .tool-badge-error {
   flex-shrink: 0;
@@ -3421,7 +3586,6 @@ html[data-theme="light"] .composer-card:focus-within {
   background: color-mix(in srgb, #a78bfa 14%, transparent);
 }
 
-
 .composer-card .composer-input {
   background: transparent;
   border: none;
@@ -3965,7 +4129,6 @@ html[data-theme="light"] .composer-card:focus-within {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 
 .slash-popup {
   position: absolute;
@@ -4838,9 +5001,16 @@ html[data-theme="light"] .theme-switch-thumb {
 /* ---- the forge: embedded workshop chat ---- */
 .forge {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   flex: 1;
   min-height: 0;
+}
+.forge-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .forge-timeline {
   flex: 1;
@@ -5181,8 +5351,8 @@ html[data-theme="light"] .composer-menu {
 /* ---- provider → model cascade: the left rail compresses the decision to
    "which provider", the right column then shows only that provider's family ---- */
 .composer-cascade {
-  left: auto;
-  right: 0;
+  right: auto;
+  left: 0;
   width: 400px;
   max-width: 400px;
   max-height: 320px;
@@ -5747,7 +5917,6 @@ html[data-theme="light"] .composer-send:hover:not(:disabled) {
 .qoder-empty-models { margin-top: var(--s2); }
 .pv-hidden-models { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); padding: var(--s2); border: 1px dashed var(--line); border-radius: var(--radius); color: var(--fg-50); font-size: var(--fs-small); }
 
-
 /* ---- settings premium pass: control refinement layer ---- */
 /* inputs: quieter rest, accent breath on focus */
 .sm-panel input:not([type="checkbox"]):not([type="range"]), .sm-panel select, .sm-panel textarea {
@@ -5994,18 +6163,8 @@ html[data-theme="light"] .thinking-pill {
    content (no dead space below entries), model panel appears beside it.
    The provider panel's width is constant across states — opening the model
    panel never shifts it. ---- */
-.composer-cascade {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  padding: 0;
-  overflow: visible;
-  width: auto;
-  min-width: 0;
-  max-width: none;
-}
+/* the split-cards container nuke is extinct — the accordion popup carries
+   the unified surface again (see the bottom-of-file overrides) */
 .cascade-cols,
 .cascade-cols.is-open {
   width: auto;
@@ -6954,7 +7113,6 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
 /* ---- drag feedback: the source tab dims and lifts the instant drag starts —
    without this the operator cannot tell drag initiation from a failed press ---- */
 
-
 /* ---- floating-follow drag: the tab rides the cursor elevated, no dimming —
    movement itself is the feedback; others slide aside on compositor transforms ---- */
 .session-tab.is-shifting {
@@ -7889,7 +8047,6 @@ html[data-theme="light"] .working-mark-orbit {
   margin: 0 0 var(--s3);
 }
 
-
 /* ============================================================
    six-fix refinement round — premium pass on process rows, tables,
    inline code and code-block headers. all token-driven, both themes.
@@ -8021,10 +8178,13 @@ html[data-theme="light"] .working-mark-orbit {
   padding: 0.08em 0.4em;
   font-size: 0.82em;
   letter-spacing: -0.01em;
-  /* keep the chip from inflating the line box — vertical padding is an
-   * illusion created by the radius+antialiasing, not real box growth */
+}
+.tl-markdown code:not(pre *) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   margin: 0 0.06em;
-  white-space: nowrap;
 }
 
 /* ============================================================
@@ -8296,8 +8456,6 @@ html[data-theme="light"] .working-mark-orbit {
   white-space: nowrap;
 }
 
-
-
 /* scroll-to-bottom fab — a quiet disc riding the composer's top-right corner,
    present only while unseen content waits below */
 .composer { position: relative; }
@@ -8336,7 +8494,6 @@ html[data-theme="light"] .working-mark-orbit {
   from { opacity: 0; transform: translateY(6px) scale(0.85); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-
 
 /* -- horizontal containment: the timeline NEVER scrolls sideways --
    unknown-grammar fences (ebnf, rill…) fall out of streamdown's pre pipeline
@@ -9179,4 +9336,976 @@ html[data-theme="light"] .working-mark-orbit {
   border-radius: 5px;
   background: color-mix(in srgb, var(--accent, #7c9cff) 14%, transparent);
   color: var(--accent, #7c9cff);
+}
+
+/* compact-context button — lives at the bottom of the composer stats popup.
+   quiet by default, confident on hover: it is a power action, not a primary one */
+.csp-compact-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 0;
+  font-size: 11px;
+  color: var(--fg-70);
+  background: transparent;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms, border-color 120ms, background 120ms;
+}
+.csp-compact-btn:hover:not(:disabled) {
+  color: var(--fg-100);
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+}
+.csp-compact-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ── diagram lightbox: click-to-zoom pan/zoom viewer ─────────────── */
+.dg-clickable {
+  cursor: zoom-in;
+}
+
+.dgx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.dgx-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 1600px);
+  height: min(90vh, 1100px);
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+.dgx-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, var(--line-strong));
+  flex-shrink: 0;
+}
+
+.dgx-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-70);
+  font-variant-numeric: tabular-nums;
+}
+
+.dgx-close {
+  margin-left: auto;
+}
+
+.dgx-viewport {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dgx-viewport.dragging {
+  cursor: grabbing;
+}
+
+.dgx-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* the svg fills its resized stage — zoom-by-resize keeps vector content
+   crisp at any scale, unlike transform-scale bitmap stretching */
+.dgx-stage svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── session dial: the session-as-watchface popover ─────────────── */
+/* trigger chip — the dead tok count becomes a watch-crown button */
+.hud-dial-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.hud-dial-chip:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-3);
+}
+
+.hud-dial-glyph {
+  opacity: 0.7;
+}
+
+/* click-away catcher — invisible, non-modal: this is a dropdown not a dialog */
+.dial-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+}
+
+.dial-panel {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 18px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
+  animation: dial-in 160ms ease-out;
+}
+
+@keyframes dial-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dial-svg {
+  cursor: pointer;
+}
+
+.dial-ring {
+  stroke: var(--fg-50);
+  stroke-width: 1;
+  opacity: 0.22;
+}
+
+.dial-tick {
+  stroke: var(--fg-70);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.75;
+  transition: opacity 120ms ease, stroke 120ms ease;
+}
+
+.dial-tick.is-active {
+  stroke: var(--accent);
+  opacity: 1;
+}
+
+.dial-tick.is-focus {
+  stroke: var(--fg-100);
+  opacity: 1;
+}
+
+.dial-dot {
+  fill: var(--accent);
+}
+
+.dial-center-big {
+  fill: var(--fg-100);
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.dial-center-small {
+  fill: var(--fg-70);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-center-dim {
+  fill: var(--fg-50);
+  font-size: 10.5px;
+}
+
+.dial-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 264px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line, var(--line-strong));
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dial-preview-head {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-preview-text {
+  color: var(--fg-70);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+.dial-preview-dim {
+  color: var(--fg-50);
+}
+
+/* hover bridge — the 10px gap between ring trigger and popup killed the
+   hover mid-crossing (user report: pop closes before mouse arrives). an
+   invisible extension of the pop covers the gap so the hover chain holds */
+.composer-stats-pop::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: -8px;
+  right: -8px;
+  height: 14px;
+}
+
+/* brand click rect hugs the wordmark — was full sidebar width */
+.sidebar-brand {
+  align-self: flex-start;
+  width: fit-content;
+  padding-right: var(--s1);
+}
+
+/* drag tail: blank strip area after the last tab is pure window-drag surface —
+   additive filler, tabs themselves never participate (the strip-wide drag
+   experiment regressed even the proven areas and was reverted) */
+.tabs-drag-tail {
+  flex: 1;
+  min-width: 16px;
+  align-self: stretch;
+}
+
+/* context popup instrument panel upgrades */
+.csp-title {
+  font-size: 12px;
+}
+.csp-est-note {
+  font-size: 10px;
+  color: var(--fg-50);
+  line-height: 1.4;
+  padding: 0 0 2px;
+}
+.csp-divider {
+  height: 1px;
+  background: var(--line, var(--line-strong));
+  margin: 4px 0 2px;
+  opacity: 0.6;
+}
+.csp-compose {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 2px 0 6px;
+}
+
+.csp-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
+
+/* 1:1 mock fidelity — title line, section gap, three-color legend */
+.csp-titleline {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--fg-100);
+}
+.csp-titleline span:last-child {
+  color: var(--fg-100);
+  font-variant-numeric: tabular-nums;
+}
+.csp-gap {
+  display: block;
+  height: 14px;
+}
+.csp-seg-sys { background: #6b7a8d; }
+.csp-seg-tool { background: #9b6dd7; }
+.csp-seg-conv { background: #4a90e2; }
+.csp-dot-sys { background: #6b7a8d; }
+.csp-dot-tool { background: #9b6dd7; }
+.csp-dot-conv { background: #4a90e2; }
+.csp-compose {
+  margin: 6px 0 8px;
+}
+
+/* unified cascade window — rail and models are ONE surface. the split-cards
+   styling (material on the columns) read as a layout bug: disjointed floating
+   panels with a gap and misaligned tops. material moves up to the container;
+   columns go transparent; the rail keeps only its hairline divider and now
+   stretches full height so the divider runs edge to edge */
+.composer-cascade {
+  background: var(--bg-3);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  max-height: 300px;
+}
+.session-detail.is-draft .composer-cascade {
+  background: color-mix(in srgb, var(--bg-1, #161616) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+html[data-theme="light"] .composer-cascade {
+  border-color: rgba(13, 13, 13, 0.13);
+  box-shadow: 0 2px 12px rgba(9, 9, 11, 0.1), 0 1px 3px rgba(9, 9, 11, 0.06);
+}
+html[data-theme="light"] .session-detail.is-draft .composer-cascade {
+  background: color-mix(in srgb, #ffffff 68%, transparent);
+}
+.cascade-providers,
+.cascade-models {
+  background: none;
+  border-top: none;
+  border-bottom: none;
+  border-left: none;
+  border-right: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.cascade-cols { align-items: stretch; }
+.cascade-providers {
+  align-self: stretch;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+}
+html[data-theme="light"] .cascade-providers {
+  border-right-color: rgba(13, 13, 13, 0.1);
+}
+.cascade-cols:not(.is-open) .cascade-providers { border-right: none; }
+
+/* accordion model picker — one window of constant width; providers unfold
+   their models inline below the row. positional drift is extinct by
+   construction: nothing ever changes width or anchor, expansion is vertical
+   and scroll-contained */
+.composer-cascade {
+  width: 264px;
+  min-width: 0;
+  max-width: 264px;
+  padding: 4px;
+}
+.accord-scroll {
+  overflow-y: auto;
+  max-height: 292px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.accord-group {
+  display: flex;
+  flex-direction: column;
+}
+.accord-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 9px;
+  cursor: pointer;
+  color: var(--fg-70);
+  font-size: var(--fs-micro);
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.accord-head:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--fg-100);
+}
+html[data-theme="light"] .accord-head:hover {
+  background: rgba(0, 0, 0, 0.045);
+}
+.accord-head.active {
+  color: var(--fg-100);
+}
+.accord-caret {
+  color: var(--fg-30);
+  flex-shrink: 0;
+  transition: transform 200ms var(--ease);
+}
+.accord-group.is-open .accord-caret {
+  transform: rotate(90deg);
+  color: var(--fg-50);
+}
+.accord-name {
+  flex: 1;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.accord-count {
+  font-size: 9px;
+  color: var(--fg-30);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="light"] .accord-count {
+  background: rgba(0, 0, 0, 0.06);
+}
+/* grid-rows trick: 0fr → 1fr animates height without measuring JS-side */
+.accord-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms var(--ease);
+}
+.accord-group.is-open .accord-body {
+  grid-template-rows: 1fr;
+}
+.accord-inner {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.accord-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 9px 7px 24px;
+  cursor: pointer;
+  color: var(--fg-70);
+  font-size: var(--fs-micro);
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.accord-model:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--fg-100);
+}
+html[data-theme="light"] .accord-model:hover {
+  background: rgba(0, 0, 0, 0.045);
+}
+.accord-model.active {
+  color: var(--fg-100);
+}
+.accord-model.active .accord-model-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+.accord-model-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.accord-model-meta {
+  font-size: 9.5px;
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* accordion typography aligned to the trigger label (14px MiSans) — the menu
+   is the same object as its trigger, the type scale must say so */
+.accord-head,
+.accord-model {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.accord-head {
+  padding: 9px 10px;
+}
+.accord-model {
+  padding: 8px 10px 8px 26px;
+}
+.accord-name {
+  font-weight: 600;
+}
+.accord-model-meta {
+  font-size: 11px;
+}
+.accord-count {
+  font-size: 10px;
+}
+.accord-caret {
+  width: 14px;
+  height: 14px;
+}
+/* wider rows at the larger type — keep the constant-width invariant honest */
+.composer-cascade {
+  width: 288px;
+  max-width: 288px;
+}
+
+/* text-origin alignment: the accordion head text must start exactly where the
+   trigger label text starts (operator decree, measured live: head sat 18.5px
+   too far right). shift the frame left by that delta; model rows then align
+   to the same origin (padding 26 -> 30 so name x == head-name x) */
+.model-trigger .composer-cascade {
+  left: calc(var(--model-icon-width) + var(--model-icon-gap) - 1px - var(--panel-pad) - var(--provider-pad) - 18.5px);
+}
+.accord-model {
+  padding-left: 30px;
+}
+
+/* keep-alive wrapper: mirrors .app-main flex contract so the session tree
+   fills the viewport identically whether mounted conditionally or not */
+.page-keepalive {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-keepalive.is-hidden {
+  display: none;
+}
+
+/* ---- user bubble beautification (operator directive) ----
+   deep slate surface needs a definition border, not shadow; the collapsed
+   clamp earns a gradient fade so truncation reads as intentional; the expand
+   control becomes a proper pill instead of a floating text fragment */
+.tl-user-bubble {
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.tl-user-bubble:hover {
+  filter: brightness(1.06);
+}
+html[data-theme="light"] .tl-user-bubble {
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* truncation fade — collapsed bubbles dissolve into their own surface
+   instead of guillotining the eighth line mid-glyph. sits under the pill */
+.tl-user-bubble.is-long:not(.is-expanded)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  border-radius: 0 0 13px 13px;
+  background: linear-gradient(to bottom, transparent, var(--bubble-user) 72%);
+  pointer-events: none;
+}
+
+/* expand/collapse pill — legible size, real elevation, hover feedback;
+   above the fade, anchored bottom-right with breathing room */
+.tl-user-expand {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 1;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.tl-user-expand:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+html[data-theme="light"] .tl-user-expand {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(0, 0, 0, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+html[data-theme="light"] .tl-user-expand:hover {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+/* clamped bubbles get bottom room so the pill never sits on glyphs */
+.tl-user-bubble.is-long:not(.is-expanded) {
+  padding-bottom: calc(var(--s2) + 18px);
+}
+
+/* ==================== roster redesign (craft pass) ==================== */
+
+/* ---- agents tab: persona cards gain identity roundels + physical lift ---- */
+.profile-card {
+  gap: var(--s3);
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.profile-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+html[data-theme="light"] .profile-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+/* the roundel — recessed identity tile: emoji icon when the archive provides
+   one, the name's first glyph otherwise; either way every persona has a face */
+.profile-roundel {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--fg-100);
+  border: 1px solid var(--line-subtle);
+  background: linear-gradient(180deg, #242424 0%, #1c1c1c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  user-select: none;
+}
+html[data-theme="light"] .profile-roundel {
+  background: linear-gradient(180deg, #ffffff 0%, #f2f2f2 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.profile-titling {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.profile-subline {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 14px;
+}
+.profile-usage {
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
+}
+/* departure affordance — appears on hover at the card's top-right corner:
+   the card is a door, not a plaque */
+.profile-go {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  color: var(--fg-30);
+  opacity: 0;
+  transform: translate(-2px, 2px);
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.profile-card:hover .profile-go {
+  opacity: 1;
+  transform: translate(0, 0);
+  color: var(--fg-70);
+}
+/* two-line rhythm — three lines was a wall of gray; the clamp tightens the
+   grid's vertical heartbeat */
+.profile-desc {
+  -webkit-line-clamp: 2;
+  min-height: 0;
+  line-height: 1.55;
+}
+
+/* ---- teams tab: member rows become a true table — strict columns ---- */
+.member-row {
+  gap: 0;
+  padding: 7px var(--s4);
+}
+.member-name {
+  flex: 0 0 148px;
+  padding-right: var(--s3);
+}
+.member-role {
+  flex: 0 0 132px;
+  padding-right: var(--s3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-builtin-slot {
+  flex: 0 0 44px;
+}
+.member-desc {
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--s4);
+}
+.member-stats {
+  flex: 0 0 64px;
+  text-align: right;
+}
+.member-rate {
+  flex: 0 0 52px;
+  text-align: right;
+  padding-right: var(--s2);
+}
+.member-actions {
+  flex: 0 0 84px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+/* team aggregate blocks — hairline dividers turn three floating numbers
+   into one instrument cluster */
+.team-agg {
+  display: flex;
+  align-items: center;
+}
+.team-agg-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 var(--s3);
+  border-right: 1px solid var(--line-subtle);
+}
+.team-agg-item:last-child {
+  border-right: none;
+}
+
+/* ---- forge: presence upgrade — the empty state carries the page ---- */
+.forge-welcome {
+  max-width: 520px;
+}
+.forge-welcome-glyph {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+}
+.forge-welcome-title {
+  font-size: calc(var(--font-size-title) + 4px);
+  letter-spacing: 0.08em;
+}
+.forge-welcome-chip {
+  padding: 5px 14px;
+}
+/* forge composer — the workshop's anvil: subtle elevation above the canvas */
+.forge-composer .composer-card {
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.25);
+}
+html[data-theme="light"] .forge-composer .composer-card {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.07);
+}
+/* member rows v2 — identity reads as one stacked cell: name line, role
+   subtitle beneath; the dead middle gap collapses, desc starts one breath
+   after identity and the scan path is a straight line */
+.member-identity {
+  flex: 0 0 188px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-right: var(--s4);
+}
+.member-name-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.member-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  padding-right: 0;
+}
+.member-role {
+  flex: none;
+  width: auto;
+  padding-right: 0;
+  font-size: 10px;
+  color: var(--fg-30);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-desc {
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--s4);
+}
+/* forge lane bar — the operating-table selector: who is being forged here.
+   segmented, scrollable sideways when the archive outgrows the width */
+.forge-composer .composer-input {
+  min-height: 22px;
+  max-height: 200px;
+}
+/* forge control-row readouts — information wearing the control costume:
+   same geometry as the chat composer's buttons, no click affordance */
+.forge-turns, .forge-model-note {
+  cursor: default;
+  opacity: 0.75;
+}
+.forge-turns .composer-ctl-label, .forge-model-note .composer-ctl-label {
+  font-variant-numeric: tabular-nums;
+}
+.forge-composer .composer-input {
+  min-height: 20px;
+}
+/* the lane bar hugs the composer — one instrument, two registers */
+/* ---- forge dossier strip: the lane selector as workshop header ---- */
+/* the operating-table rail — a vertical lane list in the app's own session-rail
+   idiom: hairline flank, dense rows, identity roundels, activity badges.
+   alignment is the elegance: every roundel shares one left edge, every badge
+   pins to the same right edge */
+.forge-rail {
+  flex: 0 0 208px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line-subtle);
+  background: var(--bg-1);
+}
+.forge-rail-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+}
+.forge-rail-title {
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
+  letter-spacing: 0.12em;
+}
+.forge-rail-count {
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+}
+.forge-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.forge-rail-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: var(--fg-70);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.forge-rail-row:hover {
+  background: var(--bg-2);
+  color: var(--fg-100);
+}
+.forge-rail-row.is-active {
+  background: var(--bg-3);
+  color: var(--fg-100);
+}
+.forge-rail-roundel {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--fg-100);
+  border: 1px solid var(--line-subtle);
+  background: linear-gradient(180deg, #242424 0%, #1c1c1c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  user-select: none;
+}
+html[data-theme="light"] .forge-rail-roundel {
+  background: linear-gradient(180deg, #ffffff 0%, #f2f2f2 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.forge-rail-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.forge-rail-badge {
+  flex: 0 0 auto;
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+}
+.forge-rail-row.is-active .forge-rail-badge { color: var(--fg-50); }
+
+/* the creation lane — an action, not an entity: accent-tinted plus roundel,
+   separated from the surgery lanes by a hairline */
+.forge-rail-plusroundel {
+  color: var(--accent);
+  border-color: var(--accent-line, var(--line-subtle));
+  background: var(--accent-soft, linear-gradient(180deg, #242424 0%, #1c1c1c 100%));
+}
+.forge-rail-create.is-active {
+  background: var(--accent-soft, var(--bg-3));
+}
+.forge-rail-sep {
+  flex: 0 0 auto;
+  height: 1px;
+  background: var(--line-subtle);
+  margin: 6px 8px;
+}
+
+/* the forge composer's model cluster sits at the optical center of the control
+   row — absolute centering, true regardless of the flanking controls' widths.
+   vertical position inherits the flex row's own centering; the cascade menu
+   still anchors to its picker, opening upward from the center */
+.forge-composer .composer-controls { position: relative; }
+.forge-composer .composer-model-tools {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* stats strip — the chat composer's beneath-card signature line */
+.forge-stats-strip {
+  max-width: 720px;
+  margin: 6px auto 0;
+  display: flex;
+  gap: var(--s3);
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--s2);
+}
+/* forge stats strip — exact chat anatomy: centered under the card, quiet mono */
+.forge-stats-real {
+  max-width: 720px;
+  margin: 6px auto 0;
+  justify-content: center;
+  display: flex;
+  gap: var(--s2);
+  font-size: var(--font-size-micro);
+  color: var(--fg-30);
 }

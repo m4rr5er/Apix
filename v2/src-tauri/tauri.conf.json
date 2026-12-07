@@ -11,6 +11,7 @@
     "windows": [
       {
         "title": "Apix",
+        "center": true,
         "width": 1440,
         "height": 900,
         "minWidth": 960,
@@ -20,6 +21,11 @@
     ],
     "security": {
       "csp": null
+    }
+  },
+  "bundle": {
+    "resources": {
+      "../pi-host": "pi-host"
     }
   }
 }
