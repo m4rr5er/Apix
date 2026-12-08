@@ -5305,6 +5305,17 @@ html.theme-vt .sidebar-brand-logo {
   gap: var(--s1);
   padding: 0 var(--s2) var(--s2);
 }
+/* one horizontal line for the whole row: every control shares the same outer
+   height regardless of its padding/border silhouette, and inner flex centering
+   does the vertical rest — icon buttons, the persona pill and the model
+   trigger sit on a single centerline instead of drifting with their line
+   boxes */
+.composer-controls .composer-ctl {
+  height: 26px;
+  box-sizing: border-box;
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .composer-controls-spacer {
   flex: 1;
 }
