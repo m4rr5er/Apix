@@ -342,14 +342,18 @@ export function ArsenalPage() {
                         <span>源码</span>
                       </button>
                       <span className="x-size">{formatSize(skill.sizeBytes)}</span>
-                      <button
-                        role="switch"
-                        aria-checked={skill.enabled}
-                        className={`x-switch${skill.enabled ? " is-on" : ""}`}
-                        onClick={() => notify(`启停开关尚未接线：${skill.name}`)}
-                      >
-                        <span className="x-switch-knob" />
-                      </button>
+                      {/* product skills are infrastructure — no switch: turning
+                          one off breaks the internal features that depend on it */}
+                      {!skill.builtin && (
+                        <button
+                          role="switch"
+                          aria-checked={skill.enabled}
+                          className={`x-switch${skill.enabled ? " is-on" : ""}`}
+                          onClick={() => notify(`启停开关尚未接线：${skill.name}`)}
+                        >
+                          <span className="x-switch-knob" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p className="x-skill-desc">{skill.description || skill.whenToUse || "（这份技能没有描述）"}</p>

@@ -195,6 +195,23 @@ fn merge_skill_lists(mut user: Vec<ArsenalSkill>, bundled: Vec<ArsenalSkill>) ->
     user
 }
 
+/// Product skills are shipped by Apix, not authored by the operator: the
+/// bundled copies plus anything seeded into the user dir under the `apix-`
+/// namespace. They are infrastructure — the inventory must not offer a switch
+/// that can break internal features, so the flag also forces them enabled.
+fn mark_product_skills(skills: &mut [ArsenalSkill], bundled_names: &HashSet<String>) {
+    for skill in skills.iter_mut() {
+        if skill.builtin
+            || skill.dir_name.to_ascii_lowercase().starts_with("apix-")
+            || bundled_names.contains(&skill.dir_name.to_lowercase())
+            || bundled_names.contains(&skill.name.to_lowercase())
+        {
+            skill.builtin = true;
+            skill.enabled = true;
+        }
+    }
+}
+
 pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
     let settings_raw = fs::read_to_string(agent_dir.join("settings.json")).unwrap_or_default();
     let disabled = disabled_skill_paths(&settings_raw);
@@ -205,7 +222,12 @@ pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
     for dir in bundled_skills_dirs() {
         bundled.extend(scan_skills_root(&dir, &[], true));
     }
+    let bundled_names: HashSet<String> = bundled
+        .iter()
+        .flat_map(|s| [s.dir_name.to_lowercase(), s.name.to_lowercase()])
+        .collect();
     let mut skills = merge_skill_lists(user_skills, bundled);
+    mark_product_skills(&mut skills, &bundled_names);
     skills.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
 
     let mut prompts = vec![];
@@ -292,14 +314,34 @@ mod tests {
             ],
         );
         assert_eq!(merged.len(), 2);
-        let diagram = merged.iter().find(|s| s.name == "diagram-json").unwrap();
-        assert!(
-            !diagram.builtin,
-            "same-named user skill must shadow the bundled fallback"
-        );
         assert!(merged
             .iter()
             .any(|s| s.name == "apix-context-handoff" && s.builtin));
+    }
+
+    #[test]
+    fn product_skills_are_builtin_and_always_enabled() {
+        let mut skills = vec![
+            skill_fixture("apix-doctor", "apix-doctor", false),
+            skill_fixture("diagram-json", "diagram-json", false),
+            skill_fixture("frontend-craft", "frontend-craft", false),
+        ];
+        // a stale settings.json disable must not stick to infrastructure skills
+        skills[0].enabled = false;
+        let bundled_names: HashSet<String> = ["diagram-json".to_string()].into_iter().collect();
+        mark_product_skills(&mut skills, &bundled_names);
+        assert!(
+            skills[0].builtin && skills[0].enabled,
+            "apix- namespace skills are product infrastructure"
+        );
+        assert!(
+            skills[1].builtin,
+            "a user copy of a bundled name is still a product skill"
+        );
+        assert!(
+            !skills[2].builtin,
+            "operator-authored skills stay switchable"
+        );
     }
 
     #[test]
