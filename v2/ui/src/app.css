@@ -10409,3 +10409,124 @@ html[data-theme="light"] .forge-rail-roundel {
   font-size: var(--font-size-micro);
   color: var(--fg-30);
 }
+
+
+/* ---- arsenal tabs: icon rides the label baseline, tabs stay underline-quiet ---- */
+.arsenal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.arsenal-tab svg { opacity: 0.75; }
+.arsenal-tab.roster-tab-active svg, .arsenal-tab:hover svg { opacity: 1; }
+
+/* skill glyph tile — a quiet instrument marker, not decoration */
+.arsenal-skill-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg-100) 6%, transparent);
+  border: 1px solid var(--line);
+  color: var(--fg-50);
+  flex-shrink: 0;
+  align-self: center;
+}
+.arsenal-skill-head { align-items: center; }
+
+/* roadmap surfaces — honest placeholder anatomy: icon, title, detail, all
+   centered in the upper-middle band, never a dead blank */
+.arsenal-forge-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 64px var(--s6) 0;
+  gap: var(--s2);
+}
+.arsenal-forge-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--fg-100) 5%, transparent);
+  border: 1px solid var(--line);
+  color: var(--fg-50);
+  margin-bottom: var(--s2);
+}
+.arsenal-forge-empty-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--fg-100);
+}
+.arsenal-forge-empty-detail {
+  font-size: var(--fs-body);
+  color: var(--fg-50);
+  line-height: 1.7;
+  max-width: 460px;
+}
+
+/* external connections — service cards on the border discipline: 1px hairline,
+   neutral letter tiles, state carried by the coming chip */
+.arsenal-bridges-intro {
+  font-size: var(--fs-body);
+  color: var(--fg-50);
+  line-height: 1.6;
+  margin-bottom: var(--s1);
+}
+.arsenal-bridges {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--s3);
+}
+.arsenal-bridge {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-1);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.arsenal-bridge:hover { border-color: var(--line-strong); }
+.arsenal-bridge-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg-100) 7%, transparent);
+  border: 1px solid var(--line);
+  color: var(--fg-70);
+  font-size: 14px;
+  font-weight: 560;
+  flex-shrink: 0;
+  user-select: none;
+}
+.arsenal-bridge-body { flex: 1; min-width: 0; }
+.arsenal-bridge-name {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--fg-100);
+}
+.arsenal-bridge-blurb {
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+  color: var(--fg-50);
+  line-height: 1.45;
+}
+.arsenal-bridge-chip {
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  color: var(--fg-30);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  letter-spacing: 0.03em;
+}
