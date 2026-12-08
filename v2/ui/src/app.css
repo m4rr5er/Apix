@@ -5608,6 +5608,17 @@ html[data-theme="light"] .session-detail.is-draft .composer-card {
   background: linear-gradient(180deg, #60606a 0%, #525259 100%);
 }
 .composer-send:hover:not(:disabled) { transform: scale(1.06); }
+/* same disc, different instrument: the working state keeps the exact send
+   geometry — only hue and glyph change, so the control never jumps shape
+   mid-row. stop-circle reads as the universal halt glyph, no text needed */
+.composer-send.is-stop {
+  background: linear-gradient(180deg, #7c4646 0%, #683a3a 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.composer-send.is-stop:hover { background: linear-gradient(180deg, #8a4e4e 0%, #744141 100%); }
+/* the enhance glyph's optical mass sits low in its material viewport — nudge
+   it onto the shared centerline the rest of the row already rides */
+.composer-enhance .composer-ctl-icon { position: relative; top: -1px; }
 .composer-send:active:not(:disabled) { transform: scale(0.96); }
 .composer-send:disabled {
   opacity: 0.45;

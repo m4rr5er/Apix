@@ -2782,8 +2782,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                           </button>
 
             {working ? (
-              <button className="btn btn-danger" onClick={() => void abort()}>
-                中断
+              <button className="composer-send is-stop" onClick={() => void abort()} data-tip="中断" aria-label="中断">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="2"/><rect x="8.2" y="8.2" width="7.6" height="7.6" rx="1.6" fill="currentColor"/></svg>
               </button>
             ) : (
               <button className="composer-send" onClick={() => void send()} disabled={!draft.trim() && images.length === 0} data-tip="发送" aria-label="发送">
