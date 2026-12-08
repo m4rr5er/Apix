@@ -4950,6 +4950,41 @@ html[data-theme="light"] .theme-switch-thumb {
   white-space: nowrap;
 }
 
+/* composer identity chip — the same accent language as the title chip, sized
+   into the control row. state elements earn a tint the whisper buttons don't
+   carry: an active persona is a fact about the session, not a mere action */
+.composer-agent-chip {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--fg-100);
+  /* pill geometry, not the control-row 7px — action buttons are rounded rects,
+     state chips are pills, and the silhouette alone tells them apart at a
+     glance; same language as the title chip */
+  border-radius: 20px;
+}
+.composer-agent-chip:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--fg-100);
+  filter: brightness(1.06);
+}
+.composer-agent-chip-icon {
+  flex: 0 0 auto;
+  font-size: 14px;
+  line-height: 1;
+}
+/* the bottom row is genuine real estate, unlike the floating ws-chip: the
+   name caps with an ellipsis, the tooltip carries it whole */
+.composer-agent-chip .composer-ctl-label {
+  max-width: 132px;
+}
+/* its menu anchors to the chip on the right — right-align the panel so the
+   popup grows out of its trigger instead of covering the model picker */
+.composer-agent-menu {
+  left: auto;
+  right: 0;
+}
+
 /* roster body — the content scroll region .page never had: cards flushing
    against the window chrome was the missing-padding symptom */
 .roster-body {

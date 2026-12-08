@@ -114,7 +114,7 @@ export function SessionDetailPage() {
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const notify = useSetAtom(toastAtom);
   const modelRevision = useRef(0);
-  const [openMenu, setOpenMenu] = useState<"workspace" | "model" | "thinking" | "plus" | "mode" | "phrases" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"workspace" | "model" | "thinking" | "plus" | "mode" | "phrases" | "agent" | null>(null);
   // security mode — the gate resolves defaultLevelId from the shared policy
   // snapshot and hot-reloads it within 2s, so switching here is live for every
   // session without restart
@@ -174,10 +174,8 @@ export function SessionDetailPage() {
     if (openMenu === "mode") {
       bridge.securityGetLevel().then((r) => { setSecLevel(r.level); setSecLevels(r.levels); }).catch(() => {});
     }
-    if (openMenu === "plus") {
-      bridge.arsenalScan().then((r) => setArsenalSkills(r.skills as never)).catch(() => {});
-      bridge.agentProfilesList().then((r) => setAgentList(r.agents)).catch(() => {});
-    }
+    if (openMenu === "plus") bridge.arsenalScan().then((r) => setArsenalSkills(r.skills as never)).catch(() => {});
+    if (openMenu === "plus" || openMenu === "agent") bridge.agentProfilesList().then((r) => setAgentList(r.agents)).catch(() => {});
   }, [openMenu]);
 
   const persistPhrases = useCallback((next: string[]) => {
@@ -1105,6 +1103,29 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       clearRun();
       abortPendingRef.current = false;
       setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `发送失败：${String(e)}` }]);
+    }
+  };
+
+  // persona pick — shared by the + cascade and the composer's identity chip.
+  // binding write-through persists; then, because persona is a spawn-time
+  // payload and the runtime spawned at page load, destroy + respawn so the
+  // identity applies NOW (memory survives in the session jsonl). mid-turn the
+  // runtime is left alone — the binding lands at the next respawn.
+  const pickAgent = (a: AgentProfile | null) => {
+    if (!session) return;
+    if (a) bindSessionAgent(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
+    else unbindSessionAgent(session.id);
+    setActiveAgentId(a?.id ?? "");
+    setOpenMenu(null);
+    if (spawnedRef.current && !working) {
+      spawnedRef.current = false;
+      void (async () => {
+        try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
+        try {
+          await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+          spawnedRef.current = true;
+        } catch { /* degraded: the next natural respawn carries the binding */ }
+      })();
     }
   };
 
@@ -2401,26 +2422,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                           const bound = sessionAgentBindings.get(session.id)?.agentId === a.id;
                           return (
                             <button key={a.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={a.description || a.name}
-                              onClick={() => {
-                                if (bound) unbindSessionAgent(session.id);
-                                else bindSessionAgent(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
-                                setActiveAgentId(bound ? "" : a.id);
-                                setOpenMenu(null);
-                                // persona is a spawn-time payload, and the runtime spawned at page
-                                // load — long before the pick. destroy + respawn so the identity
-                                // applies NOW; memory survives in the session jsonl. mid-turn the
-                                // runtime is left alone — the binding lands at the next respawn.
-                                if (spawnedRef.current && !working) {
-                                  spawnedRef.current = false;
-                                  void (async () => {
-                                    try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
-                                    try {
-                                      await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
-                                      spawnedRef.current = true;
-                                    } catch { /* degraded: the next natural respawn carries the binding */ }
-                                  })();
-                                }
-                              }}>
+                              onClick={() => pickAgent(bound ? null : a)}>
                               <span className="composer-menu-item-label">{a.icon ? a.icon + " " : ""}{a.name}</span>
                               {bound && <span className="composer-menu-item-detail">已启用</span>}
                             </button>
@@ -2518,6 +2520,44 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             </div>
 
             <span className="composer-controls-spacer" />
+
+            {/* bound persona — the answering identity stands beside the model it
+                speaks through, in the same accent language as the title chip.
+                click opens its own anchored menu: unbind up top, switch below */}
+            {session && sessionAgentBindings.get(session.id) && (
+              <div className="composer-picker">
+                <button
+                  className="composer-ctl composer-agent-chip"
+                  aria-expanded={openMenu === "agent"}
+                  data-tip={`当前身份：${sessionAgentBindings.get(session.id)?.name}——点击更换或解除`}
+                  onClick={() => setOpenMenu(openMenu === "agent" ? null : "agent")}
+                >
+                  <span className="composer-agent-chip-icon">{sessionAgentBindings.get(session.id)?.icon}</span>
+                  <span className="composer-ctl-label">{sessionAgentBindings.get(session.id)?.name}</span>
+                </button>
+                {openMenu === "agent" && (
+                  <div className="composer-menu composer-menu-up composer-agent-menu">
+                    <button className="composer-menu-item" onClick={() => pickAgent(null)}>
+                      <span className="composer-menu-item-label">解除身份</span>
+                      <span className="composer-menu-item-detail">回到通用助手</span>
+                    </button>
+                    {agentList.length === 0 && <div className="composer-menu-empty">暂无智能体</div>}
+                    <div className="composer-menu-scroll">
+                      {agentList.map((a) => {
+                        const bound = sessionAgentBindings.get(session.id)?.agentId === a.id;
+                        return (
+                          <button key={a.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={a.description || a.name}
+                            onClick={() => pickAgent(bound ? null : a)}>
+                            <span className="composer-menu-item-label">{a.icon ? a.icon + " " : ""}{a.name}</span>
+                            {bound && <span className="composer-menu-item-detail">已启用</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* model picker — pref applies at spawn; on a live session the same
                 choice hot-switches via pi_set_model, no restart needed */}
