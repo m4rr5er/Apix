@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, sessionAgentBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { bindSessionAgent, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, sessionAgentBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionAgent, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type AgentProfile, type FetchedModel, type SessionModelState } from "../bridge";
 import { MIcon } from "../components/MIcon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -677,7 +677,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         try {
           const model = readModelPref();
           const level = readThinkingPref();
-          let state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, model || undefined, sessionAgentBindings.get(sessionId)?.systemPrompt, level || undefined).catch((err: unknown) => {
+          const spawnPrompt = sessionAgentBindings.get(sessionId)?.systemPrompt ?? "";
+          let state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, model || undefined, spawnPrompt || undefined, level || undefined).catch((err: unknown) => {
             // A tab can outlive its view. Read the existing runtime instead of
             // replacing its model with another tab's last-used preference.
             if (String(err).includes("session already exists:")) return bridge.piGetState(sessionId);
@@ -703,6 +704,18 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           const latest = readModelPref();
           const revision = modelRevision.current;
           spawnedRef.current = true;
+          // …or bind a persona: pi boot takes seconds, the + menu pick takes one.
+          // the spawn captured whatever binding existed at launch — if it drifted
+          // since, destroy + respawn once so the identity genuinely governs.
+          if (!cancelled && (sessionAgentBindings.get(sessionId)?.systemPrompt ?? "") !== spawnPrompt) {
+            spawnedRef.current = false;
+            try { await bridge.piDestroySession(sessionId); } catch { /* host may have lost it already */ }
+            if (cancelled) return;
+            try {
+              state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, latest || undefined, sessionAgentBindings.get(sessionId)?.systemPrompt, readThinkingPref() || undefined);
+              spawnedRef.current = true;
+            } catch { /* degraded: the next natural respawn carries the binding */ }
+          }
           if (latest && (latest !== model || readThinkingPref() !== level)) {
             const update = bridge.piSetModel(sessionId, latest, readThinkingPref() || undefined);
             modelUpdates.current = update.then(() => {}, () => {});
@@ -1078,7 +1091,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // once more. anything else is a real error and surfaces honestly.
         if (!String(e).includes("unknown session")) throw e;
         if (liveRun.current !== run) return;
-        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, undefined, readThinkingPref() || undefined);
+        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
         if (liveRun.current !== run) return;
         return bridge.piPrompt(session.id, text, imgs);
       });
@@ -2011,7 +2024,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   onClick={() => {
                     void (async () => {
                       try {
-                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, undefined, readThinkingPref() || undefined);
+                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
                       } catch {
                         // respawn failure surfaces through normal error paths
                       }
@@ -2382,17 +2395,31 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       <button className="composer-menu-item plus-back" onClick={() => setPlusSection(null)}>
                         <span className="composer-menu-item-label">← 返回</span>
                       </button>
-                      {agentList.length === 0 && <div className="composer-menu-empty">暂无智能体——去智能体页创建</div>}
+                      {agentList.length === 0 && <div className="composer-menu-empty">暂无智能体</div>}
                       <div className="composer-menu-scroll">
                         {agentList.map((a) => {
                           const bound = sessionAgentBindings.get(session.id)?.agentId === a.id;
                           return (
                             <button key={a.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={a.description || a.name}
                               onClick={() => {
-                                if (bound) sessionAgentBindings.delete(session.id);
-                                else sessionAgentBindings.set(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
+                                if (bound) unbindSessionAgent(session.id);
+                                else bindSessionAgent(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
                                 setActiveAgentId(bound ? "" : a.id);
                                 setOpenMenu(null);
+                                // persona is a spawn-time payload, and the runtime spawned at page
+                                // load — long before the pick. destroy + respawn so the identity
+                                // applies NOW; memory survives in the session jsonl. mid-turn the
+                                // runtime is left alone — the binding lands at the next respawn.
+                                if (spawnedRef.current && !working) {
+                                  spawnedRef.current = false;
+                                  void (async () => {
+                                    try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
+                                    try {
+                                      await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+                                      spawnedRef.current = true;
+                                    } catch { /* degraded: the next natural respawn carries the binding */ }
+                                  })();
+                                }
                               }}>
                               <span className="composer-menu-item-label">{a.icon ? a.icon + " " : ""}{a.name}</span>
                               {bound && <span className="composer-menu-item-detail">已启用</span>}

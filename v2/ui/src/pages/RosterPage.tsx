@@ -8,7 +8,6 @@ import { listen } from "@tauri-apps/api/event";
 import { MIcon } from "../components/MIcon";
 import { rosterTabAtom, useAgentSessionAtom } from "../atoms";
 import { bridge, type AgentProfile } from "../bridge";
-import { NuwaForge } from "./NuwaForge";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -90,7 +89,6 @@ export function RosterPage() {
             [
               { id: "agents", label: "智能体" },
               { id: "teams", label: "团队" },
-              { id: "forge", label: "女娲" },
             ] as const
           ).map((t) => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className={`roster-tab${tab === t.id ? " roster-tab-active" : ""}`} onClick={() => setTab(t.id)}>
@@ -117,15 +115,12 @@ export function RosterPage() {
           {!loading && profiles.length === 0 && (
             <div className="state-block">
               <div className="state-title">暂无智能体</div>
-              <div className="state-detail">到「女娲」页与她对话——描述你想要的智能体，她会铸造并写入档案。</div>
+              <div className="state-detail">在任意会话输入框的 + 菜单里绑定「女娲」为身份——描述你想要的智能体，她会铸造并写入档案。</div>
             </div>
           )}
         </div>
       )}
 
-      {/* tab 3: the forge — 女娲 creates/updates personas through conversation,
-          no forms; the archive watcher refreshes the list within a breath */}
-      {tab === "forge" && <NuwaForge nuwa={profiles.find((p) => p.name === "女娲")} roster={profiles} />}
 
       {/* tab 2: teams as the protagonist — each team is a battalion panel,
           members are dense rows inside the unit; unassigned agents fall to

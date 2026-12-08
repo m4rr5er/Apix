@@ -395,6 +395,37 @@ export interface AgentBinding {
 
 export const sessionAgentBindings = new Map<string, AgentBinding>();
 
+// bindings persist across restarts — a persona-bound session that survives in
+// the tabs must not silently degrade to a generic assistant after relaunch.
+// write-through helpers keep the map and localStorage in lockstep; direct
+// mutation of the map bypasses persistence and is reserved for rehydration.
+const BINDINGS_STORAGE_KEY = "apix.agentBindings";
+
+try {
+  const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
+  if (raw) {
+    for (const [sid, b] of Object.entries(JSON.parse(raw) as Record<string, AgentBinding>)) {
+      if (b && typeof b.systemPrompt === "string") sessionAgentBindings.set(sid, b);
+    }
+  }
+} catch { /* corrupt payload degrades to no bindings */ }
+
+function persistAgentBindings() {
+  try {
+    localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(Object.fromEntries(sessionAgentBindings)));
+  } catch { /* private mode — non-fatal */ }
+}
+
+export function bindSessionAgent(sessionId: string, binding: AgentBinding) {
+  sessionAgentBindings.set(sessionId, binding);
+  persistAgentBindings();
+}
+
+export function unbindSessionAgent(sessionId: string) {
+  sessionAgentBindings.delete(sessionId);
+  persistAgentBindings();
+}
+
 /// 使用智能体：create a draft session pre-bound to the persona — workspace
 /// resolution mirrors the sidebar draft logic (active → settings default →
 /// builtin chat → first project).
@@ -419,7 +450,7 @@ export const useAgentSessionAtom = atom(null, (get, set, profile: { id: string; 
     custom_title: profile.name,
   };
   if (project) resurrectIfArchived(project, set);
-  sessionAgentBindings.set(draft.id, { agentId: profile.id, name: profile.name, icon: profile.icon, systemPrompt: profile.systemPrompt });
+  bindSessionAgent(draft.id, { agentId: profile.id, name: profile.name, icon: profile.icon, systemPrompt: profile.systemPrompt });
   set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
   set(openSessionAtom, draft);
   set(pageAtom, "sessions");
@@ -435,8 +466,8 @@ export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter"
 
 export const sidebarTabAtom = atom<"active" | "teams" | "chats">("active");
 
-/// Roster page sub-tabs — 智能体 list / 团队 teams / 创造 forge.
-export const rosterTabAtom = atom<"agents" | "teams" | "forge">("agents");
+/// Roster page sub-tabs — 智能体 list / 团队 teams.
+export const rosterTabAtom = atom<"agents" | "teams">("agents");
 
 /// Deep-link into the fleet war room: sidebar team list rows set this before
 /// navigating — FleetPage honors it as the initial open task.
