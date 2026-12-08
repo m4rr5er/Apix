@@ -426,6 +426,17 @@ export function unbindSessionAgent(sessionId: string) {
   persistAgentBindings();
 }
 
+/// drafts spawn under a provisional client uuid, then adopt pi's real uuid at
+/// first turn — the binding must travel with the adoption or the persona is
+/// silently orphaned on the dead key (chip vanishes, respawns lose the prompt)
+export function rekeySessionAgentBinding(oldId: string, newId: string) {
+  const b = sessionAgentBindings.get(oldId);
+  if (!b || oldId === newId) return;
+  sessionAgentBindings.delete(oldId);
+  sessionAgentBindings.set(newId, b);
+  persistAgentBindings();
+}
+
 /// 使用智能体：create a draft session pre-bound to the persona — workspace
 /// resolution mirrors the sidebar draft logic (active → settings default →
 /// builtin chat → first project).

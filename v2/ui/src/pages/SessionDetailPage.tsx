@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { bindSessionAgent, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, sessionAgentBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionAgent, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { bindSessionAgent, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionAgentBinding, sessionAgentBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionAgent, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type AgentProfile, type FetchedModel, type SessionModelState } from "../bridge";
 import { MIcon } from "../components/MIcon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -693,6 +693,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           if (!sessionPath && piId && piId !== sessionId) {
             try {
               await bridge.piRekeySession(sessionId, piId);
+              rekeySessionAgentBinding(sessionId, piId);
               if (!cancelled) patchOpenSession({ id: piId, path: piFile || sessionPath || "" });
               return;
             } catch {
@@ -1107,31 +1108,48 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }
   };
 
+  // persona runtime rebuild — persona is a spawn-time payload, so applying or
+  // changing a binding means destroy + respawn (memory survives in the jsonl).
+  // the chip pulses for the seconds it takes; a dead end degrades honestly to
+  // the next natural respawn, which reads the same binding.
+  const bindRespawnPending = useRef(false);
+  const respawnForBinding = () => {
+    if (!session || !spawnedRef.current) return;
+    spawnedRef.current = false;
+    setAgentRespawning(true);
+    void (async () => {
+      try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
+      try {
+        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+        spawnedRef.current = true;
+      } catch { /* degraded: the next natural respawn carries the binding */ }
+      setAgentRespawning(false);
+    })();
+  };
+
+  // mid-turn picks cannot kill the in-flight turn — they queue the rebuild
+  // and it fires the moment the turn settles. without this the binding would
+  // display on the chip yet never reach the runtime for the whole session.
+  // a non-empty intent queue holds it back too: the drain fires a fresh turn
+  // at settlement, and respawning underneath it would orphan that message.
+  useEffect(() => {
+    if (!working && queue.length === 0 && bindRespawnPending.current) {
+      bindRespawnPending.current = false;
+      respawnForBinding();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [working, queue.length]);
+
   // persona pick — shared by the + cascade and the composer's identity chip.
-  // binding write-through persists; then, because persona is a spawn-time
-  // payload and the runtime spawned at page load, destroy + respawn so the
-  // identity applies NOW (memory survives in the session jsonl). mid-turn the
-  // runtime is left alone — the binding lands at the next respawn.
   const pickAgent = (a: AgentProfile | null) => {
     if (!session) return;
     if (a) bindSessionAgent(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
     else unbindSessionAgent(session.id);
     setActiveAgentId(a?.id ?? "");
     setOpenMenu(null);
-    if (spawnedRef.current && !working) {
-      spawnedRef.current = false;
-      // the respawn takes seconds — the chip pulses while the persona is in
-      // flight, so the pick never reads as a dead click (visibility of status)
-      setAgentRespawning(true);
-      void (async () => {
-        try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
-        try {
-          await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
-          spawnedRef.current = true;
-        } catch { /* degraded: the next natural respawn carries the binding */ }
-        setAgentRespawning(false);
-      })();
-    }
+    if (!spawnedRef.current) return;
+    if (working) bindRespawnPending.current = true;
+    else respawnForBinding();
   };
 
   const send = async (overrideText?: string) => {
