@@ -164,6 +164,7 @@ export function ArsenalPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<ArsenalTab>("skills");
   const [query, setQuery] = useState("");
+  const [skillFilter, setSkillFilter] = useState<"all" | "builtin" | "mine">("all");
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [modal, setModal] = useState<{ title: string; body: string } | null>(null);
 
@@ -196,13 +197,32 @@ export function ArsenalPage() {
 
   const skills = useMemo(() => {
     if (!scan) return [];
-    if (!q) return scan.skills;
-    return scan.skills.filter((s) =>
-      s.name.toLowerCase().includes(q)
-      || s.description.toLowerCase().includes(q)
-      || (s.whenToUse ?? "").toLowerCase().includes(q),
+    const matched = q
+      ? scan.skills.filter((s) =>
+        s.name.toLowerCase().includes(q)
+        || s.description.toLowerCase().includes(q)
+        || (s.whenToUse ?? "").toLowerCase().includes(q),
+      )
+      : scan.skills;
+    // product skills lead (they are the inventory's baseline), operator skills
+    // follow; within each band alphabetical keeps re-scans from shuffling rows
+    return [...matched].sort(
+      (a, b) => Number(b.builtin) - Number(a.builtin) || a.dirName.localeCompare(b.dirName),
     );
   }, [scan, q]);
+
+  const builtinSkills = useMemo(() => skills.filter((s) => s.builtin), [skills]);
+  const mineSkills = useMemo(() => skills.filter((s) => !s.builtin), [skills]);
+  const skillGroups = useMemo(() => {
+    const groups: { key: string; label: string; items: typeof skills }[] = [];
+    if (skillFilter !== "mine" && builtinSkills.length) {
+      groups.push({ key: "builtin", label: `内置技能 · ${builtinSkills.length}`, items: builtinSkills });
+    }
+    if (skillFilter !== "builtin" && mineSkills.length) {
+      groups.push({ key: "mine", label: `我的技能 · ${mineSkills.length}`, items: mineSkills });
+    }
+    return groups;
+  }, [skillFilter, builtinSkills, mineSkills]);
 
   const mcps = useMemo(
     () => (q
@@ -321,45 +341,68 @@ export function ArsenalPage() {
           )}
 
           {tab === "skills" && !loading && !error && (
-            <section className="x-list">
-              {skills.length === 0 && (
-                <div className="x-empty">
-                  <div className="x-empty-title">未找到匹配的技能</div>
-                  <div className="x-empty-blurb">你可以尝试更换搜索关键词，或点击右上角创建一个新的 SKILL.md</div>
-                </div>
-              )}
-              {skills.map((skill) => (
-                <div key={skill.dirName} className={`x-card${skill.enabled ? "" : " is-off"}`}>
-                  <div className="x-skill-head">
-                    <div className="x-skill-left">
-                      <div className="x-tile-24"><MIcon name="extension" size={14} /></div>
-                      <span className="x-skill-name">{skill.name}</span>
-                      <span className="x-badge">{skill.builtin ? "内置" : "自定义"}</span>
-                    </div>
-                    <div className="x-skill-right">
-                      <button className="x-src-btn" onClick={() => notify(`查看源码通道尚未接线：${skill.name}`)}>
-                        <MIcon name="article" size={14} />
-                        <span>源码</span>
-                      </button>
-                      <span className="x-size">{formatSize(skill.sizeBytes)}</span>
-                      {/* product skills are infrastructure — no switch: turning
-                          one off breaks the internal features that depend on it */}
-                      {!skill.builtin && (
-                        <button
-                          role="switch"
-                          aria-checked={skill.enabled}
-                          className={`x-switch${skill.enabled ? " is-on" : ""}`}
-                          onClick={() => notify(`启停开关尚未接线：${skill.name}`)}
-                        >
-                          <span className="x-switch-knob" />
-                        </button>
-                      )}
-                    </div>
+            <>
+              <div className="x-filter" role="group" aria-label="技能来源过滤">
+                {([
+                  ["all", "全部", skills.length],
+                  ["builtin", "内置", builtinSkills.length],
+                  ["mine", "我的", mineSkills.length],
+                ] as const).map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    className={`x-filter-btn${skillFilter === id ? " is-active" : ""}`}
+                    onClick={() => setSkillFilter(id)}
+                  >
+                    {label}
+                    <span className="x-filter-count">{count}</span>
+                  </button>
+                ))}
+              </div>
+              <section className="x-list">
+                {skills.length === 0 && (
+                  <div className="x-empty">
+                    <div className="x-empty-title">未找到匹配的技能</div>
+                    <div className="x-empty-blurb">你可以尝试更换搜索关键词，或点击右上角创建一个新的 SKILL.md</div>
                   </div>
-                  <p className="x-skill-desc">{skill.description || skill.whenToUse || "（这份技能没有描述）"}</p>
-                </div>
-              ))}
-            </section>
+                )}
+                {skillGroups.map((group) => (
+                  <div key={group.key} className="x-group-block">
+                    {skillFilter === "all" && <div className="x-group">{group.label}</div>}
+                    {group.items.map((skill) => (
+                      <div key={skill.dirName} className={`x-card${skill.enabled ? "" : " is-off"}`}>
+                        <div className="x-skill-head">
+                          <div className="x-skill-left">
+                            <div className="x-tile-24"><MIcon name="extension" size={14} /></div>
+                            <span className="x-skill-name">{skill.name}</span>
+                            {skill.builtin && <span className="x-badge is-builtin">内置</span>}
+                          </div>
+                          <div className="x-skill-right">
+                            <button className="x-src-btn" onClick={() => notify(`查看源码通道尚未接线：${skill.name}`)}>
+                              <MIcon name="article" size={14} />
+                              <span>源码</span>
+                            </button>
+                            <span className="x-size">{formatSize(skill.sizeBytes)}</span>
+                            {/* product skills are infrastructure — no switch: turning
+                                one off breaks the internal features that depend on it */}
+                            {!skill.builtin && (
+                              <button
+                                role="switch"
+                                aria-checked={skill.enabled}
+                                className={`x-switch${skill.enabled ? " is-on" : ""}`}
+                                onClick={() => notify(`启停开关尚未接线：${skill.name}`)}
+                              >
+                                <span className="x-switch-knob" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="x-skill-desc">{skill.description || skill.whenToUse || "（这份技能没有描述）"}</p>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </section>
+            </>
           )}
 
           {tab === "mcp" && (
