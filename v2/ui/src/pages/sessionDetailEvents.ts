@@ -173,6 +173,14 @@ export function finalizeStreamingRows(entries: TimelineEntry[], firstKey: number
       const thinkMs = (entry.thinkMs ?? 0) + (entry.thinkStartMs !== undefined ? now - entry.thinkStartMs : 0);
       return [{ ...entry, streaming: false, thinkMs, thinkStartMs: undefined }];
     }
+    // tools provably finish inside their round-trip (tool_execution_end
+    // precedes turn_end in the pi event order) — a missing end frame would
+    // otherwise pin the row in its running state for the rest of the turn.
+    if (entry.tool?.running) {
+      touched = true;
+      const duration_ms = entry.tool.startMs !== undefined ? now - entry.tool.startMs : entry.tool.duration_ms;
+      return [{ ...entry, tool: { ...entry.tool, running: false, startMs: undefined, duration_ms } }];
+    }
     if (entry.streaming) {
       touched = true;
       return [{ ...entry, streaming: false }];

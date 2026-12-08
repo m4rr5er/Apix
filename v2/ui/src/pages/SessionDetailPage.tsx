@@ -338,6 +338,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const modelUpdates = useRef<Promise<void>>(Promise.resolve());
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortPendingRef = useRef(false);
+  // the settle probe lives inside the event effect but the abort button needs
+  // to arm it too — a wedged host can swallow the abort's end frames entirely,
+  // and without the probe the run would zombie in its working state forever.
+  const armSettleProbeRef = useRef<(() => void) | null>(null);
   const displayModelRef = useRef("");
   const levelRef = useRef("");
   const session = openSession;
@@ -858,11 +862,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       clearTimeout(idleTimer);
       // pi announced an in-flight retry after this agent_end — the run is
       // provably not finished, and a momentary idle probe between attempts
-      // would settle falsely. Never settle on willRetry; the retry's events
-      // or a later agent_end re-arms the probe.
-      if (willRetry) return;
+      // would settle falsely. the retry's events cancel and re-arm the normal
+      // probe when they land; the long backstop exists only for a host that
+      // wedges mid-retry, where nothing would ever settle the run otherwise.
       const last = run.lastAssistant;
       const seqAtArm = piEventSeq;
+      const delay = willRetry ? 45000 : 8000;
       idleTimer = setTimeout(() => {
         // Older or interrupted event streams may omit agent_settled. Never
         // infer completion from silence alone; ask the SDK whether it is idle,
@@ -878,7 +883,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           if (state.isIdle ?? (state.isStreaming === false && state.isCompacting !== true)) finishRun(false, "idle-probe");
           else telMark(`idle-probe-busy streaming=${String(state.isStreaming)} compacting=${String(state.isCompacting)}`);
         }).catch(() => {});
-      }, 8000);
+      }, delay);
+    };
+    armSettleProbeRef.current = () => {
+      const run = liveRun.current;
+      if (run) checkMissingSettlement(run, false);
     };
     const unsubscribe = onPiHostEvent((event) => {
       const p = event.payload;
@@ -977,6 +986,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     });
     return () => {
       active = false;
+      armSettleProbeRef.current = null;
       clearTimeout(idleTimer);
       window.clearInterval(telTimer);
       window.clearInterval(domProbeTimer);
@@ -1437,6 +1447,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     } catch {
       /* best effort */
     }
+    // normally pi answers an abort with agent_end/agent_settled and the run
+    // settles on its own. if the host is wedged those frames never come — arm
+    // the idle probe so the working state cannot zombie forever.
+    armSettleProbeRef.current?.();
   };
 
   // adoption fills path at spawn — draftness is the virgin flag, not path absence
