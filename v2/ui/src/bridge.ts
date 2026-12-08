@@ -105,6 +105,18 @@ export interface GitCommitEntry {
   parents: string[];
 }
 
+export interface FleetModelRef {
+  provider: string;
+  modelId: string;
+  thinkingLevel?: string;
+}
+
+export interface FleetModelsConfig {
+  defaultChain: FleetModelRef[];
+  agents: Record<string, FleetModelRef[]>;
+  productDefaultChain?: FleetModelRef[];
+}
+
 export interface FleetTask {
   id: string;
   projectId: string;
@@ -389,8 +401,11 @@ sessionsReadHistory: (path: string, max?: number) =>
 
   fleetListTasks: (projectId: string) => invoke<FleetTask[]>("fleet_list_tasks", { projectId }),
   fleetGetTask: (taskId: string) => invoke<FleetTask | null>("fleet_get_task", { taskId }),
-  fleetCreateTask: (projectId: string, title: string, intakeText: string) =>
-    invoke<FleetTask>("fleet_create_task", { projectId, title, intakeText: intakeText }),
+  fleetCreateTask: (projectId: string, title: string, intakeText: string, agentIds?: string[]) =>
+    invoke<FleetTask>("fleet_create_task", { projectId, title, intakeText: intakeText, agentIds: agentIds ?? null }),
+  fleetModelsGet: () => invoke<FleetModelsConfig>("fleet_models_get"),
+  fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>
+    invoke<FleetModelsConfig>("fleet_models_save", { agentId, agentName: agentName ?? null, chain, setDefault: setDefault ?? false }),
   fleetListSubtasks: (taskId: string) => invoke<FleetSubtask[]>("fleet_list_subtasks", { taskId }),
   gitIsRepo: (cwd: string) => invoke<boolean>("git_is_repo", { cwd }),
   gitBranches: (cwd: string) => invoke<{ current: string; local: string[]; remote: string[] }>("git_branches", { cwd }),

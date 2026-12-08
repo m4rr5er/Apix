@@ -38,6 +38,9 @@ pub struct AppState {
     /// operator works in that directory, so file features jail-allow it even when
     /// it was never registered as a project (migrated/legacy/test sessions).
     pub session_cwds: Mutex<std::collections::HashSet<PathBuf>>,
+    /// Live fleet model config (per-agent chains + task default). Shared with
+    /// FleetService so a save applies to the next dispatch without a restart.
+    pub fleet_models: Arc<std::sync::Mutex<crate::core::fleet::models::FleetModels>>,
 }
 
 impl AppState {
@@ -139,6 +142,7 @@ pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
         Some(host) => PihostWorkerSurface::start(Arc::clone(host), worker_done_tx),
         None => Arc::new(crate::core::fleet::service::NullWorkerSurface),
     };
+    let fleet_models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::load(&user_data_dir)));
     let effects = Arc::new(ServiceEffects {
         resolve_project_dir: {
             let projects_dir_map = {
@@ -157,21 +161,13 @@ pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
         },
         worker_surface,
         consult_tx,
+        models: Arc::clone(&fleet_models),
     });
     let leader_port = pihost.as_ref().map(|host| Arc::new(PihostLeaderPort::new(Arc::clone(host))) as Arc<dyn crate::core::fleet::leader::LeaderModelPort>);
-    let mut fleet_service = FleetService::new(Arc::clone(&fleet_store), effects, leader_port, consult_rx);
-    // Dev-environment leader default: qoder/Fast is the verified-positive-path model
-    // (deepseek hits 402 insufficient balance in this environment). Settings-driven
-    // leader config is a deliberate follow-up — fleet doctrine deserves its own UI.
-    fleet_service.set_leader_config(
-        None,
-        Some(crate::core::fleet::types::AgentModelRef {
-            provider: "qoder".into(),
-            model_id: "Fast".into(),
-            thinking_level: None,
-        }),
-        None,
-    );
+    let mut fleet_service = FleetService::new(Arc::clone(&fleet_store), effects, leader_port, consult_rx, Arc::clone(&fleet_models));
+    // Leader models come from the operator's chain (fleet-models.json); the slot
+    // config stays empty so the chain is the single source of truth.
+    fleet_service.set_leader_config(None, None, None);
     let fleet = Arc::new(fleet_service);
 
     let state = Arc::new(AppState {
@@ -181,6 +177,7 @@ pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
         fleet,
         terminal: Arc::new(TerminalManager::new()),
         session_cwds: Mutex::new(std::collections::HashSet::new()),
+        fleet_models,
         user_data_dir,
     });
 
@@ -723,9 +720,61 @@ pub async fn fleet_list_events(state: State<'_, Arc<AppState>>, task_id: String)
 }
 
 #[tauri::command]
-pub async fn fleet_create_task(state: State<'_, Arc<AppState>>, project_id: String, title: String, intake_text: String) -> Result<Value, String> {
-    let task = state.fleet.create_task(&project_id, &title, &intake_text, None)?;
+pub async fn fleet_create_task(state: State<'_, Arc<AppState>>, project_id: String, title: String, intake_text: String, agent_ids: Option<Vec<String>>) -> Result<Value, String> {
+    let task = state.fleet.create_task(&project_id, &title, &intake_text, agent_ids)?;
     serde_json::to_value(task).map_err(|e| e.to_string())
+}
+
+/// Read the fleet model config: per-agent chains plus the task-wide default.
+#[tauri::command]
+pub async fn fleet_models_get(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let models = state.fleet_models.lock().map(|m| m.clone()).map_err(|e| e.to_string())?;
+    let mut value = serde_json::to_value(&models).map_err(|e| e.to_string())?;
+    if let Some(obj) = value.as_object_mut() {
+        let product = serde_json::to_value(crate::core::fleet::models::product_default_chain()).map_err(|e| e.to_string())?;
+        obj.insert("productDefaultChain".into(), product);
+    }
+    Ok(value)
+}
+
+/// Save one agent's chain (and optionally promote it to the task-wide default).
+/// Blank entries are dropped here — a chain is a preference list, not a form log.
+#[tauri::command]
+pub async fn fleet_models_save(state: State<'_, Arc<AppState>>, agent_id: String, agent_name: Option<String>, chain: Vec<Value>, set_default: Option<bool>) -> Result<Value, String> {
+    let kept: Vec<Value> = chain
+        .into_iter()
+        .filter(|v| {
+            let provider = v.get("provider").and_then(|p| p.as_str()).unwrap_or("").trim().to_string();
+            let model = v.get("modelId").and_then(|m| m.as_str()).unwrap_or("").trim().to_string();
+            !provider.is_empty() && !model.is_empty()
+        })
+        .collect();
+    let parsed: Vec<crate::core::fleet::types::AgentModelRef> =
+        serde_json::from_value(Value::Array(kept)).map_err(|e| format!("invalid model chain: {e}"))?;
+    let snapshot = {
+        let mut models = state.fleet_models.lock().map_err(|e| e.to_string())?;
+        if agent_id.is_empty() {
+            models.default_chain = parsed.clone();
+        } else {
+            models.agents.insert(agent_id.clone(), parsed.clone());
+            // Personas and dispatch agents are two stores with the same names —
+            // mirror the chain onto the dispatch agent so a task scoped to that
+            // agent actually runs on the chain the operator just configured.
+            if let Some(name) = agent_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                if let Ok(agents) = state.fleet.store.list_agents() {
+                    for agent in agents.into_iter().filter(|a| a.name.trim() == name) {
+                        models.agents.insert(agent.id, parsed.clone());
+                    }
+                }
+            }
+        }
+        if set_default == Some(true) {
+            models.default_chain = parsed.clone();
+        }
+        models.clone()
+    };
+    crate::core::fleet::models::save(&state.user_data_dir, &snapshot)?;
+    serde_json::to_value(&snapshot).map_err(|e| e.to_string())
 }
 
 // ---- fleet drive commands: the real loop — clarify/plan/approve/review ----

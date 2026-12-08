@@ -141,20 +141,49 @@ impl WorkerSurface for PihostWorkerSurface {
         let Some(workspace) = ctx.task.workspace_dir.clone() else {
             return Err("worker spawn requires initialized workspace".into());
         };
-        let session_id = format!("fw-{}", uuid::Uuid::new_v4());
         // tools: None = pi default loadout — workers do real filesystem work, unlike
         // the toolless leader. Model resolution follows fleet doctrine: the subtask's
-        // model chain first entry wins; absent a chain we fall back to the same
-        // dev-environment default as the leader config (qoder/Fast — deepseek hits
-        // 402 in this environment). Roster-driven chain resolution is the follow-up.
-        let model = ctx
+        // resolved chain (stamped by the service from the operator config) is an
+        // ordered preference list, and a provider that refuses the session is a
+        // failover trigger — the node keeps working instead of wedging.
+        let mut chain: Vec<(String, String)> = ctx
             .subtask
             .model_chain
-            .as_ref()
-            .and_then(|chain| chain.first())
-            .map(|m| format!("{}/{}", m.provider, m.model_id))
-            .or_else(|| Some("qoder/Fast".to_string()));
-        self.host.spawn_session_full(&session_id, &workspace, None, Some(agent_message), model.as_deref(), None, None, false).await?;
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.provider, m.model_id))
+            .collect();
+        if chain.is_empty() {
+            chain.push(("qoder".to_string(), "DeepSeek-Flash".to_string()));
+        }
+        let mut session_id = String::new();
+        let mut last_err = String::new();
+        for (index, (provider, model_id)) in chain.iter().enumerate() {
+            // fresh id per attempt: a half-spawned session must never collide with the retry
+            let candidate_id = format!("fw-{}", uuid::Uuid::new_v4());
+            let model = format!("{provider}/{model_id}");
+            match self
+                .host
+                .spawn_session_full(&candidate_id, &workspace, None, Some(agent_message), Some(model.as_str()), None, None, false)
+                .await
+            {
+                Ok(_) => {
+                    session_id = candidate_id;
+                    break;
+                }
+                Err(err) => {
+                    eprintln!("[fleet] worker spawn on {model} failed: {err}");
+                    last_err = err;
+                    if let Some((next_provider, next_model)) = chain.get(index + 1) {
+                        eprintln!("[fleet] model failover: worker {model} → {next_provider}/{next_model}");
+                    }
+                }
+            }
+        }
+        if session_id.is_empty() {
+            return Err(format!("worker dispatch failed on every model in the chain: {last_err}"));
+        }
         // Register tracker BEFORE the first prompt — events may arrive immediately.
         let hard_cap = Duration::from_millis(hard_cap_ms(ctx.subtask.timeout_minutes, self.silence_ms));
         {

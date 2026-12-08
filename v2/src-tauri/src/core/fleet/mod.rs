@@ -4,6 +4,7 @@
 pub mod check_runner;
 pub mod leader;
 pub mod leader_port;
+pub mod models;
 pub mod leader_prompt;
 pub mod orchestrator;
 pub mod pihost_worker;

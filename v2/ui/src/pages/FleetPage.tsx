@@ -147,11 +147,44 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
   const [title, setTitle] = useState("");
   const [intake, setIntake] = useState("");
   const [busy, setBusy] = useState(false);
+  // Agent scope: picking an agent here makes the task run on that agent's model
+  // chain (configured from its card in 智能体). No agent = the task default chain.
+  const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
+  const [agentId, setAgentId] = useState("");
+  const [chains, setChains] = useState<Record<string, { provider: string; modelId: string }[]>>({});
+  const [defaultChain, setDefaultChain] = useState<{ provider: string; modelId: string }[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [list, models] = await Promise.all([
+          invoke<{ id: string; name: string }[]>("fleet_list_agents"),
+          bridge.fleetModelsGet(),
+        ]);
+        if (cancelled) return;
+        setAgents(list.map((a) => ({ id: a.id, name: a.name })));
+        setChains(models.agents ?? {});
+        setDefaultChain(models.defaultChain ?? []);
+      } catch {
+        /* roster unavailable — the task still runs on the default chain */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activeChain = agentId ? (chains[agentId] ?? defaultChain) : defaultChain;
+  const chainLabel = activeChain.length > 0
+    ? activeChain.map((m) => `${m.provider}/${m.modelId}`).join(" → ")
+    : "qoder/DeepSeek-Flash → AI-VBV/deepseek-v4.1-flash-1017";
+
   const submit = async () => {
     if (!title.trim() || !intake.trim() || busy) return;
     setBusy(true);
     try {
-      await bridge.fleetCreateTask(projectId, title.trim(), intake.trim());
+      await bridge.fleetCreateTask(projectId, title.trim(), intake.trim(), agentId ? [agentId] : undefined);
       onDone();
     } catch {
       setBusy(false);
@@ -167,6 +200,15 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
         onChange={(e) => setIntake(e.target.value)}
         rows={4}
       />
+      <div className="fleet-create-scope">
+        <select className="fleet-create-select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+          <option value="">不指定智能体——用任务默认链</option>
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>{a.name}</option>
+          ))}
+        </select>
+        <span className="fleet-create-chain fleet-mono">{chainLabel}</span>
+      </div>
       <div className="fleet-create-actions">
         <button className="btn" onClick={onCancel}>
           取消

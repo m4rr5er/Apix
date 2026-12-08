@@ -322,6 +322,8 @@ pub fn run() {
             ipc::fleet_list_subtasks,
             ipc::fleet_list_events,
             ipc::fleet_create_task,
+        ipc::fleet_models_get,
+        ipc::fleet_models_save,
             ipc::fleet_step_clarify,
             ipc::fleet_answer_clarify,
             ipc::fleet_step_plan,

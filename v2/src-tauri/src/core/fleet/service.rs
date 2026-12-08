@@ -55,6 +55,9 @@ pub struct ServiceEffects {
     pub resolve_project_dir: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
     pub worker_surface: Arc<dyn WorkerSurface>,
     pub consult_tx: mpsc::UnboundedSender<ConsultRequest>,
+    /// Live operator model config — shared with the IPC layer so a save takes
+    /// effect on the next dispatch without a restart.
+    pub models: Arc<std::sync::Mutex<super::models::FleetModels>>,
 }
 
 #[async_trait]
@@ -83,9 +86,17 @@ impl FleetEffects for ServiceEffects {
     }
 
     async fn spawn_worker(&self, ctx: SpawnWorkerCtx) -> Result<Option<String>, String> {
+        // Chain stamping happens here, once, at the boundary between "who was
+        // asked" and "what runs": an operator-assigned chain on the subtask wins,
+        // otherwise the task scope resolves against the live fleet model config.
+        let mut subtask = ctx.subtask.clone();
+        if subtask.model_chain.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
+            let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
+            subtask.model_chain = Some(super::models::resolve_chain(&models, ctx.task.agent_ids.as_deref()));
+        }
         let spawn_ctx = WorkerSpawnContext {
             task: ctx.task.clone(),
-            subtask: ctx.subtask.clone(),
+            subtask,
             agent: ctx.agent.clone(),
             upstream_artifacts: ctx.upstream_artifacts.clone(),
         };
@@ -111,6 +122,8 @@ pub struct FleetService {
     model_ref: Option<AgentModelRef>,
     heavy_model_ref: Option<AgentModelRef>,
     consult_rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<ConsultRequest>>,
+    /// Live fleet model config (per-agent chains + task default) — see core/fleet/models.
+    models: Arc<std::sync::Mutex<super::models::FleetModels>>,
 }
 
 impl FleetService {
@@ -119,6 +132,7 @@ impl FleetService {
         effects: Arc<ServiceEffects>,
         leader_port: Option<Arc<dyn LeaderModelPort>>,
         consult_rx: mpsc::UnboundedReceiver<ConsultRequest>,
+        models: Arc<std::sync::Mutex<super::models::FleetModels>>,
     ) -> Self {
         Self {
             store,
@@ -128,6 +142,7 @@ impl FleetService {
             model_ref: None,
             heavy_model_ref: None,
             consult_rx: tokio::sync::Mutex::new(consult_rx),
+            models,
         }
     }
 
@@ -141,8 +156,17 @@ impl FleetService {
         FleetOrchestrator::new(&self.store, self.effects.as_ref(), OrchestratorOptions::default())
     }
 
-    fn leader(&self) -> Option<LeaderRuntime<'_>> {
-        self.leader_port.as_ref().map(|port| LeaderRuntime::new(port.as_ref(), self.model_ref.clone(), self.heavy_model_ref.clone()))
+    /// The leader runs on the task's resolved chain: agent scope first, then the
+    /// operator default, then the product default. The chain is also the failover
+    /// ladder, so a dead provider degrades instead of wedging the task.
+    fn leader(&self, task: &FleetTask) -> Option<LeaderRuntime<'_>> {
+        let chain = {
+            let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
+            super::models::resolve_chain(&models, task.agent_ids.as_deref())
+        };
+        self.leader_port.as_ref().map(|port| {
+            LeaderRuntime::new(port.as_ref(), self.model_ref.clone(), self.heavy_model_ref.clone()).with_chain(chain)
+        })
     }
 
     // ---- CRUD passthrough ----
@@ -185,7 +209,7 @@ impl FleetService {
     /// One leader clarify round: either a follow-up question batch, or ready → auto-plan.
     pub async fn step_clarify(&self, task_id: &str) -> Result<ClarifyStepOutcome, String> {
         let task = self.must_task(task_id)?;
-        let Some(leader) = self.leader() else { return Ok(ClarifyStepOutcome::NoLeader) };
+        let Some(leader) = self.leader(&task) else { return Ok(ClarifyStepOutcome::NoLeader) };
         let result = match leader.clarify(&task, self.leader_persona.as_deref()).await {
             Ok(r) => r,
             Err(err) => {
@@ -224,7 +248,7 @@ impl FleetService {
     /// Leader drafts the plan card: structural issues feed back as rejection reason (stays in clarify).
     pub async fn step_plan(&self, task_id: &str) -> Result<(), String> {
         let task = self.must_task(task_id)?;
-        let Some(leader) = self.leader() else { return Ok(()) };
+        let Some(leader) = self.leader(&task) else { return Ok(()) };
         // 任务级编制（§1）：投喂面与校验面走同一个裁剪函数，不得分叉。
         let agents = self.store.list_agents()?;
         let scoped = scope_agents_for_task(&agents, task.agent_ids.as_deref());
@@ -262,8 +286,8 @@ impl FleetService {
     // ---- review drive ----
 
     pub async fn run_review(&self, task_id: &str) -> Result<Option<LeaderReviewResult>, String> {
-        let Some(leader) = self.leader() else { return Ok(None) };
         let task = self.must_task(task_id)?;
+        let Some(leader) = self.leader(&task) else { return Ok(None) };
         // 验收证据由编排器真实采集——Leader 没有文件系统权限，不喂证据它只会幻觉实测。
         let evidence_text = format_review_evidence(&collect_review_evidence(task.workspace_dir.as_deref()));
         let check_runs_text = self
@@ -332,8 +356,8 @@ impl FleetService {
     /// 会诊定夺：check 连续失败达阈值后由编排器触发。
     /// 会诊调用本身失败不能卡死任务——退回机械返工继续（无限返工语义），失败进日志。
     pub async fn run_consult(&self, task_id: &str, check_subtask_id: &str) -> Result<(), String> {
-        let Some(leader) = self.leader() else { return Ok(()) };
         let task = self.must_task(task_id)?;
+        let Some(leader) = self.leader(&task) else { return Ok(()) };
         let Some(st) = self.store.list_subtasks(task_id)?.into_iter().find(|s| s.id == check_subtask_id) else { return Ok(()) };
         let failures_text = render_failure_evidence(&self.store, task_id, check_subtask_id)?;
         let verdict = leader.consult(&task, &st, &failures_text, self.leader_persona.as_deref()).await;
@@ -533,16 +557,18 @@ mod tests {
     fn setup() -> (Arc<FleetStore>, Arc<FleetService>) {
         let store = Arc::new(FleetStore::open_memory().unwrap());
         let (consult_tx, consult_rx) = mpsc::unbounded_channel();
+        let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
             worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
             consult_tx,
+            models: Arc::clone(&models),
         });
         let service = Arc::new(FleetService::new(store.clone(), effects, Some(Arc::new(MockLeaderPort {
             clarify_responses: Mutex::new(vec![]),
             plan_responses: Mutex::new(vec![]),
             review_responses: Mutex::new(vec![]),
-        })), consult_rx));
+        })), consult_rx, Arc::clone(&models)));
         (store, service)
     }
 
@@ -562,17 +588,19 @@ mod tests {
     async fn questions_loop_appends_leader_turns() {
         let store = Arc::new(FleetStore::open_memory().unwrap());
         let (consult_tx, consult_rx) = mpsc::unbounded_channel();
+        let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
             worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
             consult_tx,
+            models: Arc::clone(&models),
         });
         let leader = MockLeaderPort {
             clarify_responses: Mutex::new(vec![r#"{"type":"questions","questions":["要什么格式","预算多少"]}"#.into()]),
             plan_responses: Mutex::new(vec![]),
             review_responses: Mutex::new(vec![]),
         };
-        let service = FleetService::new(store.clone(), effects, Some(Arc::new(leader)), consult_rx);
+        let service = FleetService::new(store.clone(), effects, Some(Arc::new(leader)), consult_rx, Arc::clone(&models));
         let task = service.create_task("p1", "t", "intake", None).unwrap();
         service.answer_clarify(&task.id, "爬站").await.unwrap();
         let updated = service.get_task(&task.id).unwrap().unwrap();

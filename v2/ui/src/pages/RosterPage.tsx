@@ -3,10 +3,10 @@
 // are machinery noise and never render directly.
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useAtom, useSetAtom } from "jotai";
+import { useAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
 import { MIcon } from "../components/MIcon";
-import { rosterTabAtom, useAgentSessionAtom } from "../atoms";
+import { rosterTabAtom } from "../atoms";
 import { bridge, type AgentProfile } from "../bridge";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,9 +43,9 @@ export function RosterPage() {
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [editing, setEditing] = useState<Partial<FleetAgent> | null>(null);
   const [editingTeam, setEditingTeam] = useState<Partial<FleetTeam> | null>(null);
+  const [modelConfigFor, setModelConfigFor] = useState<AgentProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const useAgent = useSetAtom(useAgentSessionAtom);
   const [tab, setTab] = useAtom(rosterTabAtom);
 
   const load = useCallback(async () => {
@@ -101,14 +101,15 @@ export function RosterPage() {
         </div>
       </header>
 
-      {/* tab 1: the persona archive — 使用 spawns a fresh session with the
-          persona system prompt injected at spawn time */}
+      {/* tab 1: the persona archive — a card opens that agent's fleet model
+          configuration. Chat identity is never decided here: whatever the
+          composer shows is what the conversation runs on. */}
       {tab === "agents" && (
         <div className="roster-body">
           {profiles.length > 0 && (
             <div className="profile-grid">
               {profiles.map((p) => (
-                <ProfileCard key={p.id} profile={p} onUse={() => useAgent(p)} />
+                <ProfileCard key={p.id} profile={p} onOpen={() => setModelConfigFor(p)} />
               ))}
             </div>
           )}
@@ -440,22 +441,22 @@ function AgentForm({ initial, onClose, onSaved }: { initial: Partial<FleetAgent>
   );
 }
 
-// Persona archive card — icon + name + description, 使用 spawns a bound session.
-// These are conversational personas (v1 market parity), distinct from the
-// dispatch workforce below even when names overlap.
-function ProfileCard({ profile, onUse }: { profile: AgentProfile & { builtin?: boolean }; onUse: () => void }) {
+// Persona archive card — icon + name + description. Clicking opens this
+// agent's fleet model configuration: the card configures how the agent runs in
+// multi-agent tasks, never how the chat behaves.
+function ProfileCard({ profile, onOpen }: { profile: AgentProfile & { builtin?: boolean }; onOpen: () => void }) {
   const usage = parseInt(profile.usageCount ?? "0", 10) || 0;
   return (
     <div
       className="profile-card"
       role="button"
       tabIndex={0}
-      data-tip={`以「${profile.name}」的身份开启新会话`}
-      onClick={onUse}
+      data-tip={`配置「${profile.name}」的多智能体任务模型`}
+      onClick={onOpen}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onUse();
+          onOpen();
         }
       }}
     >
@@ -477,6 +478,155 @@ function ProfileCard({ profile, onUse }: { profile: AgentProfile & { builtin?: b
         </span>
       </div>
       {profile.description && <div className="profile-desc">{profile.description}</div>}
+    </div>
+  );
+}
+
+
+// AgentModelPanel — the fleet model chain for one agent: ordered preference,
+// first entry preferred, later entries are failover targets. Three strikes per
+// model before the next one takes over (operator doctrine A). This panel never
+// touches chat: the composer's model is the conversation's model.
+const MODEL_PRESETS = [
+  { provider: "qoder", modelId: "DeepSeek-Flash", label: "Qoder · DeepSeek-Flash" },
+  { provider: "AI-VBV", modelId: "deepseek-v4.1-flash-1017", label: "AI-VBV · deepseek flash" },
+];
+
+function AgentModelPanel({ profile, onClose }: { profile: AgentProfile; onClose: () => void }) {
+  const [rows, setRows] = useState<string[]>([]);
+  const [setDefault, setSetDefault] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const config = await bridge.fleetModelsGet();
+        if (cancelled) return;
+        const own = config.agents?.[profile.id] ?? [];
+        const chain = own.length > 0 ? own : (config.defaultChain?.length ? config.defaultChain : (config.productDefaultChain ?? []));
+        setRows(chain.map((m) => `${m.provider}/${m.modelId}`));
+      } catch (e) {
+        if (!cancelled) setError(String(e));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.id]);
+
+  const setRow = (index: number, value: string) => setRows((prev) => prev.map((row, i) => (i === index ? value : row)));
+  const removeRow = (index: number) => setRows((prev) => prev.filter((_, i) => i !== index));
+  const moveRow = (index: number, delta: number) => setRows((prev) => {
+    const next = [...prev];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return prev;
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+  });
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const chain = rows
+        .map((row) => row.trim())
+        .filter(Boolean)
+        .map((row) => {
+          const cut = row.indexOf("/");
+          return cut === -1
+            ? { provider: row, modelId: "" }
+            : { provider: row.slice(0, cut).trim(), modelId: row.slice(cut + 1).trim() };
+        })
+        .filter((m) => m.provider && m.modelId);
+      if (chain.length === 0) {
+        setError("至少保留一级模型——空链会让任务无处运行");
+        return;
+      }
+      await bridge.fleetModelsSave(profile.id, chain, setDefault, profile.name);
+      onClose();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fleet-form-overlay" onClick={onClose}>
+      <div className="fleet-form" onClick={(e) => e.stopPropagation()}>
+        <div className="fleet-form-head">
+          <div className="fleet-form-title">多智能体模型配置——{profile.name}</div>
+          <div className="fleet-form-sub">
+            只作用于多智能体任务；聊天会话仍用输入框里选的模型
+          </div>
+        </div>
+
+        <div className="fleet-form-section">模型链</div>
+        <div className="fleet-form-label">
+          <span className="fleet-form-label-text">
+            优先级<span className="fleet-form-hint">上行优先；同一模型连续失败 3 次才切下一级</span>
+          </span>
+          {loading ? (
+            <div className="fleet-form-hint">读取配置…</div>
+          ) : (
+            <div className="model-chain-editor">
+              {rows.map((row, i) => (
+                <div className="model-chain-row" key={i}>
+                  <span className="model-chain-order fleet-mono" aria-hidden>{i + 1}</span>
+                  <input
+                    className="fleet-form-input fleet-mono model-chain-input"
+                    value={row}
+                    onChange={(e) => setRow(i, e.target.value)}
+                    placeholder="qoder/DeepSeek-Flash"
+                  />
+                  <button type="button" className="model-chain-remove" data-tip="上移" onClick={() => moveRow(i, -1)} disabled={i === 0}>
+                    <MIcon name="unfold_less" size={12} />
+                  </button>
+                  <button type="button" className="model-chain-remove" data-tip="下移" onClick={() => moveRow(i, 1)} disabled={i === rows.length - 1}>
+                    <MIcon name="unfold_more" size={12} />
+                  </button>
+                  <button type="button" className="model-chain-remove" data-tip="移除此级" onClick={() => removeRow(i)} disabled={rows.length <= 1}>
+                    <MIcon name="close" size={12} />
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="btn btn-ghost model-chain-add" onClick={() => setRows((prev) => [...prev, ""])}>
+                <MIcon name="add" size={13} /> 添加回退级
+              </button>
+              <div className="model-chain-presets">
+                {MODEL_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="model-chain-preset"
+                    onClick={() => setRows((prev) => [...prev, `${preset.provider}/${preset.modelId}`])}
+                  >
+                    + {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <label className="fleet-form-check">
+          <input type="checkbox" checked={setDefault} onChange={(e) => setSetDefault(e.target.checked)} />
+          <span>同时设为多智能体任务的默认链（未指定智能体的任务走它）</span>
+        </label>
+
+        {error && <div className="action-error">{error}</div>}
+        <div className="fleet-form-actions">
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>取消</button>
+          <button className="btn btn-primary" onClick={() => void save()} disabled={busy || loading}>
+            {busy ? "保存中…" : "保存配置"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

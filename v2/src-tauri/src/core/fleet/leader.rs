@@ -182,17 +182,34 @@ pub struct LeaderRuntime<'a> {
     model: &'a dyn LeaderModelPort,
     model_ref: Option<AgentModelRef>,
     heavy_model_ref: Option<AgentModelRef>,
+    /// Ordered failover chain — empty means "run the single configured slot".
+    chain: Vec<AgentModelRef>,
 }
 
 impl<'a> LeaderRuntime<'a> {
     pub fn new(model: &'a dyn LeaderModelPort, model_ref: Option<AgentModelRef>, heavy_model_ref: Option<AgentModelRef>) -> Self {
-        Self { model, model_ref, heavy_model_ref }
+        Self { model, model_ref, heavy_model_ref, chain: vec![] }
+    }
+
+    /// Operator-configured chain (index 0 preferred). When set it overrides the
+    /// light/heavy slot split — a chain is already an ordered preference, and
+    /// failover needs the whole list, not one slot.
+    pub fn with_chain(mut self, chain: Vec<AgentModelRef>) -> Self {
+        self.chain = chain;
+        self
     }
 
     /// A8 staged models: clarify is light work (questioning) on model_ref; plan/review/consult
     /// are heavy work (DAG reasoning / evidence verdicts) on heavy_model_ref (falling back to
     /// model_ref) — heavy work on a light model is a quality problem, light work on a heavy
-    /// model is a cost problem.
+    /// model is a cost problem. An operator chain supersedes both slots.
+    fn candidates(&self, heavy: bool) -> Vec<AgentModelRef> {
+        if !self.chain.is_empty() {
+            return self.chain.clone();
+        }
+        self.resolve_model(heavy).cloned().into_iter().collect()
+    }
+
     fn resolve_model(&self, heavy: bool) -> Option<&AgentModelRef> {
         if heavy {
             self.heavy_model_ref.as_ref().or(self.model_ref.as_ref())
@@ -200,6 +217,12 @@ impl<'a> LeaderRuntime<'a> {
             self.model_ref.as_ref()
         }
     }
+
+    /// Failover doctrine (operator choice A): a model gets three strikes before
+    /// the next chain entry takes over. One flaky timeout must not swap the
+    /// model mid-task — that changes style and burns the operator's trust — but
+    /// a dead provider must not wedge the whole task either.
+    const MODEL_STRIKES: u32 = 3;
 
     /// Protocol-error auto-retry: models occasionally emit bad JSON (truncation / trailing
     /// commas / mixed explanations) and that shouldn't bother the user — feed the parse error
@@ -213,21 +236,63 @@ impl<'a> LeaderRuntime<'a> {
         heavy: bool,
     ) -> Result<T, String> {
         let mut text = user_text.to_string();
-        let mut last_err: Option<LeaderProtocolError> = None;
-        for _attempt in 1..=3 {
-            let raw = self.model.complete(system_prompt, &text, self.resolve_model(heavy)).await?;
-            match parse(&raw) {
-                Ok(result) => return Ok(result),
-                Err(err) => {
-                    text = format!(
-                        "{user_text}\n\n【协议错误】你上一次的输出无法解析（{}）。严格只输出一个合法 JSON 对象：不要 markdown 围栏、不要解释文字、不要省略号、不要尾逗号。",
-                        err.message
-                    );
-                    last_err = Some(err);
+        let candidates = self.candidates(heavy);
+        if candidates.is_empty() {
+            let mut last_err: Option<LeaderProtocolError> = None;
+            for _attempt in 1..=Self::MODEL_STRIKES {
+                let raw = self.model.complete(system_prompt, &text, None).await?;
+                match parse(&raw) {
+                    Ok(result) => return Ok(result),
+                    Err(err) => {
+                        text = format!(
+                            "{user_text}\n\n【协议错误】你上一次的输出无法解析（{}）。严格只输出一个合法 JSON 对象：不要 markdown 围栏、不要解释文字、不要省略号、不要尾逗号。",
+                            err.message
+                        );
+                        last_err = Some(err);
+                    }
                 }
             }
+            return Err(last_err.map(|e| e.message).unwrap_or_else(|| "Leader 输出协议错误".into()));
         }
-        Err(last_err.map(|e| e.message).unwrap_or_else(|| "Leader 输出协议错误".into()))
+
+        let mut trail: Vec<String> = Vec::new();
+        let mut last_err: Option<String> = None;
+        for (index, candidate) in candidates.iter().enumerate() {
+            let label = format!("{}/{}", candidate.provider, candidate.model_id);
+            for _attempt in 1..=Self::MODEL_STRIKES {
+                match self.model.complete(system_prompt, &text, Some(candidate)).await {
+                    Ok(raw) => match parse(&raw) {
+                        Ok(result) => return Ok(result),
+                        Err(err) => {
+                            text = format!(
+                                "{user_text}\n\n【协议错误】你上一次的输出无法解析（{}）。严格只输出一个合法 JSON 对象：不要 markdown 围栏、不要解释文字、不要省略号、不要尾逗号。",
+                                err.message
+                            );
+                            last_err = Some(err.message);
+                        }
+                    },
+                    Err(err) => {
+                        // transport failure — a strike against this model, not a protocol retry
+                        eprintln!("[fleet] leader model {label} strike: {err}");
+                        last_err = Some(err);
+                    }
+                }
+            }
+            trail.push(label.clone());
+            if let Some(next) = candidates.get(index + 1) {
+                eprintln!(
+                    "[fleet] model failover: {label} failed {}x → {}/{}",
+                    Self::MODEL_STRIKES,
+                    next.provider,
+                    next.model_id
+                );
+            }
+        }
+        Err(format!(
+            "全部模型均失败（{}）：{}",
+            trail.join(" → "),
+            last_err.unwrap_or_else(|| "Leader 输出协议错误".into())
+        ))
     }
 
     /// clarify — questioning or ready understanding.

@@ -11106,3 +11106,61 @@ html[data-theme="light"] .forge-rail-roundel {
   height: 1px;
   background: var(--line-subtle);
 }
+
+/* fleet model chain — presets are a one-click door to the two providers the
+   operator actually runs; the chain itself stays free text so any provider in
+   models.json can be typed in without a directory IPC round-trip */
+.model-chain-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.model-chain-preset {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--fg-50);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.model-chain-preset:hover { color: var(--fg-100); border-color: var(--accent-line); }
+
+.fleet-form-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: var(--fs-meta);
+  color: var(--fg-70);
+  cursor: pointer;
+}
+.fleet-form-check input { margin-top: 2px; accent-color: var(--accent-strong); }
+
+/* task creation scope — the agent selector is the visible half of the model
+   chain decision, so the resolved chain is printed right next to it */
+.fleet-create-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.fleet-create-select {
+  padding: 5px var(--s2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--fg-100);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+}
+.fleet-create-chain {
+  font-size: var(--fs-micro);
+  color: var(--fg-30);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
