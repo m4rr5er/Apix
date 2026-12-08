@@ -19,6 +19,7 @@ import { UserBubble } from "../components/UserBubble";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ContextMenu, useContextMenuState } from "../components/ContextMenu";
 import { composerThinkingLevels } from "../components/settings/lib/thinkingLevels";
+import { getToolPhrase } from "./toolPhrase";
 
 let keyCounter = 0;
 const nextKey = () => ++keyCounter;
@@ -29,6 +30,8 @@ interface ForgeEntry {
   text: string;
   streaming?: boolean;
   toolRunning?: boolean;
+  toolName?: string;
+  toolObject?: string;
   ts?: string;
 }
 
@@ -382,7 +385,11 @@ export function NuwaForge({ nuwa, roster = [] }: { nuwa: AgentProfile | undefine
         }
       } else if (type === "tool_execution_start") {
         const toolName = (p.toolName as string) ?? "tool";
-        setEntries((prev) => [...prev, { key: nextKey(), role: "tool", text: toolName, toolRunning: true }]);
+        // verb + object phrasing, same contract as the detail page: "执行 bash"
+        // tells the operator nothing — "执行 python fix.py" is the work narrative
+        const args = (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>;
+        const phrase = getToolPhrase(toolName, args);
+        setEntries((prev) => [...prev, { key: nextKey(), role: "tool", text: phrase.verb, toolObject: phrase.object, toolName, toolRunning: true }]);
       } else if (type === "tool_execution_end") {
         setEntries((prev) => {
           const copy = [...prev];
@@ -618,8 +625,9 @@ export function NuwaForge({ nuwa, roster = [] }: { nuwa: AgentProfile | undefine
               />
             </div>
           ) : entry.role === "tool" ? (
-            <div key={entry.key} className={`forge-tool-line${entry.toolRunning ? " is-running" : ""}`}>
+            <div key={entry.key} className={`forge-tool-line${entry.toolRunning ? " is-running" : ""}`} data-tip={entry.toolName}>
               <MIcon name="settings" size={11} /> {entry.text}
+              {entry.toolObject && <span className="forge-tool-object">{entry.toolObject}</span>}
               {entry.toolRunning ? "…" : ""}
             </div>
           ) : entry.role === "error" ? (

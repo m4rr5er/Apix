@@ -5105,6 +5105,19 @@ html[data-theme="light"] .forge-welcome-glyph {
   padding-left: var(--s1);
 }
 .forge-tool-line.is-running { color: var(--fg-70); }
+.forge-tool-object {
+  font-family: var(--font-mono, monospace);
+  font-size: calc(var(--font-size-micro) - 1px);
+  color: var(--fg-50);
+  background: color-mix(in srgb, var(--fg-100) 6%, transparent);
+  border-radius: 4px;
+  padding: 0 5px;
+  max-width: 46ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forge-tool-line.is-running .forge-tool-object { color: var(--fg-70); }
 .forge-composer {
   flex-shrink: 0;
   padding: 0 var(--s4) var(--s3);
@@ -6424,6 +6437,11 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* the base .composer-ctl caps at max-width: 180px for the tight bottom-row
+     controls — but the floating workspace chip carries a folder identity of
+     arbitrary length, and the label inside does not shrink (flex-shrink: 0),
+     so the cap made the text spill visibly outside the pill. size to content */
+  max-width: none;
   color: var(--fg-70);
   font-size: var(--fs-caption);
   padding: 5px 10px;
@@ -6440,6 +6458,13 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 .composer-above .ws-chip:hover {
   color: var(--fg-100);
   background: color-mix(in srgb, var(--fg-100) 6%, transparent);
+}
+/* the workspace chip floats alone above the draft composer with the whole
+   viewport around it — clipping the folder name at the shared 260px control
+   cap made the pill shorter than the identity it carries. size to content,
+   bounded only by the viewport so absurd paths still degenerate gracefully */
+.composer-above .ws-chip .composer-ctl-label {
+  max-width: min(60vw, 560px);
 }
 .composer-above .ws-menu { min-width: 280px; max-width: 420px; }
 
