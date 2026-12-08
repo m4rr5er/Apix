@@ -125,6 +125,7 @@ export function SessionDetailPage() {
   const [arsenalSkills, setArsenalSkills] = useState<{ name: string; description?: string }[]>([]);
   const [agentList, setAgentList] = useState<AgentProfile[]>([]);
   const [activeAgentId, setActiveAgentId] = useState<string>(() => localStorage.getItem("apix.agent") ?? "");
+  const [agentRespawning, setAgentRespawning] = useState(false);
   // quick phrases — operator-authored snippets inserted at the caret
   const [phrases, setPhrases] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("apix.phrases") ?? "[]"); } catch { return []; }
@@ -1119,12 +1120,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     setOpenMenu(null);
     if (spawnedRef.current && !working) {
       spawnedRef.current = false;
+      // the respawn takes seconds — the chip pulses while the persona is in
+      // flight, so the pick never reads as a dead click (visibility of status)
+      setAgentRespawning(true);
       void (async () => {
         try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
         try {
           await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
           spawnedRef.current = true;
         } catch { /* degraded: the next natural respawn carries the binding */ }
+        setAgentRespawning(false);
       })();
     }
   };
@@ -2527,9 +2532,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             {session && sessionAgentBindings.get(session.id) && (
               <div className="composer-picker">
                 <button
-                  className="composer-ctl composer-agent-chip"
+                  className={"composer-ctl composer-agent-chip" + (agentRespawning ? " is-respawning" : "")}
                   aria-expanded={openMenu === "agent"}
-                  data-tip={`当前身份：${sessionAgentBindings.get(session.id)?.name}——点击更换或解除`}
+                  data-tip={agentRespawning ? "正在注入身份——人格随会话运行时重建，几秒钟" : `当前身份：${sessionAgentBindings.get(session.id)?.name}——点击更换或解除`}
                   onClick={() => setOpenMenu(openMenu === "agent" ? null : "agent")}
                 >
                   <span className="composer-agent-chip-icon">{sessionAgentBindings.get(session.id)?.icon}</span>

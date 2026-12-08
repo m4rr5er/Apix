@@ -4973,6 +4973,16 @@ html[data-theme="light"] .theme-switch-thumb {
   font-size: 14px;
   line-height: 1;
 }
+/* respawn in flight — a slow breath on opacity, compositor-only, information-
+   bearing (state transition), inside the 150-300ms-per-beat discipline at
+   1.6s per cycle so it reads as waiting, not as decoration */
+.composer-agent-chip.is-respawning {
+  animation: agent-chip-breathe 1.6s ease-in-out infinite;
+}
+@keyframes agent-chip-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 /* the bottom row is genuine real estate, unlike the floating ws-chip: the
    name caps with an ellipsis, the tooltip carries it whole */
 .composer-agent-chip .composer-ctl-label {
