@@ -35,7 +35,7 @@ import {
   type PageId,
   propagateSessionRenameAtom,
 } from "../atoms";
-import { bridge, type FleetTask, type Project, type ScannedSession } from "../bridge";
+import { bridge, onFleetChanged, type FleetTask, type Project, type ScannedSession } from "../bridge";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -376,37 +376,44 @@ function TeamsList() {
   const setFleetOpenTask = useSetAtom(fleetOpenTaskIdAtom);
   const [tasks, setTasks] = useState<FleetTask[]>([]);
   const [teams, setTeams] = useState<TeamInfo[]>([]);
+  const [agents, setAgents] = useState<{ id: string; role: string }[]>([]);
   const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [teamList, perProject] = await Promise.all([
-          invoke<TeamInfo[]>("fleet_list_teams"),
-          Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [] as FleetTask[]))),
-        ]);
-        if (cancelled) return;
-        setTeams(teamList);
-        setTasks(perProject.flat().sort((a, b) => b.updatedAt - a.updatedAt));
-        setLoaded(true);
-      } catch {
-        if (!cancelled) setLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const reload = useCallback(async () => {
+    try {
+      const [teamList, agentList, perProject] = await Promise.all([
+        invoke<TeamInfo[]>("fleet_list_teams"),
+        invoke<{ id: string; role: string }[]>("fleet_list_agents").catch(() => []),
+        Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [] as FleetTask[]))),
+      ]);
+      setTeams(teamList);
+      setAgents(agentList.map((a) => ({ id: a.id, role: a.role })));
+      setTasks(perProject.flat().sort((a, b) => b.updatedAt - a.updatedAt));
+    } finally {
+      setLoaded(true);
+    }
   }, [projects]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // fleet mutations are pushed, not polled — a task must appear in 团队 the
+  // moment it is created, and its status dot must follow every transition
+  useEffect(() => onFleetChanged(() => void reload()), [reload]);
 
   // team attribution: a task's agent_ids constraint matched against team role
   // sets (exact match); unconstrained tasks fall to the free-formations group
   const groups = useMemo(() => {
     const byTeam = new Map<string, FleetTask[]>();
     const free: FleetTask[] = [];
+    const roleOf = new Map(agents.map((a) => [a.id, a.role]));
     for (const t of tasks) {
       const ids = t.agentIds ?? [];
-      const team = ids.length > 0 ? teams.find((tm) => tm.roles.length === ids.length && tm.roles.every((r) => ids.includes(r))) : undefined;
+      // tasks are scoped by agent id; teams are scoped by role — translate
+      // before matching, otherwise every task falls into 未分组
+      const roles = ids.map((id) => roleOf.get(id)).filter((r): r is string => Boolean(r));
+      const team = roles.length > 0 ? teams.find((tm) => tm.roles.length === roles.length && tm.roles.every((r) => roles.includes(r))) : undefined;
       if (team) {
         const list = byTeam.get(team.id) ?? [];
         list.push(t);

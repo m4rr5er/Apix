@@ -71,7 +71,11 @@ export function RosterPage() {
     // 女娲 writes the archive mid-conversation — the backend watcher fires and
     // the roster refreshes within a breath, exactly as her contract promises.
     const unlisten = listen("agents://changed", () => void load());
+    // 女娲 writes the archive straight to disk from a pi session — no IPC, so no
+    // event ever fires. A quiet poll keeps the roster honest without a watcher.
+    const timer = window.setInterval(() => void load(), 4000);
     return () => {
+      window.clearInterval(timer);
       void unlisten.then((f) => f());
     };
   }, [load]);

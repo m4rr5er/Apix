@@ -114,7 +114,7 @@ fn ensure_security_policy(user_data_dir: &Path) {
     }
 }
 
-pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
+pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>, String> {
     ensure_security_policy(&user_data_dir);
     let mut projects = ProjectStore::new(&user_data_dir);
     projects.load()?;
@@ -183,8 +183,9 @@ pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
 
     // Background driver: worker-done settlement + consult queue drainage.
     let fleet_for_driver = Arc::clone(&state.fleet);
+    let app_for_driver = app.clone();
     tokio::spawn(async move {
-        worker_done_loop(fleet_for_driver, worker_done_rx).await;
+        worker_done_loop(fleet_for_driver, worker_done_rx, app_for_driver).await;
     });
 
     Ok(state)
@@ -192,11 +193,14 @@ pub fn assemble(user_data_dir: PathBuf) -> Result<Arc<AppState>, String> {
 
 /// Consume worker terminal events → settlement. Every settled worker can flip task state,
 /// so each one is followed by a consult-queue drain (rework cascades may unblock checks).
-async fn worker_done_loop(fleet: Arc<FleetService>, mut rx: mpsc::UnboundedReceiver<WorkerDoneEvent>) {
+async fn worker_done_loop(fleet: Arc<FleetService>, mut rx: mpsc::UnboundedReceiver<WorkerDoneEvent>, app: AppHandle) {
     while let Some(done) = rx.recv().await {
         let usage = done.usage;
         let _ = fleet.handle_worker_done(&done.subtask_id, done.ok, &done.summary, usage).await;
         let _ = fleet.drive_consults().await;
+        // background settlements are the one fleet mutation the UI cannot see
+        // through its own calls — push it so the 团队 list and war room follow
+        let _ = app.emit("fleet://changed", ());
     }
 }
 

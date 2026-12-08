@@ -126,8 +126,9 @@ pub fn run() {
             // spawned tasks live on in tauri's long-lived runtime threads.
             let handle = app.handle().clone();
             let state = tauri::async_runtime::block_on(async move {
-                let state = ipc::assemble(user_data)?;
-                ipc::start_event_bridge(handle, std::sync::Arc::clone(&state));
+                let bridge_handle = handle.clone();
+                let state = ipc::assemble(user_data, handle)?;
+                ipc::start_event_bridge(bridge_handle, std::sync::Arc::clone(&state));
                 Ok::<std::sync::Arc<ipc::AppState>, String>(state)
             })?;
             app.manage(state);

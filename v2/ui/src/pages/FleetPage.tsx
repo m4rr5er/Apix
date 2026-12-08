@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtomValue } from "jotai";
 import { activeProjectIdAtom, fleetOpenTaskIdAtom, projectsAtom } from "../atoms";
-import { bridge, type FleetEvent, type FleetSubtask, type FleetTask, onFleetChanged } from "../bridge";
+import { bridge, notifyFleetChanged, type FleetEvent, type FleetSubtask, type FleetTask, onFleetChanged } from "../bridge";
 import { FlowEdges } from "./FlowEdges";
 
 export function FleetPage() {
@@ -225,10 +225,21 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
 import { invoke } from "@tauri-apps/api/core";
 
 const fleetDrive = {
-  stepClarify: (taskId: string) => invoke<string>("fleet_step_clarify", { taskId }),
-  answerClarify: (taskId: string, text: string) => invoke<void>("fleet_answer_clarify", { taskId, text }),
+  stepClarify: async (taskId: string) => {
+    const out = await invoke<string>("fleet_step_clarify", { taskId });
+    notifyFleetChanged();
+    return out;
+  },
+  answerClarify: async (taskId: string, text: string) => {
+    await invoke<void>("fleet_answer_clarify", { taskId, text });
+    notifyFleetChanged();
+  },
   stepPlan: (taskId: string) => invoke<void>("fleet_step_plan", { taskId }),
-  approvePlan: (taskId: string) => invoke<FleetTask>("fleet_approve_plan", { taskId }),
+  approvePlan: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_approve_plan", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
   rejectPlan: (taskId: string, reason: string) => invoke<FleetTask>("fleet_reject_plan", { taskId, reason }),
   pauseTask: (taskId: string) => invoke<FleetTask>("fleet_pause_task", { taskId }),
   resumeTask: (taskId: string) => invoke<FleetTask>("fleet_resume_task", { taskId }),

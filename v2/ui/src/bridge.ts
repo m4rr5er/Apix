@@ -401,8 +401,11 @@ sessionsReadHistory: (path: string, max?: number) =>
 
   fleetListTasks: (projectId: string) => invoke<FleetTask[]>("fleet_list_tasks", { projectId }),
   fleetGetTask: (taskId: string) => invoke<FleetTask | null>("fleet_get_task", { taskId }),
-  fleetCreateTask: (projectId: string, title: string, intakeText: string, agentIds?: string[]) =>
-    invoke<FleetTask>("fleet_create_task", { projectId, title, intakeText: intakeText, agentIds: agentIds ?? null }),
+  fleetCreateTask: async (projectId: string, title: string, intakeText: string, agentIds?: string[]) => {
+    const task = await invoke<FleetTask>("fleet_create_task", { projectId, title, intakeText: intakeText, agentIds: agentIds ?? null });
+    notifyFleetChanged();
+    return task;
+  },
   fleetModelsGet: () => invoke<FleetModelsConfig>("fleet_models_get"),
   fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>
     invoke<FleetModelsConfig>("fleet_models_save", { agentId, agentName: agentName ?? null, chain, setDefault: setDefault ?? false }),
@@ -420,9 +423,21 @@ sessionsReadHistory: (path: string, max?: number) =>
   arsenalScan: () => invoke<ArsenalScan>("arsenal_scan"),
   usageScan: (windowDays?: number, force?: boolean) => invoke<UsageReport>("usage_scan", { windowDays: windowDays ?? null, force: force ?? null }),
   fleetListEvents: (taskId: string) => invoke<FleetEvent[]>("fleet_list_events", { taskId }),
-  fleetCancelTask: (taskId: string) => invoke<FleetTask>("fleet_cancel_task", { taskId }),
-  fleetPauseTask: (taskId: string) => invoke<FleetTask>("fleet_pause_task", { taskId }),
-  fleetResumeTask: (taskId: string) => invoke<FleetTask>("fleet_resume_task", { taskId }),
+  fleetCancelTask: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_cancel_task", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
+  fleetPauseTask: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_pause_task", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
+  fleetResumeTask: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_resume_task", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
   fleetListAgents: () => invoke<{ role: string; name: string }[]>("fleet_list_agents"),
 
   piSpawnSession: (sessionId: string, cwd: string, sessionFile?: string, model?: string, systemPrompt?: string, thinkingLevel?: string) =>
@@ -489,9 +504,21 @@ export function onPiHostEvent(handler: (event: PiHostEvent) => void): () => void
   };
 }
 
+// Fleet change bus. Two sources feed it: the backend's `fleet://changed`
+// (background worker settlements) and every mutation issued from this client
+// (create/approve/pause…). Without the local half the UI would only refresh on
+// the next app restart — Tauri events never fire for in-process calls.
+const fleetChangeHandlers = new Set<() => void>();
+
+export function notifyFleetChanged(): void {
+  for (const handler of fleetChangeHandlers) handler();
+}
+
 export function onFleetChanged(handler: () => void): () => void {
+  fleetChangeHandlers.add(handler);
   const unlisten = listen("fleet://changed", () => handler());
   return () => {
+    fleetChangeHandlers.delete(handler);
     void unlisten.then((f) => f());
   };
 }
