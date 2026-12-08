@@ -211,6 +211,9 @@ export function RosterPage() {
         </div>
       )}
 
+      {modelConfigFor && (
+        <AgentModelPanel profile={modelConfigFor} onClose={() => setModelConfigFor(null)} />
+      )}
       {editingTeam !== null && (
         <TeamForm
           initial={editingTeam}
