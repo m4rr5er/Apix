@@ -744,6 +744,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (!sessionId) return;
     let active = true;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    // monotonic pi-event counter — any session event (continuation rows, tool
+    // calls, retries) bumps it, so a settle probe armed earlier can tell true
+    // silence from a gap inside an ongoing run.
+    let piEventSeq = 0;
     // longtask probe: direct evidence of main-thread saturation during a turn.
     // if rows go missing while this stays silent, rendering is exonerated and
     // the pipe is the suspect; if it screams, the inverse.
@@ -817,12 +821,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         telMark(line);
       }
     }, 1000);
-    const finishRun = (aborted: boolean) => {
+    const finishRun = (aborted: boolean, source: "settled" | "idle-probe") => {
       clearTimeout(idleTimer);
       const run = liveRun.current;
       if (!run) return;
       flushPendingAssistant();
-      telMark(`settle-fired longtasks=${telemetry.current?.longtasks ?? -1} maxTaskMs=${telemetry.current?.maxTask ?? -1}`);
+      telMark(`settle-fired src=${source} longtasks=${telemetry.current?.longtasks ?? -1} maxTaskMs=${telemetry.current?.maxTask ?? -1}`);
       telFlush();
       telemetry.current = null;
       const last = run.lastAssistant;
@@ -852,15 +856,29 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     };
     const checkMissingSettlement = (run: LiveRun, willRetry: boolean) => {
       clearTimeout(idleTimer);
+      // pi announced an in-flight retry after this agent_end — the run is
+      // provably not finished, and a momentary idle probe between attempts
+      // would settle falsely. Never settle on willRetry; the retry's events
+      // or a later agent_end re-arms the probe.
+      if (willRetry) return;
       const last = run.lastAssistant;
+      const seqAtArm = piEventSeq;
       idleTimer = setTimeout(() => {
         // Older or interrupted event streams may omit agent_settled. Never
-        // infer completion from silence; ask the SDK whether it is idle.
+        // infer completion from silence alone; ask the SDK whether it is idle,
+        // and require the silence to have persisted through the probe — pi can
+        // look momentarily idle in the gap before a compaction/retry/extension
+        // continuation, and any event in the window proves the run lives on.
         void bridge.piGetState(sessionId).then((state) => {
           if (!active || liveRun.current !== run || run.lastAssistant !== last) return;
-          if (state.isIdle ?? (!willRetry && state.isStreaming === false && state.isCompacting !== true)) finishRun(false);
+          if (piEventSeq !== seqAtArm) {
+            telMark("idle-probe-voided");
+            return;
+          }
+          if (state.isIdle ?? (state.isStreaming === false && state.isCompacting !== true)) finishRun(false, "idle-probe");
+          else telMark(`idle-probe-busy streaming=${String(state.isStreaming)} compacting=${String(state.isCompacting)}`);
         }).catch(() => {});
-      }, 5000);
+      }, 8000);
     };
     const unsubscribe = onPiHostEvent((event) => {
       const p = event.payload;
@@ -888,9 +906,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         }
         return;
       }
+      // every lifecycle event is proof the run is alive — invalidate any
+      // pending settle probe, whether it is a continuation after agent_end or
+      // ordinary mid-turn traffic.
+      piEventSeq += 1;
+      clearTimeout(idleTimer);
       if (type === "agent_start" || type === "turn_start") {
         telMark(type);
-        clearTimeout(idleTimer);
         beginRun().rows = undefined;
       } else if (type === "message_start" || type === "message_update" || type === "message_end" || type === "turn_end" || type === "agent_end") {
         const message = type === "agent_end" ? terminalAssistant(p) : assistantMessage(p);
@@ -934,7 +956,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       } else if (type === "agent_settled") {
         // agent_end can be followed by compaction, retries, or extension-driven
         // continuations. Only this boundary completes the whole SDK run.
-        finishRun(p.aborted === true);
+        finishRun(p.aborted === true, "settled");
       }
     });
     return () => {
