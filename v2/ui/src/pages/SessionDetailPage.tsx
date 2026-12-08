@@ -23,7 +23,7 @@ import { FileDrawer } from "./FileDrawer";
 import { FileChip, linkAsFilePath, textAsFilePath, fileBaseName, fileChipMenuItems } from "../components/FileChip";
 import { MermaidBlock, MermaidStreamingContext } from "../components/MermaidBlock";
 import { DiagramBlock } from "../components/DiagramBlock";
-import { applyAssistantFrame, applyToolFrame, assistantMessage, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
+import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
 import { toolIcon, skillIcon } from "./toolIcons";
@@ -918,6 +918,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         const message = type === "agent_end" ? terminalAssistant(p) : assistantMessage(p);
         if (!message) {
           telMark(type + ":skip-nonassistant");
+          // end frames without a message payload still mark the round-trip
+          // boundary — streaming rows of this message are definitionally done,
+          // payload or no payload.
+          if ((type === "turn_end" || type === "agent_end") && liveRun.current) {
+            const boundaryNow = Date.now();
+            const fk = liveRun.current.firstKey;
+            flushPendingAssistant();
+            setEntries((prev) => finalizeStreamingRows(prev, fk, boundaryNow));
+          }
           if (type === "agent_end" && liveRun.current) checkMissingSettlement(liveRun.current, p.willRetry === true);
           return;
         }
@@ -945,7 +954,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           }
         } else {
           flushPendingAssistant();
-          setEntries((prev) => applyAssistantFrame(prev, rows, frame, now));
+          setEntries((prev) => {
+            const applied = applyAssistantFrame(prev, rows, frame, now);
+            // belt and braces at round-trip boundaries: even if the end frame's
+            // snapshot misses the rows (key reset races, partial payloads), no
+            // frame of this message can arrive after the boundary — streaming
+            // is over by definition.
+            return ended ? finalizeStreamingRows(applied, run.firstKey, now) : applied;
+          });
         }
       } else if (type === "tool_execution_start" || type === "tool_execution_update" || type === "tool_execution_end") {
         telMark(type);

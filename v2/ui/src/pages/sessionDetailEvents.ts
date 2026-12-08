@@ -156,6 +156,32 @@ export function terminalAssistant(event: SessionEvent): Record<string, unknown> 
   return undefined;
 }
 
+/** At a round-trip boundary the assistant message is definitionally complete:
+    no more frames for it can arrive after turn_end/agent_end. End frames that
+    carry no message payload are otherwise dropped upstream, which used to leave
+    thinking rows frozen in their streaming state for the rest of a long turn.
+    Finalize any streaming row of this run regardless of payload presence. */
+export function finalizeStreamingRows(entries: TimelineEntry[], firstKey: number, now: number): TimelineEntry[] {
+  let touched = false;
+  const next = entries.flatMap((entry) => {
+    if (entry.key < firstKey) return [entry];
+    if (entry.role === "thinking" && entry.streaming) {
+      touched = true;
+      // empty placeholders never gathered real content — cull them the same
+      // way settle does, or long turns would litter vacuous "思考了 0s" rows.
+      if (!entry.text.trim()) return [];
+      const thinkMs = (entry.thinkMs ?? 0) + (entry.thinkStartMs !== undefined ? now - entry.thinkStartMs : 0);
+      return [{ ...entry, streaming: false, thinkMs, thinkStartMs: undefined }];
+    }
+    if (entry.streaming) {
+      touched = true;
+      return [{ ...entry, streaming: false }];
+    }
+    return [entry];
+  });
+  return touched ? next : entries;
+}
+
 /** Settle only rows belonging to this run; a tool-only turn must not re-stamp an older reply. */
 export function settleTimelineRun(entries: TimelineEntry[], firstKey: number, now: number, meta?: TimelineEntry["meta"]): TimelineEntry[] {
   const finalIndex = meta ? lastIndex(entries, (row) => row.key >= firstKey && row.role === "assistant") : -1;
