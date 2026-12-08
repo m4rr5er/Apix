@@ -28,7 +28,7 @@ import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
 import { toolIcon, skillIcon } from "./toolIcons";
 import { NewChatBackdrop } from "../components/backdrops";
-import { ContextMenu, useContextMenuState } from "../components/ContextMenu";
+import { ContextMenu, useContextMenuState, anyContextMenuOpen } from "../components/ContextMenu";
 import apixWhitePng from "../assets/apix-white.png";
 import apixBluePng from "../assets/apix-blue.png";
 import type { RailTurn } from "../components/SessionRail";
@@ -584,6 +584,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
   const scrollToEndIfPinned = useCallback(() => {
+    // an open context menu outranks pinning: the stream's programmatic scrolls
+    // would otherwise instantly dismiss it (ctx-menu closes on any scroll),
+    // and yanking the view is wrong while the operator is mid-interaction.
+    if (anyContextMenuOpen()) return;
     if (pinnedRef.current) timelineEndRef.current?.scrollIntoView({ block: "end" });
   }, []);
 
@@ -748,6 +752,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (!sessionId) return;
     let active = true;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    // pi segments long tasks into consecutive SDK runs — each agent_settled is
+    // protocol-legitimate, yet work continues in a fresh run moments later.
+    // settlement therefore waits out a continuation window: any new run event
+    // inside it cancels the fold/stamp entirely and the logical turn proceeds.
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
     // monotonic pi-event counter — any session event (continuation rows, tool
     // calls, retries) bumps it, so a settle probe armed earlier can tell true
     // silence from a gap inside an ongoing run.
@@ -827,6 +836,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }, 1000);
     const finishRun = (aborted: boolean, source: "settled" | "idle-probe") => {
       clearTimeout(idleTimer);
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
       const run = liveRun.current;
       if (!run) return;
       flushPendingAssistant();
@@ -920,6 +931,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       // ordinary mid-turn traffic.
       piEventSeq += 1;
       clearTimeout(idleTimer);
+      if (settleTimer !== undefined) {
+        // continuation confirmed — the settled run was only a segment.
+        clearTimeout(settleTimer);
+        settleTimer = undefined;
+        telMark("settle-continuation");
+      }
       if (type === "agent_start" || type === "turn_start") {
         telMark(type);
         beginRun().rows = undefined;
@@ -980,14 +997,29 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         setEntries((prev) => applyToolFrame(prev, key, p, now));
       } else if (type === "agent_settled") {
         // agent_end can be followed by compaction, retries, or extension-driven
-        // continuations. Only this boundary completes the whole SDK run.
-        finishRun(p.aborted === true, "settled");
+        // continuations — and pi segments long tasks into consecutive runs, so
+        // even this boundary is not proof the logical turn is over. aborted
+        // turns never continue and settle at once; anything else waits out the
+        // continuation window — a fresh run inside it cancels the settlement.
+        if (p.aborted === true) {
+          finishRun(true, "settled");
+        } else {
+          telMark("settle-deferred");
+          clearTimeout(settleTimer);
+          const run = liveRun.current;
+          settleTimer = setTimeout(() => {
+            settleTimer = undefined;
+            if (!active || liveRun.current !== run) return;
+            finishRun(false, "settled");
+          }, 2000);
+        }
       }
     });
     return () => {
       active = false;
       armSettleProbeRef.current = null;
       clearTimeout(idleTimer);
+      clearTimeout(settleTimer);
       window.clearInterval(telTimer);
       window.clearInterval(domProbeTimer);
       telFlush();

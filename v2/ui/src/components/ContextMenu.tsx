@@ -30,9 +30,25 @@ interface Props {
 
 const MENU_WIDTH = 188;
 
+// open-menu counter for scroll-pinned surfaces: a live timeline keeps
+// auto-scrolling during streaming, and those programmatic scrolls must not
+// dismiss a menu the operator is actively using. pinning pauses instead —
+// user-initiated scrolls still close the menu through the listener below.
+let openMenus = 0;
+export function anyContextMenuOpen(): boolean {
+  return openMenus > 0;
+}
+
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    openMenus += 1;
+    return () => {
+      openMenus -= 1;
+    };
+  }, []);
 
   // viewport clamping — measure after first paint, then pin. menus open
   // downward-right of the cursor unless that would clip, flipping as needed

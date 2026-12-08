@@ -331,6 +331,17 @@ function resurrectIfArchived(project: { id: string; archived?: boolean }, set: a
   void bridge.projectsSetArchived(project.id, false).catch(() => {});
 }
 
+/// Archived workspaces are invisible, so the operator can never deliberately
+/// target one — the resurrection above only ever fired through the automatic
+/// fallback chain, which made archived workspaces spring back to life on
+/// every draft-home render. Redirect instead: drafts land in the first living
+/// workspace, and resurrection survives only for the edge case where every
+/// workspace is archived.
+function redirectIfArchived<T extends { id: string; archived?: boolean }>(project: T | undefined, projects: T[]): T | undefined {
+  if (!project?.archived) return project;
+  return projects.find((p) => !p.archived) ?? project;
+}
+
 export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
   set(autoHomeSuppressedAtom, false);
   // dedupe: an existing virtual draft IS the new-session surface — reuse it
@@ -346,10 +357,12 @@ export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
   const projects = get(projectsAtom);
   const activeProjectId = get(activeProjectIdAtom);
   const settings = get(settingsAtom);
-  const project =
+  const project = redirectIfArchived(
     projects.find((p) => p.id === activeProjectId) ??
-    projects.find((p) => p.id === (settings?.default_workspace_id ?? "builtin-chat")) ??
-    projects[0];
+      projects.find((p) => p.id === (settings?.default_workspace_id ?? "builtin-chat")) ??
+      projects[0],
+    projects,
+  );
   if (!project) return;
   resurrectIfArchived(project, set);
   set(createDraftSessionAtom, project.path);
@@ -444,11 +457,13 @@ export const useAgentSessionAtom = atom(null, (get, set, profile: { id: string; 
   const projects = get(projectsAtom);
   const active = get(activeProjectIdAtom);
   const settings = get(settingsAtom);
-  const project =
+  const project = redirectIfArchived(
     projects.find((p) => p.id === active) ??
-    projects.find((p) => p.id === settings?.default_workspace_id) ??
-    projects.find((p) => p.id === "builtin-chat") ??
-    projects[0];
+      projects.find((p) => p.id === settings?.default_workspace_id) ??
+      projects.find((p) => p.id === "builtin-chat") ??
+      projects[0],
+    projects,
+  );
   const draft: ScannedSession = {
     id: crypto.randomUUID(),
     path: "",
