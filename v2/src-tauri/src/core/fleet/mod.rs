@@ -8,6 +8,7 @@ pub mod models;
 pub mod leader_prompt;
 pub mod orchestrator;
 pub mod pihost_worker;
+pub mod policy;
 pub mod plan;
 pub mod review_evidence;
 pub mod service;

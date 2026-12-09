@@ -124,6 +124,8 @@ pub struct FleetService {
     consult_rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<ConsultRequest>>,
     /// Live fleet model config (per-agent chains + task default) — see core/fleet/models.
     models: Arc<std::sync::Mutex<super::models::FleetModels>>,
+    /// Live guardrails (concurrency caps, worker security level, delivery gate).
+    runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
 }
 
 impl FleetService {
@@ -133,6 +135,7 @@ impl FleetService {
         leader_port: Option<Arc<dyn LeaderModelPort>>,
         consult_rx: mpsc::UnboundedReceiver<ConsultRequest>,
         models: Arc<std::sync::Mutex<super::models::FleetModels>>,
+        runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
     ) -> Self {
         Self {
             store,
@@ -143,7 +146,14 @@ impl FleetService {
             heavy_model_ref: None,
             consult_rx: tokio::sync::Mutex::new(consult_rx),
             models,
+            runtime,
         }
+    }
+
+    /// Snapshot of the guardrails — read at dispatch time so a settings save
+    /// applies to the next tick without a restart.
+    pub fn runtime_settings(&self) -> crate::core::settings::FleetRuntimeSettings {
+        self.runtime.lock().map(|r| r.clone()).unwrap_or_default()
     }
 
     pub fn set_leader_config(&mut self, persona: Option<String>, model_ref: Option<AgentModelRef>, heavy_model_ref: Option<AgentModelRef>) {
@@ -153,7 +163,17 @@ impl FleetService {
     }
 
     fn orchestrator(&self) -> FleetOrchestrator<'_> {
-        FleetOrchestrator::new(&self.store, self.effects.as_ref(), OrchestratorOptions::default())
+        let runtime = self.runtime_settings();
+        let opts = OrchestratorOptions {
+            concurrency_per_task: None,
+            default_concurrency: runtime.concurrency_default.max(1),
+            global_worker_cap: runtime
+                .max_concurrent_tasks
+                .max(1)
+                .saturating_mul(runtime.concurrency_default.max(1)),
+            ..OrchestratorOptions::default()
+        };
+        FleetOrchestrator::new(&self.store, self.effects.as_ref(), opts)
     }
 
     /// The leader runs on the task's resolved chain: agent scope first, then the
@@ -558,6 +578,7 @@ mod tests {
         let store = Arc::new(FleetStore::open_memory().unwrap());
         let (consult_tx, consult_rx) = mpsc::unbounded_channel();
         let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
+        let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
             worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
@@ -568,7 +589,7 @@ mod tests {
             clarify_responses: Mutex::new(vec![]),
             plan_responses: Mutex::new(vec![]),
             review_responses: Mutex::new(vec![]),
-        })), consult_rx, Arc::clone(&models)));
+        })), consult_rx, Arc::clone(&models), Arc::clone(&runtime)));
         (store, service)
     }
 
@@ -589,6 +610,7 @@ mod tests {
         let store = Arc::new(FleetStore::open_memory().unwrap());
         let (consult_tx, consult_rx) = mpsc::unbounded_channel();
         let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
+        let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
             worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
@@ -600,7 +622,7 @@ mod tests {
             plan_responses: Mutex::new(vec![]),
             review_responses: Mutex::new(vec![]),
         };
-        let service = FleetService::new(store.clone(), effects, Some(Arc::new(leader)), consult_rx, Arc::clone(&models));
+        let service = FleetService::new(store.clone(), effects, Some(Arc::new(leader)), consult_rx, Arc::clone(&models), Arc::clone(&runtime));
         let task = service.create_task("p1", "t", "intake", None).unwrap();
         service.answer_clarify(&task.id, "爬站").await.unwrap();
         let updated = service.get_task(&task.id).unwrap().unwrap();

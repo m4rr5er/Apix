@@ -41,6 +41,8 @@ pub struct AppState {
     /// Live fleet model config (per-agent chains + task default). Shared with
     /// FleetService so a save applies to the next dispatch without a restart.
     pub fleet_models: Arc<std::sync::Mutex<crate::core::fleet::models::FleetModels>>,
+    /// Live fleet guardrails (concurrency caps, worker security level, gates).
+    pub fleet_runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
 }
 
 impl AppState {
@@ -116,6 +118,13 @@ fn ensure_security_policy(user_data_dir: &Path) {
 
 pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>, String> {
     ensure_security_policy(&user_data_dir);
+    // The worker level must exist before any worker session is pinned to it.
+    if let Err(e) = crate::core::fleet::policy::ensure_worker_level(&user_data_dir) {
+        eprintln!("fleet worker level setup failed: {e}");
+    }
+    let fleet_runtime = Arc::new(std::sync::Mutex::new(
+        crate::core::settings::SettingsStore::load(user_data_dir.clone()).settings.fleet,
+    ));
     let mut projects = ProjectStore::new(&user_data_dir);
     projects.load()?;
 
@@ -139,7 +148,12 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     let (consult_tx, consult_rx) = mpsc::unbounded_channel();
     let (worker_done_tx, worker_done_rx) = mpsc::unbounded_channel::<WorkerDoneEvent>();
     let worker_surface: Arc<dyn crate::core::fleet::service::WorkerSurface> = match &pihost {
-        Some(host) => PihostWorkerSurface::start(Arc::clone(host), worker_done_tx),
+        Some(host) => PihostWorkerSurface::start(
+            Arc::clone(host),
+            worker_done_tx,
+            user_data_dir.clone(),
+            Arc::clone(&fleet_runtime),
+        ),
         None => Arc::new(crate::core::fleet::service::NullWorkerSurface),
     };
     let fleet_models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::load(&user_data_dir)));
@@ -164,7 +178,14 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         models: Arc::clone(&fleet_models),
     });
     let leader_port = pihost.as_ref().map(|host| Arc::new(PihostLeaderPort::new(Arc::clone(host))) as Arc<dyn crate::core::fleet::leader::LeaderModelPort>);
-    let mut fleet_service = FleetService::new(Arc::clone(&fleet_store), effects, leader_port, consult_rx, Arc::clone(&fleet_models));
+    let mut fleet_service = FleetService::new(
+        Arc::clone(&fleet_store),
+        effects,
+        leader_port,
+        consult_rx,
+        Arc::clone(&fleet_models),
+        Arc::clone(&fleet_runtime),
+    );
     // Leader models come from the operator's chain (fleet-models.json); the slot
     // config stays empty so the chain is the single source of truth.
     fleet_service.set_leader_config(None, None, None);
@@ -178,6 +199,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         terminal: Arc::new(TerminalManager::new()),
         session_cwds: Mutex::new(std::collections::HashSet::new()),
         fleet_models,
+        fleet_runtime,
         user_data_dir,
     });
 
@@ -243,11 +265,26 @@ pub async fn settings_get(state: State<'_, Arc<AppState>>) -> Result<Value, Stri
 
 #[tauri::command]
 pub async fn settings_set(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, settings: Value) -> Result<(), String> {
+    // The UI never renders the fleet guardrails, so its saves carry no `fleet`
+    // key — merging the live copy keeps a settings save from resetting them.
+    let mut settings = settings;
+    if settings.get("fleet").is_none() {
+        let current = state.settings.lock().await.settings.fleet.clone();
+        if let Ok(value) = serde_json::to_value(current) {
+            settings["fleet"] = value;
+        }
+    }
     let parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
     crate::apply_autostart(&app, parsed.autostart);
     let mut store = state.settings.lock().await;
-    store.settings = parsed;
-    store.save()
+    store.settings = parsed.clone();
+    let saved = store.save();
+    drop(store);
+    // fleet guardrails are read at dispatch/spawn time — keep the live copy fresh
+    if let Ok(mut runtime) = state.fleet_runtime.lock() {
+        *runtime = parsed.fleet;
+    }
+    saved
 }
 
 // ---- projects commands ----
@@ -1315,6 +1352,7 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
     if let Some(host) = &state.pihost {
         let mut rx = host.subscribe();
         let app_clone = app.clone();
+        let state_bridge = Arc::clone(&state);
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
@@ -1329,6 +1367,35 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                         let _ = app_clone.emit("pihost://event", json!({"sessionId": session_id, "payload": payload}));
                     }
                     Ok(PiHostEvent::SecurityAsk { session_id, ask_id, tool, detail, level }) => {
+                        // Workers are unattended: waiting the gate's 5-minute timeout
+                        // would wedge the node. Deny immediately, record the attempt.
+                        let auto_deny = session_id.starts_with("fw-")
+                            && state_bridge
+                                .fleet_runtime
+                                .lock()
+                                .map(|r| r.auto_deny_worker_approvals)
+                                .unwrap_or(true);
+                        if auto_deny {
+                            if let Some(host) = &state_bridge.pihost {
+                                let _ = host.security_answer(&ask_id, false).await;
+                            }
+                            if let Ok(Some(task_id)) = state_bridge.fleet.store.task_id_for_session(&session_id) {
+                                let _ = state_bridge.fleet.store.append_event(
+                                    &task_id,
+                                    crate::core::fleet::types::FleetEventType::ApprovalRequested,
+                                    &json!({
+                                        "sessionId": session_id,
+                                        "tool": tool,
+                                        "detail": detail,
+                                        "level": level,
+                                        "decision": "denied",
+                                        "reason": "unattended worker"
+                                    }),
+                                );
+                            }
+                            let _ = app_clone.emit("fleet://changed", ());
+                            continue;
+                        }
                         #[cfg(debug_assertions)]
                         {
                             use std::io::Write;
@@ -1346,6 +1413,20 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                     }
                     Ok(PiHostEvent::HostExited { clean }) => {
                         let _ = app_clone.emit("pihost://event", json!({"type": "host_exited", "clean": clean}));
+                        // A dead host takes every worker session with it. Without this
+                        // sweep the subtasks stay "running" forever and the task hangs.
+                        let fleet = Arc::clone(&state_bridge.fleet);
+                        let app_sweep = app_clone.clone();
+                        tokio::spawn(async move {
+                            if let Ok(running) = fleet.store.list_running_subtasks() {
+                                for st in running {
+                                    let _ = fleet
+                                        .handle_worker_done(&st.id, false, "pi-host 进程退出，工人会话失联", None)
+                                        .await;
+                                }
+                            }
+                            let _ = app_sweep.emit("fleet://changed", ());
+                        });
                     }
                     Ok(PiHostEvent::Log { level, message }) => {
                         let _ = app_clone.emit("pihost://event", json!({"type": "host_log", "level": level, "message": message}));

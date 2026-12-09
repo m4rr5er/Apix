@@ -83,11 +83,17 @@ pub struct OrchestratorOptions {
     pub max_retry: u32,
     /// Per-task parallel running cap.
     pub concurrency_per_task: Option<u32>,
+    /// Fallback per-task worker cap when the plan card carries no budget — the
+    /// operator default from settings. `u32::MAX` here was the "unbounded fan-out"
+    /// bug: a 20-node plan started 20 sessions at once.
+    pub default_concurrency: u32,
+    /// Global worker budget across every task (memory guard).
+    pub global_worker_cap: u32,
 }
 
 impl Default for OrchestratorOptions {
     fn default() -> Self {
-        Self { max_clarify_turns: 3, max_retry: 2, concurrency_per_task: None }
+        Self { max_clarify_turns: 3, max_retry: 2, concurrency_per_task: None, default_concurrency: 3, global_worker_cap: 6 }
     }
 }
 
@@ -251,8 +257,13 @@ impl<'a> FleetOrchestrator<'a> {
             .as_ref()
             .and_then(|b| b.concurrency_cap)
             .or(self.opts.concurrency_per_task)
-            .unwrap_or(u32::MAX);
+            .unwrap_or_else(|| self.opts.default_concurrency.max(1));
         let mut running = subtasks.iter().filter(|s| s.status == FleetSubtaskStatus::Running).count() as u32;
+        // Global memory guard: workers are pi sessions inside one host process, so
+        // the fleet-wide running count — not the per-task cap — is what keeps the
+        // machine alive when several tasks run at once.
+        let saturated = self.opts.global_worker_cap > 0
+            && self.store.count_running_subtasks()? >= self.opts.global_worker_cap;
         for st in self.store.list_subtasks(task_id)? {
             if (st.status != FleetSubtaskStatus::Queued && st.status != FleetSubtaskStatus::Rework) || running >= cap {
                 continue;
@@ -266,6 +277,9 @@ impl<'a> FleetOrchestrator<'a> {
             if st.kind == FleetSubtaskKind::Check {
                 self.run_check_node(&task, &st).await?;
                 changed = true;
+                continue;
+            }
+            if saturated {
                 continue;
             }
             let agent = self.store.get_agent_by_role(&st.role)?;

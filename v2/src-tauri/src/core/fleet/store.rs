@@ -513,6 +513,50 @@ impl FleetStore {
         Ok(())
     }
 
+    /// Every running subtask across all tasks — crash recovery and the
+    /// host-exit sweep both need this view. Reuses the canonical row mapper so
+    /// a schema change never leaves this copy behind.
+    pub fn list_running_subtasks(&self) -> Result<Vec<FleetSubtask>, String> {
+        let sql = format!("SELECT {} FROM subtasks WHERE status = 'running'", Self::SUBTASK_COLS);
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], Self::row_to_subtask)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
+    /// Which task owns a given pi-host session — used to attach security asks
+    /// and host-crash reports to the right task ledger.
+    pub fn task_id_for_session(&self, session_id: &str) -> Result<Option<String>, String> {
+        let row = self.conn().query_row(
+            "SELECT task_id FROM subtasks WHERE session_id = ?1 LIMIT 1",
+            params![session_id],
+            |row| row.get::<_, String>(0),
+        );
+        match row {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("task_id_for_session failed: {e}")),
+        }
+    }
+
+    /// Workers currently holding a session across every task — the global
+    /// memory guard. Dispatch refuses to start more when this hits the cap.
+    pub fn count_running_subtasks(&self) -> Result<u32, String> {
+        let row = self.conn().query_row(
+            "SELECT COUNT(*) FROM subtasks WHERE status = 'running'",
+            [],
+            |row| row.get::<_, i64>(0),
+        );
+        match row {
+            Ok(n) => Ok(n as u32),
+            Err(e) => Err(format!("count running subtasks failed: {e}")),
+        }
+    }
+
     /// Token totals per task — budget enforcement input.
     pub fn budget_totals(&self, task_id: &str) -> Result<(u64, u64), String> {
         let row = self.conn().query_row(

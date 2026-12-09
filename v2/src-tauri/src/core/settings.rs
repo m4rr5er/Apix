@@ -39,6 +39,38 @@ pub struct Settings {
     /// corner-cutting). Default ON — the escape hatch exists for open-ended
     /// creative roaming, where rigid scope discipline works against the task.
     pub boundary_constraint: bool,
+    /// Multi-agent runtime guardrails (concurrency, worker security, delivery gate).
+    pub fleet: FleetRuntimeSettings,
+}
+
+/// Fleet runtime guardrails. Defaults are the safe side: bounded concurrency,
+/// workers pinned to the constrained security level, unattended approvals denied.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FleetRuntimeSettings {
+    /// Per-task worker cap when the plan card carries no budget.concurrencyCap.
+    pub concurrency_default: u32,
+    /// How many tasks may hold worker slots at once (global worker budget =
+    /// max_concurrent_tasks × concurrency_default).
+    pub max_concurrent_tasks: u32,
+    /// Security level pinned onto every worker session.
+    pub worker_security_level: String,
+    /// Deny (instead of waiting for a human) when a worker trips the security gate.
+    pub auto_deny_worker_approvals: bool,
+    /// When true, a passing review stops at awaiting-deliverable-approval.
+    pub require_deliverable_approval: bool,
+}
+
+impl Default for FleetRuntimeSettings {
+    fn default() -> Self {
+        Self {
+            concurrency_default: 3,
+            max_concurrent_tasks: 2,
+            worker_security_level: "fleet-worker".into(),
+            auto_deny_worker_approvals: true,
+            require_deliverable_approval: false,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -55,6 +87,7 @@ impl Default for Settings {
             autostart: false,
             language: "zh".into(),
             boundary_constraint: true,
+            fleet: FleetRuntimeSettings::default(),
         }
     }
 }

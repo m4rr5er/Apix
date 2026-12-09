@@ -41,17 +41,33 @@ pub struct PihostWorkerSurface {
     trackers: Arc<Mutex<HashMap<String, SupervisedTracker>>>,
     done_tx: mpsc::UnboundedSender<WorkerDoneEvent>,
     silence_ms: u64,
+    /// Where `security-policy.json` lives — workers are pinned to a constrained
+    /// level per session, and the pin must be removed when the session dies.
+    user_data_dir: std::path::PathBuf,
+    /// Live guardrails (worker security level) — read at spawn time.
+    runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
 }
 
 impl PihostWorkerSurface {
     /// Construct + spawn the supervision tasks (event router + timeout scanner).
     /// `done_tx` is the shell-owned channel — worker completions flow there for settlement.
-    pub fn start(host: Arc<PiHostManager>, done_tx: mpsc::UnboundedSender<WorkerDoneEvent>) -> Arc<Self> {
-        Self::start_with_silence(host, done_tx, DEFAULT_TURN_TIMEOUT_MS)
+    pub fn start(
+        host: Arc<PiHostManager>,
+        done_tx: mpsc::UnboundedSender<WorkerDoneEvent>,
+        user_data_dir: std::path::PathBuf,
+        runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+    ) -> Arc<Self> {
+        Self::start_with_silence(host, done_tx, user_data_dir, runtime, DEFAULT_TURN_TIMEOUT_MS)
     }
 
-    pub fn start_with_silence(host: Arc<PiHostManager>, done_tx: mpsc::UnboundedSender<WorkerDoneEvent>, silence_ms: u64) -> Arc<Self> {
-        let surface = Arc::new(Self { host, trackers: Arc::new(Mutex::new(HashMap::new())), done_tx, silence_ms });
+    pub fn start_with_silence(
+        host: Arc<PiHostManager>,
+        done_tx: mpsc::UnboundedSender<WorkerDoneEvent>,
+        user_data_dir: std::path::PathBuf,
+        runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+        silence_ms: u64,
+    ) -> Arc<Self> {
+        let surface = Arc::new(Self { host, trackers: Arc::new(Mutex::new(HashMap::new())), done_tx, silence_ms, user_data_dir, runtime });
         surface.spawn_event_router();
         surface.spawn_timeout_scanner();
         surface
@@ -130,6 +146,7 @@ impl PihostWorkerSurface {
         let usage = outcome.usage.as_ref().map(|u| (u.tokens_in.unwrap_or(0), u.tokens_out.unwrap_or(0), u.provider.clone()));
         let _ = self.done_tx.send(WorkerDoneEvent { subtask_id, ok: outcome.ok, summary: outcome.summary.clone(), usage });
         let _ = self.host.destroy_session(&session_id).await.ok();
+        let _ = super::policy::clear_session_level(&self.user_data_dir, &session_id);
     }
 }
 
@@ -157,15 +174,31 @@ impl WorkerSurface for PihostWorkerSurface {
         if chain.is_empty() {
             chain.push(("qoder".to_string(), "DeepSeek-Flash".to_string()));
         }
+        // Security level: an explicitly strict agent profile wins, otherwise the
+        // operator's fleet level (default `fleet-worker`: workspace-only writes,
+        // dangerous bash denied instead of prompting). Unattended workers must
+        // never inherit the interactive "standard" level.
+        let level = {
+            let runtime = self.runtime.lock().map(|r| r.clone()).unwrap_or_default();
+            let profile = ctx.agent.as_ref().map(|a| a.permission_profile.trim().to_string()).unwrap_or_default();
+            if profile == "strict" || profile == super::policy::WORKER_LEVEL_ID {
+                profile
+            } else {
+                runtime.worker_security_level
+            }
+        };
         let mut session_id = String::new();
         let mut last_err = String::new();
         for (index, (provider, model_id)) in chain.iter().enumerate() {
             // fresh id per attempt: a half-spawned session must never collide with the retry
             let candidate_id = format!("fw-{}", uuid::Uuid::new_v4());
             let model = format!("{provider}/{model_id}");
+            if let Err(err) = super::policy::set_session_level(&self.user_data_dir, &candidate_id, &level) {
+                eprintln!("[fleet] worker security level pin failed: {err}");
+            }
             match self
                 .host
-                .spawn_session_full(&candidate_id, &workspace, None, Some(agent_message), Some(model.as_str()), None, None, false)
+                .spawn_session_full(&candidate_id, &workspace, None, Some(agent_message), Some(model.as_str()), None, None, true)
                 .await
             {
                 Ok(_) => {
@@ -174,6 +207,7 @@ impl WorkerSurface for PihostWorkerSurface {
                 }
                 Err(err) => {
                     eprintln!("[fleet] worker spawn on {model} failed: {err}");
+                    let _ = super::policy::clear_session_level(&self.user_data_dir, &candidate_id);
                     last_err = err;
                     if let Some((next_provider, next_model)) = chain.get(index + 1) {
                         eprintln!("[fleet] model failover: worker {model} → {next_provider}/{next_model}");
@@ -202,6 +236,7 @@ impl WorkerSurface for PihostWorkerSurface {
             let mut trackers = self.trackers.lock().await;
             trackers.remove(&session_id);
             let _ = self.host.destroy_session(&session_id).await;
+            let _ = super::policy::clear_session_level(&self.user_data_dir, &session_id);
             return Err(format!("worker dispatch rejected: {e}"));
         }
         Ok(Some(session_id))
@@ -219,6 +254,7 @@ impl WorkerSurface for PihostWorkerSurface {
             let mut trackers = self.trackers.lock().await;
             trackers.remove(&sid);
             let _ = self.host.destroy_session(&sid).await;
+            let _ = super::policy::clear_session_level(&self.user_data_dir, &sid);
         }
         Ok(())
     }
