@@ -263,3 +263,58 @@ Tauri main process
 | 战争房间 UI | `v2/ui/src/pages/FleetPage.tsx` |
 | 智能体/团队 UI | `v2/ui/src/pages/RosterPage.tsx` |
 | 侧栏团队列表 | `v2/ui/src/components/Sidebar.tsx:TeamsList` |
+
+---
+
+## 11. 参考实现：Raven 与 Harness² 的可借鉴机制
+
+两个外部项目（2026）都在解决"让 agent 系统自我改进"，但形态不同：一个是平台，一个是论文级框架。对 Apix 的价值在于**方法论**，不在代码。
+
+### 11.1 Raven（EverMind-AI，Apache-2.0）
+
+**是什么**：harness-of-harnesses，面向递归自我改进（RSI）的多智能体平台。Host Agent 生成 DAG 并调度专家 agent，内置 `evolver/` 做 harness 自进化，EverOS 做跨会话记忆，另有多智能体轨迹瀑布视图与编排基准（Node F1 / Edge F1 / 偏序准确率）。
+
+**值得抄的四个机制**：
+
+1. **evolver 漏斗纪律**：便宜筛选（K=1 小任务集）→ 幸存者 K=3 确认 → 三道闸门（有足够有效测量 / 补丁真的被执行 beacon / 与基线的配对显著性）→ 只提升通过者。候选补丁以 **git commit** 形式存在，可回滚、可审计。
+2. **WHY / WHERE 分类**：每轮只针对一两个**失败原因类**（如"未验证就收工"）和明确的**代码位置**。我们现在返工原因是一段自由文本，无法聚合统计。
+3. **密封测试集**：测试集评分存在决策路径读不到的地方，只在最后开封一次——防止"对着测试集调参"的自欺。
+4. **轨迹瀑布**：整场 run → 单步的可视化，正好对应我们"工人会话不可见"的缺口。
+
+**不要抄**：它的平台层（EverOS、桌面端、docker、自己的 agent 栈）。那是另一个产品，与我们重叠且更重。
+
+### 11.2 Harness²（google-research，Apache-2.0）
+
+**是什么**：把"harness"定义为模型周围的系统（提示词、工具、记忆、技能、编排），并做两级递归优化，模型权重固定。
+
+**核心结构**：
+
+- **八个可编辑组件**：system prompt / guardrails / memory / tool guidance / subagents / skills / scripts / plugins。
+- **任务级递归**：Propose–Probe–Compose——提出编辑、在同一任务上探测效果、用**行为对比**（不是 ground truth）合成改进版。
+- **进化级递归**：把采纳的 harness 与**有证据支撑的教训**写进一个持久的"改进 harness"，指导后续任务。
+- **两种扩展方式**：parallel（宽探索）与 sequential（深精修），`--k` 控制预算。
+
+**对我们的直接意义**：它给了我们一份"**到底该改什么**"的清单。我们现在的自学习只会沉淀"计划骨架"（playbook），而真正的可进化面是上面八项——其中 **guardrails（= 我们的 permission_profile）** 和 **memory（= 我们的 knowledge_dir）** 在我们代码里都是**只存不读的死字段**。
+
+**不要抄**：它的 Python/uv 基准设施（JobBench / LAB / WorkBuddy-Bench）与 OpenCode/Codex 执行器——我们有自己的 fleet 与 pi-host，只需要它的**评价范式**。
+
+### 11.3 映射到我们的缺口
+
+| 我们的缺口（§6） | 借鉴机制 | 最小落地形态 |
+|---|---|---|
+| 失败教训不沉淀 | Raven WHY 分类 + Harness² 教训库 | 子任务失败/返工加结构化 `failureClass` + `evidenceRef`；教训按"组件 × 触发条件"入库，注入 leader/worker 提示词并限 token 预算 |
+| 预案只有骨架、无效果评估 | Raven 漏斗（筛选→确认→闸门） | 预案记录 `useCount` + 采纳后的 check 通过率/返工数；低效预案自动降权 |
+| 无评测回路 | Raven 密封测试 + Harness² 对比法 | 用历史任务做迷你基准：同 intake 跑候选 harness，k=1 筛选、k=3 确认；闸门=有效运行/候选真的生效/配对显著 |
+| 能力画像空白 | Raven 编排基准指标 | 从事件流水派生：按角色统计 check 通过率、返工率、平均耗时、token 成本 |
+| 工人不可见 | Raven 轨迹瀑布 | 工人会话落盘 + 车道点击展开到 step 级时间线 |
+| `knowledge_dir` / `permission_profile` 死字段 | Harness² 组件清单 | 分别接进工人 systemPrompt 与 spawn 的 tools/boundary |
+
+### 11.4 落地顺序（重要）
+
+**先做 §9 的 M1，再谈进化。** 理由很硬：RSI 循环靠"大量试验 + 可重复测量"成立，而我们的底座现在**取消不生效、崩溃不恢复、并发无上限**——在这样的底座上跑几十轮试验，得到的是噪声和账单，不是改进。
+
+建议顺序：M1（安全正确性）→ M2（可观测：轨迹瀑布 + 产物/用量面板）→ M3.5（定义可进化面：八组件清单落到配置结构）→ M4（失败分类 → 教训库 → 迷你基准 → 采纳闸门）。
+
+### 11.5 成本现实
+
+Raven 自己给了数据：一轮真实进化的成本**主要来自被测 agent 的评估**（冷启动 train×K，加上每个幸存候选约一整轮 train×K），循环自身 LLM 调用只占小头。换算到我们：一个 6 节点任务 × k=3 × 10 个候选 ≈ 180 次 worker 会话。**没有预算闸门（缺口 #4）之前不要开这个循环。**
