@@ -392,3 +392,69 @@ Raven 自己给了数据：一轮真实进化的成本**主要来自被测 agent
 - 不做自建基准套件（用历史任务做迷你基准即可）
 - 不做 IM 平台接入（外部连接 tab 只是占位，不在此轮）
 - 不做多机分布式调度（单机多进程足够）
+
+---
+
+## 13. 实现进度（M0–M4 落地记录）
+
+> 本轮按 §9 路线把 M0–M4 的主干落地。每条都带"验收方式"，未完成的明确列在 13.6。
+
+### 13.1 M0 安全边界（已落地）
+
+| 项 | 实现 | 验收 |
+|---|---|---|
+| 工人权限档生效 | `core/fleet/policy.rs` 注入 `fleet-worker` 档（workspace 限定写入、危险 bash 不弹窗、敏感文件拒绝），spawn 前写 `sessionLevels[fw-*]`，settle/abort/spawn 失败三条路径都清理 | `cargo test --lib fleet` 中 policy 三条测试 |
+| 范围纪律 | 工人 spawn `boundary=true` | 代码可见 |
+| 高危不挂 5 分钟 | `fw-` 会话的 security ask 立即 deny 并记 `ApprovalRequested` | 事件流水出现"审批请求" |
+| 并发硬上限 | settings `fleet.concurrencyDefault`（3）/`maxConcurrentTasks`（2），全局 worker 预算 = 两者乘积；`tick` 超限不派工 | 大计划不再一次起 N 个会话 |
+
+### 13.2 M1 正确性（已落地）
+
+| 项 | 实现 |
+|---|---|
+| 取消/暂停真停工人 | `cancel_task`/`pause_task` 改 async，`abort_live_workers` 逐个 abort 并释放租约 |
+| 崩溃恢复 | 启动 `recover_orphans()` 把 Running 全部重排队；`HostExited` 事件把在跑节点按失败结算；pi-host 本身由 `ensure_host()` 惰性重启 |
+| 预算闸门 | `tick` 前置检查 tokens/duration，超限 → `BudgetWarning` + 暂停任务 |
+| 澄清上限 | 达上限不再追问，直接用 intake 组 understanding 进规划 |
+| 租约续期 | 60s 心跳 `renew_lease` |
+| spawn 失败 | 不再留 Running：记一次重试并结束本轮调度 |
+| 故障转移落账 | leader 与 worker 切换模型都写 `ModelFailover` 事件 |
+| resume 语义 | 全部节点终态 → 回 Review，否则回 Dispatch |
+
+### 13.3 M2 交付闭环（已落地，13.6 有未做项）
+
+- 产物 / 用量 / 变更三块面板在战争房间顶部（`DeliveryPanel`）
+- 工作区 diff（基线为首个提交）可展开补丁
+- **回灌项目**：先 dry-run 出计划 → 确认执行；项目侧文件与基线不一致判冲突并跳过；被覆盖文件备份到 `<userData>/fleet-apply-backup/<taskId>/`
+- 任务删除（台账级联删除，工作区目录保留）
+- 交付闸门：`settings.fleet.requireDeliverableApproval=true` 时验收通过停在 `awaiting-deliverable-approval`，界面出「确认交付」
+
+### 13.4 M3 信息同步（已落地主干）
+
+- 工人提示词新增：交付物、边界、上游结论（依赖节点 result_summary 截断 200 字）
+- 计划节点可选 `writeScope`，校验越界路径，落库时折进 brief（工人看到"只允许改动这些路径"）
+- 工人必须写 `handoff.md`（结论 / 接口 / 未决项），下游可直读
+
+### 13.5 M4 自学习（已落地主干）
+
+- `FailureClass` 七分类 + 关键词派生，失败与返工都入库（`failures` 表，按角色可统计）
+- 验收驳回理由自动沉淀为 lesson（`lessons` 表），工人 spawn 时注入本角色 + 通用教训各取前 3 条（走 system prompt，抗压缩）
+- 预案 `use_count` 真正自增，`list_playbooks_limited` 改为按使用次数 + 时间排序
+- 角色失败分布查询 `failure_classes_by_role`（能力画像原料）
+
+### 13.6 仍未做（明确，不含糊）
+
+| 项 | 原因 | 下一步 |
+|---|---|---|
+| 工人会话在战争房间点开 | `spawn` 已返回 `sessionFile`，但存它需要给 subtasks 加列 + 迁移；本轮时间留给主线 | 加 `session_file` 列 + `sessions_scan_one` |
+| 教训注入 leader 规划提示词 | 需要改 `draft_plan` 签名并更新测试夹具 | 与预案合并成一个"经验块"注入 |
+| 并行写冲突预警 | 需要每节点提交前后快照（`git rev-parse HEAD`）才能算改动集合 | 加 `base_sha` 列 |
+| 采纳计数（lesson `adopted_count`） | 需要"注入后是否一次通过"的回溯判定 | 结算时按任务返工数回写 |
+| 迷你基准 / 密封测试集 | 依赖稳定评测与预算闸门（§11.5 结论） | M5 |
+| 团队级模型链 / 模板 | 未在本轮范围 | M5 |
+
+### 13.7 本轮验证
+
+- `cargo test --lib fleet`：**66 passed**
+- `npx tsc --noEmit`：0 错误
+- 安装包构建成功（未安装——运行中的 Apix 未被触碰）

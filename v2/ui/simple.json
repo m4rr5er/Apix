@@ -1,0 +1,15 @@
+{
+  "direction": "TD",
+  "nodes": [
+    { "id": "user", "label": "用户" },
+    { "id": "app", "label": "应用" },
+    { "id": "svc", "label": "后端服务" },
+    { "id": "db", "label": "数据库" }
+  ],
+  "edges": [
+    { "from": "user", "to": "app", "label": "操作" },
+    { "from": "app", "to": "svc", "label": "请求" },
+    { "from": "svc", "to": "app", "label": "响应" },
+    { "from": "svc", "to": "db", "label": "读写" }
+  ]
+}

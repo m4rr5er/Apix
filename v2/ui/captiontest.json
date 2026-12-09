@@ -1,0 +1,23 @@
+{
+  "direction": "TD",
+  "groups": [
+    { "id": "clients", "label": "客户端", "nodes": ["a", "b", "c"] },
+    { "id": "entry", "label": "入口层", "nodes": ["gw"] }
+  ],
+  "nodes": [
+    { "id": "a", "label": "桌面客户端" },
+    { "id": "b", "label": "移动客户端" },
+    { "id": "c", "label": "Web 客户端" },
+    { "id": "gw", "label": "API 网关" },
+    { "id": "svc", "label": "后端服务" }
+  ],
+  "edges": [
+    { "from": "a", "to": "gw", "label": "https 请求" },
+    { "from": "gw", "to": "a", "label": "响应回传" },
+    { "from": "b", "to": "gw", "label": "https 请求" },
+    { "from": "gw", "to": "b", "label": "响应回传" },
+    { "from": "c", "to": "gw", "label": "https 请求" },
+    { "from": "gw", "to": "c", "label": "响应回传" },
+    { "from": "gw", "to": "svc", "label": "转发" }
+  ]
+}
