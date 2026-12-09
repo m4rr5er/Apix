@@ -81,8 +81,8 @@ impl FleetWorkspace {
             return Ok(serde_json::json!({ "base": "", "stat": "", "files": [], "patch": "" }));
         }
         let range = format!("{base}..HEAD");
-        let stat = exec_git(&["diff", "--stat", &range], dir).await.unwrap_or_default();
-        let names = exec_git(&["diff", "--name-status", &range], dir).await.unwrap_or_default();
+        let stat = exec_git(&["-c", "core.quotepath=false", "diff", "--stat", &range], dir).await.unwrap_or_default();
+        let names = exec_git(&["-c", "core.quotepath=false", "diff", "--name-status", &range], dir).await.unwrap_or_default();
         let patch = exec_git(&["diff", &range], dir).await.unwrap_or_default();
         let files: Vec<String> = names
             .lines()
@@ -114,7 +114,7 @@ impl FleetWorkspace {
             return Ok(serde_json::json!({ "applied": [], "conflicts": [], "missing": [] }));
         }
         let range = format!("{base}..HEAD");
-        let names = exec_git(&["diff", "--name-only", &range], workspace).await?;
+        let names = exec_git(&["-c", "core.quotepath=false", "diff", "--name-only", &range], workspace).await?;
         let mut applied: Vec<String> = vec![];
         let mut conflicts: Vec<String> = vec![];
         let mut missing: Vec<String> = vec![];
@@ -151,6 +151,12 @@ impl FleetWorkspace {
             };
             if dst.exists() {
                 let current = std::fs::read(&dst).unwrap_or_default();
+                // Project already carries exactly this content — nothing to do,
+                // and definitely not a conflict.
+                if current == src_bytes {
+                    applied.push(rel.to_string());
+                    continue;
+                }
                 let unchanged = match &baseline {
                     Some(base_text) => base_text.as_bytes() == current.as_slice(),
                     None => false,

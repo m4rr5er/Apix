@@ -422,7 +422,10 @@ sessionsReadHistory: (path: string, max?: number) =>
     invoke<{ base: string; stat: string; files: string[]; patch: string }>("fleet_workspace_diff", { taskId }),
   fleetApplyToProject: (taskId: string, dryRun: boolean) =>
     invoke<{ applied: string[]; conflicts: string[]; missing: string[]; dryRun: boolean }>("fleet_apply_to_project", { taskId, dryRun }),
-  fleetDeleteTask: (taskId: string) => invoke<void>("fleet_delete_task", { taskId }),
+  fleetDeleteTask: async (taskId: string) => {
+    await invoke<void>("fleet_delete_task", { taskId });
+    notifyFleetChanged();
+  },
   fleetDeliver: (taskId: string) => invoke<FleetTask>("fleet_deliver", { taskId }),
   fleetModelsGet: () => invoke<FleetModelsConfig>("fleet_models_get"),
   fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>

@@ -301,7 +301,9 @@ pub async fn settings_set(app: tauri::AppHandle, state: State<'_, Arc<AppState>>
     // The UI never renders the fleet guardrails, so its saves carry no `fleet`
     // key — merging the live copy keeps a settings save from resetting them.
     let mut settings = settings;
-    if settings.get("fleet").is_none() {
+    // IndexMut on a non-object Value panics — a malformed payload must not crash
+    // the command (serde will reject it on the next line anyway).
+    if settings.is_object() && settings.get("fleet").is_none() {
         let current = state.settings.lock().await.settings.fleet.clone();
         if let Ok(value) = serde_json::to_value(current) {
             settings["fleet"] = value;

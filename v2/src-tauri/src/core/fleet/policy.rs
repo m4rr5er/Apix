@@ -70,7 +70,18 @@ fn read_policy(path: &Path) -> Value {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .unwrap_or_else(|| json!({ "schemaVersion": 1, "enabled": true, "defaultLevelId": "standard", "sessionLevels": {}, "levels": [] }))
+        // A missing/corrupt policy must not degrade into "no levels" — the gate
+        // would then resolve nothing and let everything through. Fall back to a
+        // file that contains the worker level as its default.
+        .unwrap_or_else(|| {
+            json!({
+                "schemaVersion": 1,
+                "enabled": true,
+                "defaultLevelId": WORKER_LEVEL_ID,
+                "sessionLevels": {},
+                "levels": [worker_level()]
+            })
+        })
 }
 
 fn write_policy(path: &Path, value: &Value) -> Result<(), String> {

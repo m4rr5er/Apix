@@ -352,7 +352,7 @@ function TaskWarRoom({ taskId, onBack }: { taskId: string; onBack: () => void })
 
       <ActionStrip task={task} onChanged={() => void load()} />
 
-      <DeliveryPanel task={task} onChanged={() => void load()} />
+      <DeliveryPanel task={task} onChanged={() => void load()} onDeleted={onBack} />
 
       {lanes.length === 0 && !["intake", "clarify", "awaiting-plan-approval", "plan"].includes(task.status) && (
         <div className="state-block">
@@ -393,7 +393,7 @@ function TaskWarRoom({ taskId, onBack }: { taskId: string; onBack: () => void })
 // DeliveryPanel — what the task actually produced, what it cost, and the door
 // back into the project. Apply-back is dry-run first: the operator sees the
 // file plan (and conflicts) before anything is written.
-function DeliveryPanel({ task, onChanged }: { task: FleetTask; onChanged: () => void }) {
+function DeliveryPanel({ task, onChanged, onDeleted }: { task: FleetTask; onChanged: () => void; onDeleted?: () => void }) {
   const [artifacts, setArtifacts] = useState<FleetArtifact[]>([]);
   const [budget, setBudget] = useState<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } } | null>(null);
   const [diff, setDiff] = useState<{ files: string[]; stat: string; patch: string } | null>(null);
@@ -446,6 +446,8 @@ function DeliveryPanel({ task, onChanged }: { task: FleetTask; onChanged: () => 
     setBusy(true);
     try {
       await bridge.fleetDeleteTask(task.id);
+      // the task no longer exists — staying in its war room would render a blank page
+      onDeleted?.();
       onChanged();
     } finally {
       setBusy(false);

@@ -550,15 +550,24 @@ impl FleetStore {
     /// left on disk (it is the operator's evidence) — only ledger rows go.
     pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
         let conn = self.conn();
+        // Collect ids FIRST: deleting subtasks first would leave their leases
+        // orphaned, because the subquery below would already be empty.
+        let subtask_ids: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT id FROM subtasks WHERE task_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![task_id], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+        for id in &subtask_ids {
+            conn.execute("DELETE FROM leases WHERE subtask_id = ?1", params![id]).ok();
+        }
         for table in ["subtasks", "events", "artifacts", "budget_ledger"] {
             conn.execute(&format!("DELETE FROM {table} WHERE task_id = ?1"), params![task_id])
                 .map_err(|e| format!("delete {table} failed: {e}"))?;
         }
-        conn.execute(
-            "DELETE FROM leases WHERE subtask_id IN (SELECT id FROM subtasks WHERE task_id = ?1)",
-            params![task_id],
-        )
-        .ok();
         conn.execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
             .map_err(|e| format!("delete task failed: {e}"))?;
         Ok(())
@@ -656,7 +665,9 @@ impl FleetStore {
     pub fn insert_lesson(&self, role: &str, failure_class: &str, lesson: &str, evidence: Option<&str>) -> Result<(), String> {
         self.conn()
             .execute(
-                "INSERT INTO lessons (id, role, failure_class, lesson, evidence, adopted_count, created_at) VALUES (?1,?2,?3,?4,?5,0,?6)",
+                "INSERT INTO lessons (id, role, failure_class, lesson, evidence, adopted_count, created_at)
+                 SELECT ?1,?2,?3,?4,?5,0,?6
+                 WHERE NOT EXISTS (SELECT 1 FROM lessons WHERE lesson = ?4)",
                 params![
                     uuid::Uuid::new_v4().to_string(),
                     role,

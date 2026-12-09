@@ -344,19 +344,22 @@ impl<'a> FleetOrchestrator<'a> {
                     running += 1;
                 }
                 Ok(None) => {
-                    // spawn declined (no host): put the node back in the queue instead
-                    // of leaving it "running" with no session behind it
+                    // spawn declined (no host): put the node back in the queue and end
+                    // this round — retrying inside the fixed-point loop would spin.
                     let mut queued = st.clone();
                     queued.status = FleetSubtaskStatus::Queued;
                     self.store.update_subtask(&queued)?;
                     self.store.release_lease(&st.id)?;
+                    return Ok(false);
                 }
                 Err(err) => {
-                    // a failed spawn is a failed attempt: retry/fail, never a zombie.
-                    // Stop this scheduling round — burning every retry inside one
-                    // fixed-point loop would fail the node before any backoff.
-                    self.record_spawn_failure(&st, &err)?;
-                    return Ok(false);
+                    // A failed spawn is a failed attempt: retry, never a zombie.
+                    // While retries remain, end the round (backoff). Once they are
+                    // exhausted, fall through so the completion criterion below can
+                    // mark the task failed — returning here would strand it in monitor.
+                    if self.record_spawn_failure(&st, &err)? {
+                        return Ok(false);
+                    }
                 }
             }
             changed = true;
@@ -391,7 +394,10 @@ impl<'a> FleetOrchestrator<'a> {
 
     /// Spawn failure accounting: same retry ladder as a worker failure, but done
     /// inline because we are already inside a tick (re-entering would recurse).
-    fn record_spawn_failure(&self, st: &FleetSubtask, error: &str) -> Result<(), String> {
+    /// Returns true when the node was requeued for another attempt, false when the
+    /// retry budget is exhausted (the caller must then let the tick continue so the
+    /// completion criterion can flip the task to failed).
+    fn record_spawn_failure(&self, st: &FleetSubtask, error: &str) -> Result<bool, String> {
         self.store.release_lease(&st.id)?;
         if st.retry_count < self.opts.max_retry {
             let mut retried = st.clone();
@@ -404,6 +410,7 @@ impl<'a> FleetOrchestrator<'a> {
                 FleetEventType::SubtaskRetry,
                 &serde_json::json!({ "subtaskId": st.id, "error": error, "count": st.retry_count + 1 }),
             )?;
+            return Ok(true);
         } else {
             let mut failed = st.clone();
             failed.status = FleetSubtaskStatus::Failed;
@@ -415,7 +422,7 @@ impl<'a> FleetOrchestrator<'a> {
                 &serde_json::json!({ "subtaskId": st.id, "error": error }),
             )?;
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Check node: machine verification. Pass → done; fail → verified upstream dep nodes
@@ -858,6 +865,19 @@ impl<'a> FleetOrchestrator<'a> {
             return Err(format!("task {task_id} already terminal"));
         }
         self.abort_live_workers(task_id).await?;
+        // Cancelled means cancelled: leaving nodes queued would render them as
+        // pending work in the lanes of a dead task.
+        for st in self.store.list_subtasks(task_id)? {
+            if !matches!(
+                st.status,
+                FleetSubtaskStatus::Done | FleetSubtaskStatus::Skipped | FleetSubtaskStatus::Failed
+            ) {
+                let mut skipped = st.clone();
+                skipped.status = FleetSubtaskStatus::Skipped;
+                skipped.result_summary = Some("任务已取消".into());
+                self.store.update_subtask(&skipped)?;
+            }
+        }
         task.status = FleetTaskStatus::Canceled;
         self.store.update_task(&task)?;
         Ok(task)

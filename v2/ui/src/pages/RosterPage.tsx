@@ -73,7 +73,7 @@ export function RosterPage() {
     const unlisten = listen("agents://changed", () => void load());
     // 女娲 writes the archive straight to disk from a pi session — no IPC, so no
     // event ever fires. A quiet poll keeps the roster honest without a watcher.
-    const timer = window.setInterval(() => void load(), 4000);
+    const timer = window.setInterval(() => void load(), 8000);
     return () => {
       window.clearInterval(timer);
       void unlisten.then((f) => f());
