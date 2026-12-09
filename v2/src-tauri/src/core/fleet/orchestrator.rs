@@ -28,7 +28,7 @@ impl ScopeableAgent for FleetAgent {
 pub trait FleetEffects: Send + Sync {
     /// Spawn a worker session, returning its sessionId.
     /// Default (None) means "running state is driven by the test".
-    async fn spawn_worker(&self, _ctx: SpawnWorkerCtx) -> Result<Option<String>, String> {
+    async fn spawn_worker(&self, _ctx: SpawnWorkerCtx) -> Result<Option<super::service::SpawnedWorker>, String> {
         Ok(None)
     }
     /// Run a check node's command: pass + outputTail for the event-stream record.
@@ -335,10 +335,17 @@ impl<'a> FleetOrchestrator<'a> {
                 upstream_artifacts: upstream,
                 upstream_notes,
             };
+            // Baseline for this node's own diff: HEAD right before it starts.
+            let base_sha = match task.workspace_dir.as_deref() {
+                Some(dir) => super::workspace::FleetWorkspace::head_sha(std::path::Path::new(dir)).await.ok(),
+                None => None,
+            };
             match self.effects.spawn_worker(ctx).await {
-                Ok(Some(session_id)) => {
+                Ok(Some(spawned)) => {
                     let mut with_session = started.clone();
-                    with_session.session_id = Some(session_id);
+                    with_session.session_id = Some(spawned.session_id);
+                    with_session.session_file = spawned.session_file;
+                    with_session.base_sha = base_sha;
                     self.store.update_subtask(&with_session)?;
                     self.store.increment_agent_stat(&st.role, "tasks")?;
                     running += 1;

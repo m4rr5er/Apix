@@ -327,8 +327,15 @@ impl<'a> LeaderRuntime<'a> {
         self.call_with_retry(&prompt, "请输出下一轮 JSON。", parse_clarify, true).await
     }
 
-    pub async fn draft_plan(&self, task: &FleetTask, roles: &[RoleInfo], playbooks: &[FleetPlaybook], persona: Option<&str>) -> Result<FleetPlanCard, String> {
-        let prompt = clip(&build_plan_prompt(task, roles, playbooks, persona));
+    pub async fn draft_plan(
+        &self,
+        task: &FleetTask,
+        roles: &[RoleInfo],
+        playbooks: &[FleetPlaybook],
+        lessons: &[String],
+        persona: Option<&str>,
+    ) -> Result<FleetPlanCard, String> {
+        let prompt = clip(&build_plan_prompt(task, roles, playbooks, lessons, persona));
         self.call_with_retry(&prompt, "请输出计划卡 JSON。", parse_plan, true).await
     }
 
@@ -410,6 +417,8 @@ mod tests {
             started_at: None,
             status: FleetSubtaskStatus::Done,
             session_id: None,
+            session_file: None,
+            base_sha: None,
             result_summary: None,
             retry_count: 0,
             rework_count: 0,

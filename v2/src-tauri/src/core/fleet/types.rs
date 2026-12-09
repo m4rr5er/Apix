@@ -256,6 +256,10 @@ pub struct FleetSubtask {
     pub status: FleetSubtaskStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// pi session transcript on disk (spawn returns it) — the door to "watch this worker".
+    pub session_file: Option<String>,
+    /// Workspace HEAD at spawn: the baseline a node's own diff is measured against.
+    pub base_sha: Option<String>,
     /// Last time entering running (F2 duration observability): duration = updated_at - started_at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
@@ -333,6 +337,10 @@ pub struct FleetTeam {
     pub roles: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
+    /// Team-level model chain: when a task is scoped to exactly this team's
+    /// roles, it runs on this chain (overrides the task default).
+    #[serde(default)]
+    pub model_chain: Vec<AgentModelRef>,
 }
 
 /// The event stream is the ONLY cross-party communication surface — all 30 types preserved.
@@ -359,6 +367,11 @@ pub enum FleetEventType {
     WorkerRecovered,
     ApprovalRequested,
     WorkerSpawned,
+    /// Files this node touched (diff against its spawn baseline).
+    FilesChanged,
+    /// Two nodes touched the same path — the coordination failure the operator
+    /// needs to see before it silently overwrites work.
+    ScopeConflict,
     WorkerSlept,
     WorkerWoke,
     ModelFailover,

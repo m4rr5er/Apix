@@ -167,7 +167,13 @@ pub struct RoleInfo {
     pub description: Option<String>,
 }
 
-pub fn build_plan_prompt(task: &FleetTask, roles: &[RoleInfo], playbooks: &[FleetPlaybook], persona_override: Option<&str>) -> String {
+pub fn build_plan_prompt(
+    task: &FleetTask,
+    roles: &[RoleInfo],
+    playbooks: &[FleetPlaybook],
+    lessons: &[String],
+    persona_override: Option<&str>,
+) -> String {
     let log = render_clarify_log(&task.clarify_log);
     let role_list = roles
         .iter()
@@ -188,9 +194,15 @@ pub fn build_plan_prompt(task: &FleetTask, roles: &[RoleInfo], playbooks: &[Flee
             .join("\n");
         format!("\n【可复用预案】（你的拆解维度经验——历史上验收通过的同类任务分工结构沉淀，可参考但不得照抄：产物路径/校验命令必须按当前需求重新设计。专家个人的执行维度经验在他们各自的技能与经验库中，不在此处）\n{items}\n")
     };
+    let lesson_section = if lessons.is_empty() {
+        String::new()
+    } else {
+        let items = lessons.iter().take(5).map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
+        format!("\n【历史教训】（从验收驳回与失败中沉淀的规则；拆解时逐条对照，违反任何一条都算计划缺陷）\n{items}\n")
+    };
     let reject_section = task.reject_reason.as_ref().map(|r| format!("【上一次计划被驳回的原因】{r}\n")).unwrap_or_default();
     format!(
-        "{}\n\n{}\n\n{}\n\n【任务】{}\n【用户原始需求】{}\n【澄清记录】\n{}\n【可用专家】（role 键照抄进 nodes.role；描述是各专家的能力画像——对照教义第五条分派纪律用：role 必须能独立闭环该节点全部交付物，跨领域的活塞进一个节点就是拆错了）\n{}\n{}{}\n{}",
+        "{}\n\n{}\n\n{}\n\n【任务】{}\n【用户原始需求】{}\n【澄清记录】\n{}\n【可用专家】（role 键照抄进 nodes.role；描述是各专家的能力画像——对照教义第五条分派纪律用：role 必须能独立闭环该节点全部交付物，跨领域的活塞进一个节点就是拆错了）\n{}\n{}{}{}\n{}",
         active_persona(persona_override),
         DECOMPOSITION_DOCTRINE,
         SYSTEM_FACTS,
@@ -199,6 +211,7 @@ pub fn build_plan_prompt(task: &FleetTask, roles: &[RoleInfo], playbooks: &[Flee
         log,
         if role_list.is_empty() { "（暂无注册专家，角色可自拟但须在 nodes.role 标注）".to_string() } else { role_list },
         playbook_section,
+        lesson_section,
         reject_section,
         PLAN_CONTRACT
     )
@@ -393,7 +406,7 @@ mod tests {
             use_count: 1,
         };
         let roles = vec![RoleInfo { role: "scout".into(), name: "采集员".into(), description: Some("网页采集".into()) }];
-        let prompt = build_plan_prompt(&sample_task(), &roles, &[playbook], None);
+        let prompt = build_plan_prompt(&sample_task(), &roles, &[playbook], &[], None);
         assert!(prompt.contains("collect(agent/scout)"));
         assert!(prompt.contains("report(agent/writer)<-依赖collect"));
         assert!(prompt.contains("- scout: 采集员 —— 网页采集"));
@@ -420,6 +433,8 @@ mod tests {
             started_at: None,
             status: FleetSubtaskStatus::Consulting,
             session_id: None,
+            session_file: None,
+            base_sha: None,
             result_summary: None,
             retry_count: 0,
             rework_count: 0,

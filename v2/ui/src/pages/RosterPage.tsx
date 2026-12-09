@@ -35,6 +35,7 @@ interface FleetTeam {
   id: string;
   name: string;
   roles: string[];
+  modelChain?: AgentModelRef[];
 }
 
 export function RosterPage() {
@@ -247,6 +248,9 @@ function TeamForm({ initial, agents, onClose, onSaved }: { initial: Partial<Flee
   const isNew = !initial.id;
   const [name, setName] = useState(initial.name ?? "");
   const [roles, setRoles] = useState<string[]>(initial.roles ?? []);
+  const [chainRows, setChainRows] = useState<string[]>(
+    (initial.modelChain ?? []).map((m) => `${m.provider}/${m.modelId}`),
+  );
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -264,7 +268,17 @@ function TeamForm({ initial, agents, onClose, onSaved }: { initial: Partial<Flee
     setBusy(true);
     setFormError(null);
     try {
-      await invoke("fleet_upsert_team", { id: initial.id ?? "", name: name.trim(), roles });
+      const modelChain = chainRows
+        .map((row) => row.trim())
+        .filter(Boolean)
+        .map((row) => {
+          const cut = row.indexOf("/");
+          return cut === -1
+            ? { provider: row, modelId: "" }
+            : { provider: row.slice(0, cut).trim(), modelId: row.slice(cut + 1).trim() };
+        })
+        .filter((m) => m.provider && m.modelId);
+      await invoke("fleet_upsert_team", { id: initial.id ?? "", name: name.trim(), roles, modelChain });
       onSaved();
     } catch (e) {
       setFormError(String(e));
@@ -303,6 +317,37 @@ function TeamForm({ initial, agents, onClose, onSaved }: { initial: Partial<Flee
             {agents.length === 0 && <span className="team-role-empty">暂无智能体——请先创建</span>}
           </div>
         </div>
+        <div className="fleet-form-section">团队模型链（可选）</div>
+        <div className="fleet-form-label">
+          <span className="fleet-form-label-text">
+            优先级<span className="fleet-form-hint">按此团队整体指派任务时生效；留空则用任务默认链</span>
+          </span>
+          <div className="model-chain-editor">
+            {chainRows.map((row, i) => (
+              <div className="model-chain-row" key={i}>
+                <span className="model-chain-order fleet-mono" aria-hidden>{i + 1}</span>
+                <input
+                  className="fleet-form-input fleet-mono model-chain-input"
+                  value={row}
+                  onChange={(e) => setChainRows((prev) => prev.map((r, idx) => (idx === i ? e.target.value : r)))}
+                  placeholder="qoder/DeepSeek-Flash"
+                />
+                <button
+                  type="button"
+                  className="model-chain-remove"
+                  data-tip="移除此级"
+                  onClick={() => setChainRows((prev) => prev.filter((_, idx) => idx !== i))}
+                >
+                  <MIcon name="close" size={12} />
+                </button>
+              </div>
+            ))}
+            <button type="button" className="btn btn-ghost model-chain-add" onClick={() => setChainRows((prev) => [...prev, ""])}>
+              <MIcon name="add" size={13} /> 添加一级
+            </button>
+          </div>
+        </div>
+
         {formError && <div className="action-error">{formError}</div>}
         <div className="fleet-form-actions">
           <button className="btn btn-ghost" onClick={onClose} disabled={busy}>

@@ -26,9 +26,17 @@ use super::workspace::FleetWorkspace;
 /// Worker spawning surface — pi-host concrete implementation lands at shell integration.
 /// TS parity: spawn returns sessionId when dispatched; None means rejected (orchestrator
 /// keeps running-state test-driven in that case).
+/// What a successful spawn produced: the host session id plus the on-disk
+/// transcript (when pi persists one) so the operator can open the worker later.
+#[derive(Debug, Clone)]
+pub struct SpawnedWorker {
+    pub session_id: String,
+    pub session_file: Option<String>,
+}
+
 #[async_trait]
 pub trait WorkerSurface: Send + Sync {
-    async fn spawn(&self, ctx: &WorkerSpawnContext, message: &str, agent_message: &str) -> Result<Option<String>, String>;
+    async fn spawn(&self, ctx: &WorkerSpawnContext, message: &str, agent_message: &str) -> Result<Option<SpawnedWorker>, String>;
     async fn abort(&self, subtask_id: &str) -> Result<(), String>;
 }
 
@@ -42,7 +50,7 @@ pub struct NullWorkerSurface;
 
 #[async_trait]
 impl WorkerSurface for NullWorkerSurface {
-    async fn spawn(&self, _ctx: &WorkerSpawnContext, _message: &str, _agent_message: &str) -> Result<Option<String>, String> {
+    async fn spawn(&self, _ctx: &WorkerSpawnContext, _message: &str, _agent_message: &str) -> Result<Option<SpawnedWorker>, String> {
         Ok(None)
     }
     async fn abort(&self, _subtask_id: &str) -> Result<(), String> {
@@ -58,6 +66,8 @@ pub struct ServiceEffects {
     /// Live operator model config — shared with the IPC layer so a save takes
     /// effect on the next dispatch without a restart.
     pub models: Arc<std::sync::Mutex<super::models::FleetModels>>,
+    /// Ledger handle — spawn-time lesson injection records which lessons ran.
+    pub store: Arc<FleetStore>,
 }
 
 #[async_trait]
@@ -85,14 +95,14 @@ impl FleetEffects for ServiceEffects {
         Ok(CheckOutcome { pass: result.pass, output_tail: result.output_tail })
     }
 
-    async fn spawn_worker(&self, ctx: SpawnWorkerCtx) -> Result<Option<String>, String> {
+    async fn spawn_worker(&self, ctx: SpawnWorkerCtx) -> Result<Option<SpawnedWorker>, String> {
         // Chain stamping happens here, once, at the boundary between "who was
         // asked" and "what runs": an operator-assigned chain on the subtask wins,
         // otherwise the task scope resolves against the live fleet model config.
         let mut subtask = ctx.subtask.clone();
         if subtask.model_chain.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
             let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
-            subtask.model_chain = Some(super::models::resolve_chain(&models, ctx.task.agent_ids.as_deref()));
+            subtask.model_chain = Some(resolve_task_chain(self.store.as_ref(), &models, &ctx.task));
         }
         let spawn_ctx = WorkerSpawnContext {
             task: ctx.task.clone(),
@@ -101,7 +111,19 @@ impl FleetEffects for ServiceEffects {
             upstream_artifacts: ctx.upstream_artifacts.clone(),
             upstream_notes: ctx.upstream_notes.clone(),
         };
-        let (message, agent_message) = build_worker_prompt(&spawn_ctx);
+        let (message, mut agent_message) = build_worker_prompt(&spawn_ctx);
+        // Lessons ride the system prompt (standing guidance, survives compaction).
+        // The ids are recorded so adoption can be credited later.
+        if let Ok(rows) = self.store.list_lesson_rows_for_role(&spawn_ctx.subtask.role, 3) {
+            if !rows.is_empty() {
+                let ids: Vec<String> = rows.iter().map(|(id, _)| id.clone()).collect();
+                let _ = self.store.record_lesson_injections(&ctx.task.id, &ids);
+                agent_message.push_str("\n\n【历史教训】\n");
+                for (_, lesson) in &rows {
+                    agent_message.push_str(&format!("- {lesson}\n"));
+                }
+            }
+        }
         self.worker_surface.spawn(&spawn_ctx, &message, &agent_message).await
     }
 
@@ -113,6 +135,30 @@ impl FleetEffects for ServiceEffects {
         // Fire-and-forget — the service's consult consumer drives the actual consultation.
         let _ = self.consult_tx.send((task.id.clone(), subtask.id.clone()));
     }
+}
+
+/// Chain resolution shared by the leader and the worker surface: a team chain
+/// (when the task is scoped to exactly that team's roles) beats the agent/default
+/// chain. One function, so both sides can never disagree about the model.
+pub fn resolve_task_chain(store: &FleetStore, models: &super::models::FleetModels, task: &FleetTask) -> Vec<AgentModelRef> {
+    if let Some(ids) = task.agent_ids.as_deref() {
+        if !ids.is_empty() {
+            if let (Ok(agents), Ok(teams)) = (store.list_agents(), store.list_teams()) {
+                let roles: Vec<String> = ids
+                    .iter()
+                    .filter_map(|id| agents.iter().find(|a| &a.id == id).map(|a| a.role.clone()))
+                    .collect();
+                if let Some(team) = teams.iter().find(|t| {
+                    !t.model_chain.is_empty()
+                        && t.roles.len() == roles.len()
+                        && t.roles.iter().all(|r| roles.contains(r))
+                }) {
+                    return team.model_chain.clone();
+                }
+            }
+        }
+    }
+    super::models::resolve_chain(models, task.agent_ids.as_deref())
 }
 
 pub struct FleetService {
@@ -181,10 +227,8 @@ impl FleetService {
     /// operator default, then the product default. The chain is also the failover
     /// ladder, so a dead provider degrades instead of wedging the task.
     fn leader(&self, task: &FleetTask) -> Option<LeaderRuntime<'_>> {
-        let chain = {
-            let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
-            super::models::resolve_chain(&models, task.agent_ids.as_deref())
-        };
+        let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
+        let chain = resolve_task_chain(self.store.as_ref(), &models, task);
         self.leader_port.as_ref().map(|port| {
             LeaderRuntime::new(port.as_ref(), self.model_ref.clone(), self.heavy_model_ref.clone())
                 .with_chain(chain)
@@ -295,7 +339,12 @@ impl FleetService {
             .map(|a| RoleInfo { role: a.role.clone(), name: a.name.clone(), description: a.description.clone() })
             .collect();
         let playbooks = self.store.list_playbooks_limited(5)?;
-        let plan = match leader.draft_plan(&task, &roles, &playbooks, self.leader_persona.as_deref()).await {
+        let playbook_ids: Vec<String> = playbooks.iter().map(|p| p.id.clone()).collect();
+        if !playbook_ids.is_empty() {
+            let _ = self.store.record_playbook_injections(task_id, &playbook_ids);
+        }
+        let lessons = self.store.list_lessons_for_role("", 5).unwrap_or_default();
+        let plan = match leader.draft_plan(&task, &roles, &playbooks, &lessons, self.leader_persona.as_deref()).await {
             Ok(p) => p,
             Err(err) => {
                 self.record_leader_error(task_id, "plan", &err);
@@ -314,7 +363,10 @@ impl FleetService {
     // ---- plan approval ----
 
     pub async fn approve_plan(&self, task_id: &str) -> Result<FleetTask, String> {
-        self.orchestrator().approve_plan(task_id).await
+        let task = self.orchestrator().approve_plan(task_id).await?;
+        // Signed plan: the skeletons shown for this task now count as used.
+        let _ = self.store.bump_injected_playbooks(task_id);
+        Ok(task)
     }
 
     pub fn reject_plan(&self, task_id: &str, reason: &str) -> Result<FleetTask, String> {
@@ -359,6 +411,16 @@ impl FleetService {
         };
         match &result {
             LeaderReviewResult::Approved { report } => {
+                // Adoption credit: a clean pass (no node reworked) is the only
+                // evidence that the injected lessons actually helped.
+                let clean = self
+                    .store
+                    .list_subtasks(task_id)
+                    .map(|list| list.iter().all(|st| st.rework_count == 0))
+                    .unwrap_or(false);
+                if clean {
+                    let _ = self.store.bump_injected_lessons(task_id);
+                }
                 let require_approval = self.runtime_settings().require_deliverable_approval;
                 self.orchestrator().review_approve_gated(task_id, report, require_approval)?;
                 // 预案沉淀：验收通过的分工结构进 playbook 库。同 goal 查重——重跑相同任务不产生重复预案；
@@ -437,6 +499,11 @@ impl FleetService {
     /// artifact collection → worklog observation → auto-review trigger.
     pub async fn handle_worker_done(&self, subtask_id: &str, outcome_ok: bool, outcome_summary: &str, usage: Option<(u64, u64, Option<String>)>) -> Result<(), String> {
         let Some(st) = self.store.get_subtask(subtask_id)? else { return Ok(()) };
+        // Settlement must be idempotent: a host-exit sweep and the worker's own
+        // terminal event can both arrive, and a second pass would burn a retry.
+        if !matches!(st.status, FleetSubtaskStatus::Running | FleetSubtaskStatus::Consulting) {
+            return Ok(());
+        }
         // 成本落账（F2/D4 链闭环）：终态用量快照进 budget_ledger——成功失败都记，
         // 返工/超时的 token 同样是成本；cost_est 暂无定价数据先记 0，tokens 是硬通货。
         if let Some((tokens_in, tokens_out, provider)) = usage {
@@ -456,6 +523,46 @@ impl FleetService {
                 for p in expected {
                     if std::path::Path::new(dir).join(p).exists() {
                         artifacts.push((p.clone(), FleetArtifactKind::Other, None));
+                    }
+                }
+            }
+        }
+        // Change tracking: what this node touched, and whether it collided with a
+        // sibling. Recorded before completion so the ledger has it even if the
+        // completion settlement itself fails.
+        if let (Some(dir), Some(base)) = (task.workspace_dir.as_deref(), st.base_sha.as_deref()) {
+            if let Ok(files) = super::workspace::FleetWorkspace::changed_files(std::path::Path::new(dir), base).await {
+                if !files.is_empty() {
+                    let _ = self.store.append_event(
+                        &st.task_id,
+                        FleetEventType::FilesChanged,
+                        &serde_json::json!({ "subtaskId": st.id, "nodeId": st.node_id, "files": files }),
+                    );
+                    if let Ok(events) = self.store.list_events(&st.task_id) {
+                        let mine: std::collections::HashSet<&String> = files.iter().collect();
+                        let mut collisions: Vec<String> = vec![];
+                        for event in events.iter().filter(|e| e.event_type == FleetEventType::FilesChanged) {
+                            let other_id = event.payload.get("subtaskId").and_then(|v| v.as_str()).unwrap_or("");
+                            if other_id == st.id {
+                                continue;
+                            }
+                            if let Some(other) = event.payload.get("files").and_then(|v| v.as_array()) {
+                                for path in other.iter().filter_map(|v| v.as_str()) {
+                                    if mine.contains(&path.to_string()) {
+                                        collisions.push(path.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        collisions.sort();
+                        collisions.dedup();
+                        if !collisions.is_empty() {
+                            let _ = self.store.append_event(
+                                &st.task_id,
+                                FleetEventType::ScopeConflict,
+                                &serde_json::json!({ "subtaskId": st.id, "files": collisions }),
+                            );
+                        }
                     }
                 }
             }
@@ -487,6 +594,15 @@ impl FleetService {
 
     pub async fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
         self.orchestrator().cancel_task(task_id).await
+    }
+
+    /// Re-run a task: same project, intake and agent scope, fresh ledger and
+    /// workspace. The old task stays as the comparison baseline.
+    pub fn clone_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        let task = self.must_task(task_id)?;
+        let title = format!("{}（重跑）", task.title);
+        self.orchestrator()
+            .create_task(&task.project_id, &title, &task.intake_text, task.agent_ids.clone())
     }
 
     /// Delete the ledger rows for a task (workspace stays on disk as evidence).
@@ -591,13 +707,13 @@ mod tests {
 
     #[async_trait]
     impl WorkerSurface for MockWorkerSurface {
-        async fn spawn(&self, _ctx: &WorkerSpawnContext, _message: &str, _agent_message: &str) -> Result<Option<String>, String> {
+        async fn spawn(&self, _ctx: &WorkerSpawnContext, _message: &str, _agent_message: &str) -> Result<Option<SpawnedWorker>, String> {
             if self.fail_spawn {
                 return Err("provider unavailable".into());
             }
             let id = format!("sess-{}", self.spawned.lock().unwrap().len());
             self.spawned.lock().unwrap().push(id.clone());
-            Ok(Some(id))
+            Ok(Some(SpawnedWorker { session_id: id, session_file: None }))
         }
         async fn abort(&self, subtask_id: &str) -> Result<(), String> {
             self.aborted.lock().unwrap().push(subtask_id.to_string());
@@ -645,6 +761,8 @@ mod tests {
             started_at: None,
             status,
             session_id: None,
+            session_file: None,
+            base_sha: None,
             result_summary: None,
             retry_count: 0,
             rework_count: 0,
@@ -664,6 +782,7 @@ mod tests {
             worker_surface: surface,
             consult_tx,
             models: Arc::clone(&models),
+            store: Arc::clone(&store),
         });
         let service = Arc::new(FleetService::new(
             Arc::clone(&store),
@@ -713,6 +832,7 @@ mod tests {
             worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),
+            store: Arc::clone(&store),
         });
         let service = Arc::new(FleetService::new(store.clone(), effects, Some(Arc::new(MockLeaderPort {
             clarify_responses: Mutex::new(vec![]),
@@ -745,6 +865,7 @@ mod tests {
             worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),
+            store: Arc::clone(&store),
         });
         let leader = MockLeaderPort {
             clarify_responses: Mutex::new(vec![r#"{"type":"questions","questions":["要什么格式","预算多少"]}"#.into()]),
@@ -854,5 +975,56 @@ mod tests {
         let paused = store.get_task("t1").unwrap().unwrap();
         assert_eq!(paused.status, FleetTaskStatus::Paused);
         assert!(paused.reject_reason.unwrap_or_default().contains("预算"));
+    }
+
+    #[test]
+    fn team_chain_wins_when_task_matches_the_team() {
+        let store = FleetStore::open_memory().unwrap();
+        let mut agent = crate::core::fleet::types::FleetAgent {
+            id: "a1".into(),
+            name: "架构师".into(),
+            description: None,
+            role: "arch".into(),
+            system_prompt: String::new(),
+            model_chain: vec![],
+            permission_profile: "standard".into(),
+            knowledge_dir: String::new(),
+            builtin: false,
+            stats: Default::default(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        agent.model_chain = vec![];
+        store.upsert_agent(&agent).unwrap();
+        let mut team = crate::core::fleet::types::FleetTeam {
+            id: "tm1".into(),
+            name: "小队".into(),
+            roles: vec!["arch".into()],
+            model_chain: vec![AgentModelRef { provider: "AI-VBV".into(), model_id: "x".into(), thinking_level: None }],
+            created_at: 0,
+            updated_at: 0,
+        };
+        store.upsert_team(&team).unwrap();
+        let mut task = test_task("t1", FleetTaskStatus::Dispatch);
+        task.agent_ids = Some(vec!["a1".into()]);
+        let models = crate::core::fleet::models::FleetModels::default();
+        let chain = resolve_task_chain(&store, &models, &task);
+        assert_eq!(chain[0].provider, "AI-VBV", "team chain must beat the task default");
+        team.model_chain.clear();
+        store.upsert_team(&team).unwrap();
+        let fallback = resolve_task_chain(&store, &models, &task);
+        assert_ne!(fallback[0].provider, "AI-VBV");
+    }
+
+    #[test]
+    fn clone_creates_a_fresh_task_with_the_same_intake() {
+        let surface = Arc::new(MockWorkerSurface::ok());
+        let (_store, service) = service_with(surface);
+        let original = service.create_task("p1", "采集", "帮我爬站", None).unwrap();
+        let cloned = service.clone_task(&original.id).unwrap();
+        assert_ne!(cloned.id, original.id);
+        assert_eq!(cloned.intake_text, original.intake_text);
+        assert!(cloned.title.contains("重跑"));
+        assert_eq!(cloned.status, FleetTaskStatus::Intake);
     }
 }

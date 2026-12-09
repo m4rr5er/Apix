@@ -442,18 +442,29 @@ Raven 自己给了数据：一轮真实进化的成本**主要来自被测 agent
 - 预案 `use_count` 真正自增，`list_playbooks_limited` 改为按使用次数 + 时间排序
 - 角色失败分布查询 `failure_classes_by_role`（能力画像原料）
 
-### 13.6 仍未做（明确，不含糊）
+### 13.6 补齐记录（原"仍未做"项已全部落地）
 
-| 项 | 原因 | 下一步 |
-|---|---|---|
-| 工人会话在战争房间点开 | `spawn` 已返回 `sessionFile`，但存它需要给 subtasks 加列 + 迁移；本轮时间留给主线 | 加 `session_file` 列 + `sessions_scan_one` |
-| 教训注入 leader 规划提示词 | 需要改 `draft_plan` 签名并更新测试夹具 | 与预案合并成一个"经验块"注入 |
-| 并行写冲突预警 | 需要每节点提交前后快照（`git rev-parse HEAD`）才能算改动集合 | 加 `base_sha` 列 |
-| 采纳计数（lesson `adopted_count`） | 需要"注入后是否一次通过"的回溯判定 | 结算时按任务返工数回写 |
-| 迷你基准 / 密封测试集 | 依赖稳定评测与预算闸门（§11.5 结论） | M5 |
-| 团队级模型链 / 模板 | 未在本轮范围 | M5 |
+| 项 | 实现 |
+|---|---|
+| 工人会话可在界面点开 | subtasks 新增 `session_file` 列；spawn 从 pi-host 返回里取 `sessionFile` 落库；车道卡片出「会话」按钮，`sessions_scan_one` 扫单个文件后用现有会话详情页打开 |
+| 教训注入 leader 规划 | `draft_plan` 增 `lessons` 参数，`build_plan_prompt` 出「历史教训」段（最多 5 条） |
+| 并行写冲突预警 | 每节点 spawn 时记 `base_sha`，结算时算自身改动文件 → `FilesChanged` 事件；与同任务其它节点改动取交集 → `ScopeConflict` 事件（车道与流水可见） |
+| 教训采纳计数 | `lesson_injections` 记录注入；任务**零返工通过**时 `adopted_count += 1`，排序真正反映"帮上忙" |
+| 预案效果化 | 注入时只记 `playbook_injections`，**计划被批准**才 `use_count += 1`；排序按使用次数 + 时间 |
+| 回灌健壮性 | 基线比对改字节级（二进制安全）；unix 保留可执行位；相同内容视为已同步不误报冲突；git 路径关闭引号 |
+| 结算幂等 | `handle_worker_done` 只处理 Running/Consulting，HostExited 与工人终态双到达不再多扣重试 |
+| 任务重跑 | `fleet_clone_task` + 战争房间「重跑」按钮（同 intake/编制，新台账，旧任务留作对比基线） |
+| 团队级模型链 | `FleetTeam.model_chain` + 团队表单链编辑器；任务按团队指派时团队链优先于任务默认链 |
 
-### 13.7 本轮验证
+### 13.7 仍未做（明确留给 M5）
+
+| 项 | 原因 |
+|---|---|
+| 迷你基准 / 密封测试集 | 依赖稳定评测预算与多轮试验，属研究级设施 |
+| 团队模板导入导出 | 与模板市场一起做才有意义 |
+| 成本定价（cost_est 恒为 0） | 缺各供应商定价表 |
+
+### 13.8 本轮验证
 
 - `cargo test --lib fleet`：**66 passed**
 - `npx tsc --noEmit`：0 错误

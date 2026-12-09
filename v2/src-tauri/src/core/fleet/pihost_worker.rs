@@ -158,7 +158,7 @@ impl PihostWorkerSurface {
 impl WorkerSurface for PihostWorkerSurface {
     /// Spawn: pi-host session with the full brief as system prompt (role setting survives
     /// compaction — key v2 design decision), short message as the first user prompt.
-    async fn spawn(&self, ctx: &WorkerSpawnContext, message: &str, agent_message: &str) -> Result<Option<String>, String> {
+    async fn spawn(&self, ctx: &WorkerSpawnContext, message: &str, agent_message: &str) -> Result<Option<super::service::SpawnedWorker>, String> {
         let Some(workspace) = ctx.task.workspace_dir.clone() else {
             return Err("worker spawn requires initialized workspace".into());
         };
@@ -192,6 +192,7 @@ impl WorkerSurface for PihostWorkerSurface {
             }
         };
         let mut session_id = String::new();
+        let mut session_file: Option<String> = None;
         let mut last_err = String::new();
         for (index, (provider, model_id)) in chain.iter().enumerate() {
             // fresh id per attempt: a half-spawned session must never collide with the retry
@@ -205,7 +206,11 @@ impl WorkerSurface for PihostWorkerSurface {
                 .spawn_session_full(&candidate_id, &workspace, None, Some(agent_message), Some(model.as_str()), None, None, true)
                 .await
             {
-                Ok(_) => {
+                Ok(response) => {
+                    session_file = response
+                        .get("sessionFile")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
                     session_id = candidate_id;
                     break;
                 }
@@ -253,7 +258,7 @@ impl WorkerSurface for PihostWorkerSurface {
             let _ = super::policy::clear_session_level(&self.user_data_dir, &session_id);
             return Err(format!("worker dispatch rejected: {e}"));
         }
-        Ok(Some(session_id))
+        Ok(Some(super::service::SpawnedWorker { session_id, session_file }))
     }
 
     /// A10 manual stop: abort the in-flight session. Terminal settlement rides the normal

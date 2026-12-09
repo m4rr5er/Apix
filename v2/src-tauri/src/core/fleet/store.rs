@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS subtasks (
 	started_at INTEGER,
 	status TEXT NOT NULL,
 	session_id TEXT,
+	session_file TEXT,
+	base_sha TEXT,
 	result_summary TEXT,
 	retry_count INTEGER NOT NULL DEFAULT 0,
 	rework_count INTEGER NOT NULL DEFAULT 0,
@@ -128,6 +130,17 @@ CREATE TABLE IF NOT EXISTS failures (
     ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_failures_role ON failures(role);
+
+CREATE TABLE IF NOT EXISTS playbook_injections (
+    task_id TEXT NOT NULL,
+    playbook_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, playbook_id)
+);
+CREATE TABLE IF NOT EXISTS lesson_injections (
+    task_id TEXT NOT NULL,
+    lesson_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, lesson_id)
+);
 
 CREATE TABLE IF NOT EXISTS lessons (
     id TEXT PRIMARY KEY,
@@ -223,6 +236,15 @@ impl FleetStore {
         }
         if !self.has_column("subtasks", "timeout_minutes")? {
             self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN timeout_minutes INTEGER").map_err(|e| e.to_string())?;
+        }
+        if !self.has_column("teams", "model_chain")? {
+            self.conn().execute_batch("ALTER TABLE teams ADD COLUMN model_chain TEXT").map_err(|e| e.to_string())?;
+        }
+        if !self.has_column("subtasks", "session_file")? {
+            self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN session_file TEXT").map_err(|e| e.to_string())?;
+        }
+        if !self.has_column("subtasks", "base_sha")? {
+            self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN base_sha TEXT").map_err(|e| e.to_string())?;
         }
         if !self.has_column("subtasks", "started_at")? {
             self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN started_at INTEGER").map_err(|e| e.to_string())?;
@@ -338,8 +360,8 @@ impl FleetStore {
         let status = serde_json::to_string(&st.status).map_err(|e| e.to_string())?.trim_matches('"').to_string();
         self.conn()
             .execute(
-                "INSERT INTO subtasks (id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
+                "INSERT INTO subtasks (id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
                 params![
                     st.id,
                     st.task_id,
@@ -364,6 +386,8 @@ impl FleetStore {
                     st.failover_count as i64,
                     st.created_at as i64,
                     st.updated_at as i64,
+                    st.session_file,
+                    st.base_sha,
                 ],
             )
             .map_err(|e| format!("insert subtask failed: {e}"))?;
@@ -397,11 +421,13 @@ impl FleetStore {
             failover_count: row.get::<_, i64>(20)? as u32,
             created_at: row.get::<_, i64>(21)? as u64,
             updated_at: row.get::<_, i64>(22)? as u64,
+            session_file: row.get::<_, Option<String>>(23)?,
+            base_sha: row.get::<_, Option<String>>(24)?,
         })
     }
 
     const SUBTASK_COLS: &'static str =
-        "id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at";
+        "id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha";
 
     pub fn list_subtasks(&self, task_id: &str) -> Result<Vec<FleetSubtask>, String> {
         let sql = format!("SELECT {} FROM subtasks WHERE task_id = ?1 ORDER BY seq", Self::SUBTASK_COLS);
@@ -695,6 +721,67 @@ impl FleetStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
+    /// Remember which skeletons were shown to the leader for this task. Usage is
+    /// only credited later, when the plan is actually signed — "shown" is not "used".
+    pub fn record_playbook_injections(&self, task_id: &str, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            self.conn()
+                .execute(
+                    "INSERT OR IGNORE INTO playbook_injections (task_id, playbook_id) VALUES (?1, ?2)",
+                    params![task_id, id],
+                )
+                .map_err(|e| format!("record playbook injection failed: {e}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn bump_injected_playbooks(&self, task_id: &str) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "UPDATE playbooks SET use_count = use_count + 1
+                 WHERE id IN (SELECT playbook_id FROM playbook_injections WHERE task_id = ?1)",
+                params![task_id],
+            )
+            .map_err(|e| format!("bump injected playbooks failed: {e}"))?;
+        Ok(())
+    }
+
+    pub fn record_lesson_injections(&self, task_id: &str, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            self.conn()
+                .execute(
+                    "INSERT OR IGNORE INTO lesson_injections (task_id, lesson_id) VALUES (?1, ?2)",
+                    params![task_id, id],
+                )
+                .map_err(|e| format!("record lesson injection failed: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// A lesson earns credit only when the task it guided passed without rework.
+    pub fn bump_injected_lessons(&self, task_id: &str) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "UPDATE lessons SET adopted_count = adopted_count + 1
+                 WHERE id IN (SELECT lesson_id FROM lesson_injections WHERE task_id = ?1)",
+                params![task_id],
+            )
+            .map_err(|e| format!("bump injected lessons failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Lesson rows (id + text) for a role — injection tracking needs the ids.
+    pub fn list_lesson_rows_for_role(&self, role: &str, limit: usize) -> Result<Vec<(String, String)>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT id, lesson FROM lessons WHERE role = ?1 OR role = '' ORDER BY adopted_count DESC, created_at DESC LIMIT ?2")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![role, limit as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
     pub fn bump_playbook_use(&self, ids: &[String]) -> Result<(), String> {
         for id in ids {
             self.conn()
@@ -786,8 +873,8 @@ impl FleetStore {
     pub fn upsert_team(&self, team: &FleetTeam) -> Result<(), String> {
         self.conn()
             .execute(
-                "INSERT OR REPLACE INTO teams (id, name, roles, created_at, updated_at) VALUES (?1,?2,?3,?4,?5)",
-                params![team.id, team.name, to_json(&team.roles)?, team.created_at as i64, team.updated_at as i64],
+                "INSERT OR REPLACE INTO teams (id, name, roles, created_at, updated_at, model_chain) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![team.id, team.name, to_json(&team.roles)?, team.created_at as i64, team.updated_at as i64, to_json(&team.model_chain)?],
             )
             .map_err(|e| format!("upsert team failed: {e}"))?;
         Ok(())
@@ -795,7 +882,7 @@ impl FleetStore {
 
     pub fn list_teams(&self) -> Result<Vec<FleetTeam>, String> {
         let conn_guard_5 = self.conn();
-        let mut stmt = conn_guard_5.prepare("SELECT id, name, roles, created_at, updated_at FROM teams ORDER BY created_at").map_err(|e| e.to_string())?;
+        let mut stmt = conn_guard_5.prepare("SELECT id, name, roles, created_at, updated_at, model_chain FROM teams ORDER BY created_at").map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(FleetTeam {
@@ -804,6 +891,7 @@ impl FleetStore {
                     roles: parse_json(row.get::<_, Option<String>>(2)?, vec![]),
                     created_at: row.get::<_, i64>(3)? as u64,
                     updated_at: row.get::<_, i64>(4)? as u64,
+                    model_chain: parse_json(row.get::<_, Option<String>>(5)?, vec![]),
                 })
             })
             .map_err(|e| e.to_string())?
@@ -962,6 +1050,8 @@ impl FleetStore {
                 started_at: None,
                 status: if n.deps.is_empty() { FleetSubtaskStatus::Queued } else { FleetSubtaskStatus::Blocked },
                 session_id: None,
+                session_file: None,
+                base_sha: None,
                 result_summary: None,
                 retry_count: 0,
                 rework_count: 0,
@@ -993,7 +1083,7 @@ impl FleetStore {
         let status = serde_json::to_string(&st.status).map_err(|e| e.to_string())?.trim_matches('"').to_string();
         self.conn()
             .execute(
-                "UPDATE subtasks SET task_id=?2, node_id=?3, seq=?4, kind=?5, role=?6, agent_entity_id=?7, title=?8, brief=?9, deps=?10, expected_artifacts=?11, check_command=?12, model_chain=?13, timeout_minutes=?14, started_at=?15, status=?16, session_id=?17, result_summary=?18, retry_count=?19, rework_count=?20, failover_count=?21, updated_at=?22 WHERE id=?1",
+                "UPDATE subtasks SET task_id=?2, node_id=?3, seq=?4, kind=?5, role=?6, agent_entity_id=?7, title=?8, brief=?9, deps=?10, expected_artifacts=?11, check_command=?12, model_chain=?13, timeout_minutes=?14, started_at=?15, status=?16, session_id=?17, result_summary=?18, retry_count=?19, rework_count=?20, failover_count=?21, updated_at=?22, session_file=?23, base_sha=?24 WHERE id=?1",
                 params![
                     st.id,
                     st.task_id,
@@ -1017,6 +1107,8 @@ impl FleetStore {
                     st.rework_count as i64,
                     st.failover_count as i64,
                     now_ms() as i64,
+                    st.session_file,
+                    st.base_sha,
                 ],
             )
             .map_err(|e| format!("update subtask failed: {e}"))?;
@@ -1210,6 +1302,8 @@ mod tests {
             started_at: None,
             status: FleetSubtaskStatus::Queued,
             session_id: None,
+            session_file: None,
+            base_sha: None,
             result_summary: None,
             retry_count: 0,
             rework_count: 0,

@@ -2,8 +2,8 @@
 // Board = the work's view (tasks); detail = the people's view (role lanes with
 // live node states). Density-first: this is an operations console, not marketing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAtomValue } from "jotai";
-import { activeProjectIdAtom, fleetOpenTaskIdAtom, projectsAtom } from "../atoms";
+import { useAtomValue, useSetAtom } from "jotai";
+import { activeProjectIdAtom, fleetOpenTaskIdAtom, openSessionInTabsAtom, pageAtom, projectsAtom } from "../atoms";
 import { bridge, notifyFleetChanged, type FleetArtifact, type FleetEvent, type FleetSubtask, type FleetTask, onFleetChanged } from "../bridge";
 import { FlowEdges } from "./FlowEdges";
 
@@ -149,7 +149,8 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
   const [busy, setBusy] = useState(false);
   // Agent scope: picking an agent here makes the task run on that agent's model
   // chain (configured from its card in 智能体). No agent = the task default chain.
-  const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
+  const [agents, setAgents] = useState<{ id: string; name: string; role?: string }[]>([]);
+  const [teams, setTeams] = useState<{ id: string; name: string; roles: string[]; modelChain?: { provider: string; modelId: string }[] }[]>([]);
   const [agentId, setAgentId] = useState("");
   const [chains, setChains] = useState<Record<string, { provider: string; modelId: string }[]>>({});
   const [defaultChain, setDefaultChain] = useState<{ provider: string; modelId: string }[]>([]);
@@ -158,12 +159,14 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
     let cancelled = false;
     void (async () => {
       try {
-        const [list, models] = await Promise.all([
-          invoke<{ id: string; name: string }[]>("fleet_list_agents"),
+        const [list, teamList, models] = await Promise.all([
+          invoke<{ id: string; name: string; role: string }[]>("fleet_list_agents"),
+          invoke<{ id: string; name: string; roles: string[]; modelChain?: { provider: string; modelId: string }[] }[]>("fleet_list_teams").catch(() => []),
           bridge.fleetModelsGet(),
         ]);
         if (cancelled) return;
-        setAgents(list.map((a) => ({ id: a.id, name: a.name })));
+        setAgents(list.map((a) => ({ id: a.id, name: a.name, role: a.role })));
+        setTeams(teamList);
         setChains(models.agents ?? {});
         setDefaultChain(models.defaultChain ?? []);
       } catch {
@@ -175,7 +178,17 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
     };
   }, []);
 
-  const activeChain = agentId ? (chains[agentId] ?? defaultChain) : defaultChain;
+  const selectedTeam = agentId.startsWith("team:") ? teams.find((t) => `team:${t.id}` === agentId) : undefined;
+  const scopeAgentIds: string[] = selectedTeam
+    ? agents.filter((a) => a.role && selectedTeam.roles.includes(a.role)).map((a) => a.id)
+    : agentId
+      ? [agentId]
+      : [];
+  const activeChain = selectedTeam
+    ? (selectedTeam.modelChain?.length ? selectedTeam.modelChain : defaultChain)
+    : agentId
+      ? (chains[agentId] ?? defaultChain)
+      : defaultChain;
   const chainLabel = activeChain.length > 0
     ? activeChain.map((m) => `${m.provider}/${m.modelId}`).join(" → ")
     : "qoder/DeepSeek-Flash → AI-VBV/deepseek-v4.1-flash-1017";
@@ -184,7 +197,7 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
     if (!title.trim() || !intake.trim() || busy) return;
     setBusy(true);
     try {
-      await bridge.fleetCreateTask(projectId, title.trim(), intake.trim(), agentId ? [agentId] : undefined);
+      await bridge.fleetCreateTask(projectId, title.trim(), intake.trim(), scopeAgentIds.length ? scopeAgentIds : undefined);
       onDone();
     } catch {
       setBusy(false);
@@ -203,9 +216,20 @@ function CreateTaskCard({ projectId, onDone, onCancel }: { projectId: string; on
       <div className="fleet-create-scope">
         <select className="fleet-create-select" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
           <option value="">不指定智能体——用任务默认链</option>
-          {agents.map((a) => (
-            <option key={a.id} value={a.id}>{a.name}</option>
-          ))}
+          {teams.length > 0 && (
+            <optgroup label="按团队指派">
+              {teams.map((t) => (
+                <option key={t.id} value={`team:${t.id}`}>团队：{t.name}（{t.roles.length} 人）</option>
+              ))}
+            </optgroup>
+          )}
+          {agents.length > 0 && (
+            <optgroup label="按智能体指派">
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <span className="fleet-create-chain fleet-mono">{chainLabel}</span>
       </div>
@@ -441,6 +465,21 @@ function DeliveryPanel({ task, onChanged, onDeleted }: { task: FleetTask; onChan
     }
   };
 
+  const rerun = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const cloned = await bridge.fleetCloneTask(task.id);
+      onDeleted?.();
+      onChanged();
+      setNote(`已创建重跑任务：${cloned.title}`);
+    } catch (e) {
+      setNote(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async () => {
     if (!window.confirm("删除这个任务的台账？工作区目录会保留在项目 .fleet 下。")) return;
     setBusy(true);
@@ -532,6 +571,9 @@ function DeliveryPanel({ task, onChanged, onDeleted }: { task: FleetTask; onChan
                   确认交付
                 </button>
               )}
+              <button className="btn btn-ghost delivery-btn" disabled={busy} onClick={() => void rerun()}>
+                重跑
+              </button>
               <button className="btn btn-ghost delivery-btn delivery-danger" disabled={busy} onClick={() => void remove()}>
                 删除任务
               </button>
@@ -579,6 +621,8 @@ const EVENT_LABELS: Record<string, string> = {
   "worker-recovered": "工人恢复",
   "approval-requested": "待审批",
   "worker-spawned": "工人上岗",
+  "files-changed": "文件变更",
+  "scope-conflict": "写入冲突",
   "worker-slept": "工人休眠",
   "worker-woke": "工人唤醒",
   "model-failover": "模型切换",
@@ -853,6 +897,19 @@ const SUB_STATUS_META: Record<FleetSubtask["status"], { label: string; tone: str
 };
 
 function SubtaskCard({ sub, taskId, onChanged }: { sub: FleetSubtask; taskId?: string; onChanged?: () => void }) {
+  const setPage = useSetAtom(pageAtom);
+  const openSession = useSetAtom(openSessionInTabsAtom);
+  const openTranscript = async () => {
+    if (!sub.sessionFile) return;
+    try {
+      const session = await bridge.sessionsScanOne(sub.sessionFile);
+      if (!session) return;
+      openSession(session);
+      setPage("sessions");
+    } catch {
+      /* transcript missing on disk — nothing to open */
+    }
+  };
   const skippable = (sub.status === "queued" || sub.status === "blocked" || sub.status === "failed") && taskId && onChanged;
   const meta = SUB_STATUS_META[sub.status] ?? { label: sub.status, tone: "neutral" };
   const duration = sub.startedAt ? Math.max(0, (sub.status === "running" ? Date.now() : sub.updatedAt) - sub.startedAt) : null;
@@ -875,6 +932,11 @@ function SubtaskCard({ sub, taskId, onChanged }: { sub: FleetSubtask; taskId?: s
         ) : null}
         {duration !== null && (sub.status === "running" || sub.status === "done") && (
           <span className="sub-duration fleet-mono">{formatDuration(duration)}</span>
+        )}
+        {sub.sessionFile && (
+          <button className="sub-skip-btn" data-tip="打开这名工人的会话记录" onClick={() => void openTranscript()}>
+            会话
+          </button>
         )}
       </div>
       <div className="sub-title">{sub.title}</div>

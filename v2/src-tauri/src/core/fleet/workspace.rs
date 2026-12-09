@@ -5,6 +5,21 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+/// Byte-exact variant for file content comparisons (binary-safe).
+async fn exec_git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>, String> {
+    let output = tokio::process::Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("git spawn failed: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("git {:?} failed", args));
+    }
+    Ok(output.stdout)
+}
+
 /// Run git with args in cwd; returns stdout on success. Mirrors TS execGit minimal surface.
 async fn exec_git(args: &[&str], cwd: &Path) -> Result<String, String> {
     let output = tokio::process::Command::new("git")
@@ -74,6 +89,21 @@ impl FleetWorkspace {
         Ok(out.lines().last().unwrap_or("").trim().to_string())
     }
 
+    /// Current HEAD — the baseline a single node's diff is measured against.
+    pub async fn head_sha(dir: &Path) -> Result<String, String> {
+        let out = exec_git(&["rev-parse", "HEAD"], dir).await?;
+        Ok(out.trim().to_string())
+    }
+
+    /// Paths this node changed since its own baseline (spawn HEAD).
+    pub async fn changed_files(dir: &Path, base: &str) -> Result<Vec<String>, String> {
+        if base.is_empty() {
+            return Ok(vec![]);
+        }
+        let out = exec_git(&["-c", "core.quotepath=false", "diff", "--name-only", &format!("{base}..HEAD")], dir).await?;
+        Ok(out.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+    }
+
     /// What the task actually produced: changed files + stat + a bounded patch.
     pub async fn diff_summary(dir: &Path, patch_limit: usize) -> Result<serde_json::Value, String> {
         let base = Self::base_sha(dir).await?;
@@ -121,7 +151,7 @@ impl FleetWorkspace {
         for rel in names.lines().map(str::trim).filter(|l| !l.is_empty()) {
             let src = workspace.join(rel);
             let dst = project.join(rel);
-            let baseline = exec_git(&["show", &format!("{base}:{rel}")], workspace).await.ok();
+            let baseline = exec_git_bytes(&["show", &format!("{base}:{rel}")], workspace).await.ok();
             let src_exists = src.exists();
             if !src_exists {
                 // file removed by the task: only delete when the project copy still
@@ -130,7 +160,7 @@ impl FleetWorkspace {
                     continue;
                 }
                 match (&baseline, std::fs::read(&dst)) {
-                    (Some(base_text), Ok(current)) if base_text.as_bytes() == current.as_slice() => {
+                    (Some(base_bytes), Ok(current)) if base_bytes.as_slice() == current.as_slice() => {
                         if !dry_run {
                             if let Err(e) = std::fs::remove_file(&dst) {
                                 return Err(format!("remove {rel} failed: {e}"));
@@ -158,7 +188,7 @@ impl FleetWorkspace {
                     continue;
                 }
                 let unchanged = match &baseline {
-                    Some(base_text) => base_text.as_bytes() == current.as_slice(),
+                    Some(base_bytes) => base_bytes.as_slice() == current.as_slice(),
                     None => false,
                 };
                 if !unchanged {
@@ -178,6 +208,14 @@ impl FleetWorkspace {
                     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
                 std::fs::copy(&src, &dst).map_err(|e| format!("copy {rel} failed: {e}"))?;
+                // keep the executable bit on unix (scripts would silently lose +x)
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = std::fs::metadata(&src) {
+                        let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(meta.permissions().mode()));
+                    }
+                }
             }
             applied.push(rel.to_string());
         }

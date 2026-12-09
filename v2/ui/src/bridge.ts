@@ -157,6 +157,8 @@ export interface FleetSubtask {
   deps: string[];
   status: "queued" | "blocked" | "running" | "done" | "rework" | "failed" | "skipped" | "consulting";
   sessionId?: string;
+  sessionFile?: string;
+  baseSha?: string;
   startedAt?: number;
   resultSummary?: string;
   retryCount: number;
@@ -415,6 +417,7 @@ sessionsReadHistory: (path: string, max?: number) =>
     notifyFleetChanged();
     return task;
   },
+  sessionsScanOne: (path: string) => invoke<ScannedSession | null>("sessions_scan_one", { path }),
   fleetListArtifacts: (taskId: string) => invoke<FleetArtifact[]>("fleet_list_artifacts", { taskId }),
   fleetBudget: (taskId: string) =>
     invoke<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } }>("fleet_budget", { taskId }),
@@ -422,6 +425,11 @@ sessionsReadHistory: (path: string, max?: number) =>
     invoke<{ base: string; stat: string; files: string[]; patch: string }>("fleet_workspace_diff", { taskId }),
   fleetApplyToProject: (taskId: string, dryRun: boolean) =>
     invoke<{ applied: string[]; conflicts: string[]; missing: string[]; dryRun: boolean }>("fleet_apply_to_project", { taskId, dryRun }),
+  fleetCloneTask: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_clone_task", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
   fleetDeleteTask: async (taskId: string) => {
     await invoke<void>("fleet_delete_task", { taskId });
     notifyFleetChanged();

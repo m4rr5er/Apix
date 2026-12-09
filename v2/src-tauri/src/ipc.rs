@@ -177,6 +177,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         worker_surface,
         consult_tx,
         models: Arc::clone(&fleet_models),
+        store: Arc::clone(&fleet_store),
     });
     let leader_port = pihost.as_ref().map(|host| Arc::new(PihostLeaderPort::new(Arc::clone(host))) as Arc<dyn crate::core::fleet::leader::LeaderModelPort>);
     let mut fleet_service = FleetService::new(
@@ -696,6 +697,21 @@ fn default_sessions_root() -> PathBuf {
     PathBuf::from(home).join(".pi").join("agent").join("sessions")
 }
 
+/// Scan a single session file (fleet worker transcripts are not in the catalog).
+#[tauri::command]
+pub async fn sessions_scan_one(path: String) -> Result<Value, String> {
+    let file = std::path::PathBuf::from(&path);
+    let Some(parent) = file.parent() else { return Ok(Value::Null) };
+    let target = path.replace('/', "\\").to_lowercase();
+    let found = crate::core::sessions::scan_sessions(parent)
+        .into_iter()
+        .find(|s| s.path.to_string_lossy().replace('/', "\\").to_lowercase() == target);
+    match found {
+        Some(session) => serde_json::to_value(session).map_err(|e| e.to_string()),
+        None => Ok(Value::Null),
+    }
+}
+
 /// Read user/assistant text history from a session file for the detail timeline.
 #[tauri::command]
 pub async fn sessions_read_history(path: String, max: Option<usize>) -> Result<Value, String> {
@@ -900,6 +916,13 @@ pub async fn fleet_apply_to_project(state: State<'_, Arc<AppState>>, task_id: St
         dry_run.unwrap_or(true),
     )
     .await
+}
+
+/// Re-run a task with the same intake and agent scope.
+#[tauri::command]
+pub async fn fleet_clone_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let task = state.fleet.clone_task(&task_id)?;
+    serde_json::to_value(task).map_err(|e| e.to_string())
 }
 
 /// Remove a task from the ledger (the workspace directory stays as evidence).
@@ -1293,7 +1316,13 @@ pub async fn terminal_close(state: State<'_, Arc<AppState>>, id: String) -> Resu
 
 /// Create or update a fleet team (role squad preset).
 #[tauri::command]
-pub fn fleet_upsert_team(state: State<'_, Arc<AppState>>, id: String, name: String, roles: Vec<String>) -> Result<(), String> {
+pub fn fleet_upsert_team(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    name: String,
+    roles: Vec<String>,
+    model_chain: Option<Vec<Value>>,
+) -> Result<(), String> {
     use crate::core::fleet::types::FleetTeam;
     let now = crate::core::fleet::store::now_ms();
     if name.trim().is_empty() {
@@ -1304,6 +1333,7 @@ pub fn fleet_upsert_team(state: State<'_, Arc<AppState>>, id: String, name: Stri
         id: if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id },
         name: name.trim().to_string(),
         roles,
+        model_chain: serde_json::from_value(Value::Array(model_chain.unwrap_or_default())).unwrap_or_default(),
         created_at: existing.as_ref().map(|t| t.created_at).unwrap_or(now),
         updated_at: now,
     };
