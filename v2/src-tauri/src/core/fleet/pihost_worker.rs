@@ -46,6 +46,8 @@ pub struct PihostWorkerSurface {
     user_data_dir: std::path::PathBuf,
     /// Live guardrails (worker security level) — read at spawn time.
     runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+    /// Ledger for worker-side model failover events.
+    store: Arc<super::store::FleetStore>,
 }
 
 impl PihostWorkerSurface {
@@ -56,8 +58,9 @@ impl PihostWorkerSurface {
         done_tx: mpsc::UnboundedSender<WorkerDoneEvent>,
         user_data_dir: std::path::PathBuf,
         runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+        store: Arc<super::store::FleetStore>,
     ) -> Arc<Self> {
-        Self::start_with_silence(host, done_tx, user_data_dir, runtime, DEFAULT_TURN_TIMEOUT_MS)
+        Self::start_with_silence(host, done_tx, user_data_dir, runtime, store, DEFAULT_TURN_TIMEOUT_MS)
     }
 
     pub fn start_with_silence(
@@ -65,9 +68,10 @@ impl PihostWorkerSurface {
         done_tx: mpsc::UnboundedSender<WorkerDoneEvent>,
         user_data_dir: std::path::PathBuf,
         runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+        store: Arc<super::store::FleetStore>,
         silence_ms: u64,
     ) -> Arc<Self> {
-        let surface = Arc::new(Self { host, trackers: Arc::new(Mutex::new(HashMap::new())), done_tx, silence_ms, user_data_dir, runtime });
+        let surface = Arc::new(Self { host, trackers: Arc::new(Mutex::new(HashMap::new())), done_tx, silence_ms, user_data_dir, runtime, store });
         surface.spawn_event_router();
         surface.spawn_timeout_scanner();
         surface
@@ -211,6 +215,16 @@ impl WorkerSurface for PihostWorkerSurface {
                     last_err = err;
                     if let Some((next_provider, next_model)) = chain.get(index + 1) {
                         eprintln!("[fleet] model failover: worker {model} → {next_provider}/{next_model}");
+                        let _ = self.store.append_event(
+                            &ctx.task.id,
+                            super::types::FleetEventType::ModelFailover,
+                            &serde_json::json!({
+                                "from": model,
+                                "to": format!("{next_provider}/{next_model}"),
+                                "stage": "worker-spawn",
+                                "lastError": last_err,
+                            }),
+                        );
                     }
                 }
             }

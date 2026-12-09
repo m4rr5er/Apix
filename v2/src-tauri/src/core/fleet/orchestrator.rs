@@ -110,7 +110,7 @@ fn is_active_subtask(status: FleetSubtaskStatus) -> bool {
 /// unbounded — consultation just stops "the same error brainlessly repeated a 3rd+ time".
 const CHECK_CONSULT_THRESHOLD: u32 = 3;
 
-const LEASE_TTL_MS: u64 = 5 * 60 * 1000;
+pub const LEASE_TTL_MS: u64 = 5 * 60 * 1000;
 
 pub struct FleetOrchestrator<'a> {
     store: &'a FleetStore,
@@ -222,7 +222,42 @@ impl<'a> FleetOrchestrator<'a> {
     /// in the next pass until quiescence or exit from dispatch/monitor.
     /// The loop is mandatory: check nodes have no external completion callback —
     /// single-pass scheduling would leave their downstream waiting for unblock forever.
+    /// Budget enforcement. Cost accounting exists (budget_ledger) but nothing
+    /// ever read it — a task could burn through any cap and keep going.
+    fn budget_exceeded(&self, task: &FleetTask) -> Result<Option<String>, String> {
+        let Some(budget) = &task.budget else { return Ok(None) };
+        if let Some(max_tokens) = budget.max_tokens {
+            if max_tokens > 0 {
+                let (tokens_in, tokens_out) = self.store.budget_totals(&task.id)?;
+                let used = tokens_in + tokens_out;
+                if used >= max_tokens {
+                    return Ok(Some(format!("token 预算超限：已用 {used} / 上限 {max_tokens}")));
+                }
+            }
+        }
+        if let Some(max_ms) = budget.max_duration_ms {
+            if max_ms > 0 {
+                let elapsed = now_ms().saturating_sub(task.created_at);
+                if elapsed >= max_ms {
+                    return Ok(Some(format!("时长预算超限：已用 {elapsed}ms / 上限 {max_ms}ms")));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn tick(&self, task_id: &str) -> Result<(), String> {
+        let task = self.must_task(task_id)?;
+        if matches!(task.status, FleetTaskStatus::Dispatch | FleetTaskStatus::Monitor) {
+            if let Some(reason) = self.budget_exceeded(&task)? {
+                self.store.append_event(task_id, FleetEventType::BudgetWarning, &serde_json::json!({ "reason": reason }))?;
+                let mut paused = task.clone();
+                paused.status = FleetTaskStatus::Paused;
+                paused.reject_reason = Some(reason);
+                self.store.update_task(&paused)?;
+                return Ok(());
+            }
+        }
         for _guard in 0..32 {
             let task = self.must_task(task_id)?;
             if task.status != FleetTaskStatus::Dispatch && task.status != FleetTaskStatus::Monitor {
@@ -290,13 +325,30 @@ impl<'a> FleetOrchestrator<'a> {
             self.store.acquire_lease(&st.id, LEASE_TTL_MS)?;
             let upstream = self.upstream_artifacts_for(&task.id, &st)?;
             let ctx = SpawnWorkerCtx { task: task.clone(), subtask: started.clone(), agent, upstream_artifacts: upstream };
-            if let Some(session_id) = self.effects.spawn_worker(ctx).await? {
-                let mut with_session = started.clone();
-                with_session.session_id = Some(session_id);
-                self.store.update_subtask(&with_session)?;
-                self.store.increment_agent_stat(&st.role, "tasks")?;
+            match self.effects.spawn_worker(ctx).await {
+                Ok(Some(session_id)) => {
+                    let mut with_session = started.clone();
+                    with_session.session_id = Some(session_id);
+                    self.store.update_subtask(&with_session)?;
+                    self.store.increment_agent_stat(&st.role, "tasks")?;
+                    running += 1;
+                }
+                Ok(None) => {
+                    // spawn declined (no host): put the node back in the queue instead
+                    // of leaving it "running" with no session behind it
+                    let mut queued = st.clone();
+                    queued.status = FleetSubtaskStatus::Queued;
+                    self.store.update_subtask(&queued)?;
+                    self.store.release_lease(&st.id)?;
+                }
+                Err(err) => {
+                    // a failed spawn is a failed attempt: retry/fail, never a zombie.
+                    // Stop this scheduling round — burning every retry inside one
+                    // fixed-point loop would fail the node before any backoff.
+                    self.record_spawn_failure(&st, &err)?;
+                    return Ok(false);
+                }
             }
-            running += 1;
             changed = true;
         }
 
@@ -325,6 +377,35 @@ impl<'a> FleetOrchestrator<'a> {
             }
         }
         Ok(changed)
+    }
+
+    /// Spawn failure accounting: same retry ladder as a worker failure, but done
+    /// inline because we are already inside a tick (re-entering would recurse).
+    fn record_spawn_failure(&self, st: &FleetSubtask, error: &str) -> Result<(), String> {
+        self.store.release_lease(&st.id)?;
+        if st.retry_count < self.opts.max_retry {
+            let mut retried = st.clone();
+            retried.status = FleetSubtaskStatus::Queued;
+            retried.retry_count = st.retry_count + 1;
+            retried.result_summary = Some(format!("重试({})：派工失败 {error}", st.retry_count + 1));
+            self.store.update_subtask(&retried)?;
+            self.store.append_event(
+                &st.task_id,
+                FleetEventType::SubtaskRetry,
+                &serde_json::json!({ "subtaskId": st.id, "error": error, "count": st.retry_count + 1 }),
+            )?;
+        } else {
+            let mut failed = st.clone();
+            failed.status = FleetSubtaskStatus::Failed;
+            failed.result_summary = Some(format!("派工失败：{error}"));
+            self.store.update_subtask(&failed)?;
+            self.store.append_event(
+                &st.task_id,
+                FleetEventType::SubtaskFailed,
+                &serde_json::json!({ "subtaskId": st.id, "error": error }),
+            )?;
+        }
+        Ok(())
     }
 
     /// Check node: machine verification. Pass → done; fail → verified upstream dep nodes
@@ -693,32 +774,56 @@ impl<'a> FleetOrchestrator<'a> {
         self.tick(task_id).await
     }
 
-    pub fn pause_task(&self, task_id: &str) -> Result<FleetTask, String> {
+    /// Pause freezes dispatch AND stops the workers already running — a paused
+    /// task that keeps burning tokens is not paused, it is hidden.
+    pub async fn pause_task(&self, task_id: &str) -> Result<FleetTask, String> {
         let mut task = self.must_task(task_id)?;
         if is_terminal_task(task.status) {
             return Err(format!("task {} is {:?}", task_id, task.status));
         }
+        self.abort_live_workers(task_id).await?;
         task.status = FleetTaskStatus::Paused;
         self.store.update_task(&task)?;
         Ok(task)
     }
 
+    /// Abort every live worker of a task and release its leases. Shared by pause,
+    /// cancel and skip paths so no exit leaves a session running behind.
+    async fn abort_live_workers(&self, task_id: &str) -> Result<(), String> {
+        for st in self.store.list_subtasks(task_id)? {
+            if st.status == FleetSubtaskStatus::Running || st.status == FleetSubtaskStatus::Consulting {
+                let _ = self.effects.abort_worker(&st.id).await;
+                let mut updated = st.clone();
+                updated.status = FleetSubtaskStatus::Queued;
+                updated.result_summary = Some("任务已暂停/取消，工人已中止".into());
+                self.store.update_subtask(&updated)?;
+            }
+            self.store.release_lease(&st.id)?;
+        }
+        Ok(())
+    }
+
     pub fn resume_task(&self, task_id: &str) -> Result<FleetTask, String> {
         let mut task = self.must_task(task_id)?;
         assert_status(&task, &[FleetTaskStatus::Paused])?;
-        task.status = FleetTaskStatus::Dispatch;
+        // Resume where the task actually was: pausing during review must not drag
+        // it back to dispatch (all nodes terminal → review is the honest state).
+        let subtasks = self.store.list_subtasks(task_id)?;
+        let all_terminal = !subtasks.is_empty()
+            && subtasks
+                .iter()
+                .all(|s| matches!(s.status, FleetSubtaskStatus::Done | FleetSubtaskStatus::Skipped));
+        task.status = if all_terminal { FleetTaskStatus::Review } else { FleetTaskStatus::Dispatch };
         self.store.update_task(&task)?;
         Ok(task)
     }
 
-    pub fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
+    pub async fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
         let mut task = self.must_task(task_id)?;
         if task.status == FleetTaskStatus::Done || task.status == FleetTaskStatus::Failed {
             return Err(format!("task {task_id} already terminal"));
         }
-        for st in self.store.list_subtasks(task_id)? {
-            self.store.release_lease(&st.id)?;
-        }
+        self.abort_live_workers(task_id).await?;
         task.status = FleetTaskStatus::Canceled;
         self.store.update_task(&task)?;
         Ok(task)
@@ -769,6 +874,40 @@ impl<'a> FleetOrchestrator<'a> {
                 continue;
             }
             self.tick(&task.id).await?;
+        }
+        Ok(recovered)
+    }
+
+    /// Boot recovery: a fresh process has no pi sessions, so every `running`
+    /// subtask is by definition orphaned. Requeue them all (leases are renewed
+    /// during normal operation, so expiry alone cannot detect this), then give
+    /// each affected task one scheduling round.
+    pub async fn recover_orphans(&self) -> Result<Vec<String>, String> {
+        let mut recovered = Vec::new();
+        for st in self.store.list_running_subtasks()? {
+            let mut updated = st.clone();
+            updated.status = FleetSubtaskStatus::Queued;
+            updated.result_summary = Some("进程重启，重新排队".into());
+            self.store.update_subtask(&updated)?;
+            self.store.release_lease(&st.id)?;
+            self.store.append_event(
+                &st.task_id,
+                FleetEventType::WorkerRecovered,
+                &serde_json::json!({ "subtaskId": st.id, "reason": "process-restart" }),
+            )?;
+            recovered.push(st.id);
+        }
+        let mut tasks: Vec<String> = self
+            .store
+            .list_all_tasks()?
+            .into_iter()
+            .filter(|t| matches!(t.status, FleetTaskStatus::Dispatch | FleetTaskStatus::Monitor))
+            .map(|t| t.id)
+            .collect();
+        tasks.sort();
+        tasks.dedup();
+        for task_id in tasks {
+            let _ = self.tick(&task_id).await;
         }
         Ok(recovered)
     }

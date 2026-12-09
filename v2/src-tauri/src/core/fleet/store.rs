@@ -492,6 +492,19 @@ impl FleetStore {
         Ok(true)
     }
 
+    /// Push a running subtask's lease forward. Without renewal a 5-minute TTL
+    /// expires mid-task and recovery treats a healthy worker as orphaned.
+    pub fn renew_lease(&self, subtask_id: &str, ttl_ms: u64) -> Result<(), String> {
+        let expires = crate::core::fleet::store::now_ms() as i64 + ttl_ms as i64;
+        self.conn()
+            .execute(
+                "UPDATE leases SET expires_at = ?1 WHERE subtask_id = ?2",
+                params![expires, subtask_id],
+            )
+            .map_err(|e| format!("renew lease failed: {e}"))?;
+        Ok(())
+    }
+
     pub fn release_lease(&self, subtask_id: &str) -> Result<(), String> {
         self.conn()
             .execute("DELETE FROM leases WHERE subtask_id = ?1", params![subtask_id])

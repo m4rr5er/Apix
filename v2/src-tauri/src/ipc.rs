@@ -153,6 +153,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
             worker_done_tx,
             user_data_dir.clone(),
             Arc::clone(&fleet_runtime),
+            Arc::clone(&fleet_store),
         ),
         None => Arc::new(crate::core::fleet::service::NullWorkerSurface),
     };
@@ -202,6 +203,38 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         fleet_runtime,
         user_data_dir,
     });
+
+    // Boot recovery: nothing is running in a fresh process, so any subtask left
+    // "running" by the previous run is orphaned — requeue before serving traffic.
+    {
+        let fleet_boot = Arc::clone(&state.fleet);
+        tokio::spawn(async move {
+            match fleet_boot.recover_orphans().await {
+                Ok(ids) if !ids.is_empty() => eprintln!("[fleet] boot recovery requeued {} subtask(s)", ids.len()),
+                Ok(_) => {}
+                Err(e) => eprintln!("[fleet] boot recovery failed: {e}"),
+            }
+        });
+    }
+
+    // Lease heartbeat: renewal keeps a healthy worker's lease valid so recovery
+    // only ever reclaims genuinely orphaned nodes.
+    {
+        let fleet_lease = Arc::clone(&state.fleet);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                interval.tick().await;
+                if let Ok(running) = fleet_lease.store.list_running_subtasks() {
+                    for st in running {
+                        let _ = fleet_lease
+                            .store
+                            .renew_lease(&st.id, crate::core::fleet::orchestrator::LEASE_TTL_MS);
+                    }
+                }
+            }
+        });
+    }
 
     // Background driver: worker-done settlement + consult queue drainage.
     let fleet_for_driver = Arc::clone(&state.fleet);
@@ -858,14 +891,14 @@ pub async fn fleet_run_review(state: State<'_, Arc<AppState>>, task_id: String) 
 /// Cancel a fleet task — terminal state, workers wind down on next settlement tick.
 #[tauri::command]
 pub async fn fleet_cancel_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.cancel_task(&task_id)?;
+    let task = state.fleet.cancel_task(&task_id).await?;
     serde_json::to_value(task).map_err(|e| e.to_string())
 }
 
 /// Pause a running fleet task — dispatch frozen until resumed.
 #[tauri::command]
 pub async fn fleet_pause_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.pause_task(&task_id)?;
+    let task = state.fleet.pause_task(&task_id).await?;
     serde_json::to_value(task).map_err(|e| e.to_string())
 }
 

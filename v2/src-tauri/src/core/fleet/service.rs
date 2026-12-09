@@ -185,7 +185,9 @@ impl FleetService {
             super::models::resolve_chain(&models, task.agent_ids.as_deref())
         };
         self.leader_port.as_ref().map(|port| {
-            LeaderRuntime::new(port.as_ref(), self.model_ref.clone(), self.heavy_model_ref.clone()).with_chain(chain)
+            LeaderRuntime::new(port.as_ref(), self.model_ref.clone(), self.heavy_model_ref.clone())
+                .with_chain(chain)
+                .with_store(self.store.as_ref(), &task.id)
         })
     }
 
@@ -229,6 +231,21 @@ impl FleetService {
     /// One leader clarify round: either a follow-up question batch, or ready → auto-plan.
     pub async fn step_clarify(&self, task_id: &str) -> Result<ClarifyStepOutcome, String> {
         let task = self.must_task(task_id)?;
+        // Round cap: a leader that keeps asking would never reach planning. At the
+        // cap we stop interviewing and plan with what the intake already gave us.
+        if self.orchestrator().clarify_capped(task_id)? {
+            let mut updated = task.clone();
+            if updated.understanding.is_none() {
+                updated.understanding = Some(FleetTaskUnderstanding {
+                    goal: updated.title.clone(),
+                    deliverables: vec![],
+                    boundary: String::new(),
+                });
+                self.store.update_task(&updated)?;
+            }
+            self.step_plan(task_id).await?;
+            return Ok(ClarifyStepOutcome::Ready);
+        }
         let Some(leader) = self.leader(&task) else { return Ok(ClarifyStepOutcome::NoLeader) };
         let result = match leader.clarify(&task, self.leader_persona.as_deref()).await {
             Ok(r) => r,
@@ -455,24 +472,35 @@ impl FleetService {
 
     // ---- task lifecycle passthrough ----
 
-    pub fn pause_task(&self, task_id: &str) -> Result<FleetTask, String> {
-        self.orchestrator().pause_task(task_id)
+    pub async fn pause_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        self.orchestrator().pause_task(task_id).await
     }
 
     pub fn resume_task(&self, task_id: &str) -> Result<FleetTask, String> {
         self.orchestrator().resume_task(task_id)
     }
 
-    pub fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
-        self.orchestrator().cancel_task(task_id)
+    pub async fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
+        self.orchestrator().cancel_task(task_id).await
     }
 
     pub async fn skip_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {
         self.orchestrator().skip_subtask(task_id, subtask_id).await
     }
 
+    /// Test seam: one scheduling round without going through the public drives.
+    #[cfg(test)]
+    pub async fn crate_tick_for_test(&self, task_id: &str) {
+        let _ = self.orchestrator().tick(task_id).await;
+    }
+
     pub async fn recover(&self) -> Result<Vec<String>, String> {
         self.orchestrator().recover().await
+    }
+
+    /// Boot sweep: requeue every subtask left `running` by a previous process.
+    pub async fn recover_orphans(&self) -> Result<Vec<String>, String> {
+        self.orchestrator().recover_orphans().await
     }
 
     // ---- helpers ----
@@ -533,18 +561,104 @@ mod tests {
 
     struct MockWorkerSurface {
         spawned: Mutex<Vec<String>>,
+        aborted: Mutex<Vec<String>>,
+        fail_spawn: bool,
+    }
+
+    impl MockWorkerSurface {
+        fn ok() -> Self {
+            Self { spawned: Mutex::new(vec![]), aborted: Mutex::new(vec![]), fail_spawn: false }
+        }
+        fn failing() -> Self {
+            Self { spawned: Mutex::new(vec![]), aborted: Mutex::new(vec![]), fail_spawn: true }
+        }
     }
 
     #[async_trait]
     impl WorkerSurface for MockWorkerSurface {
         async fn spawn(&self, _ctx: &WorkerSpawnContext, _message: &str, _agent_message: &str) -> Result<Option<String>, String> {
+            if self.fail_spawn {
+                return Err("provider unavailable".into());
+            }
             let id = format!("sess-{}", self.spawned.lock().unwrap().len());
             self.spawned.lock().unwrap().push(id.clone());
             Ok(Some(id))
         }
-        async fn abort(&self, _subtask_id: &str) -> Result<(), String> {
+        async fn abort(&self, subtask_id: &str) -> Result<(), String> {
+            self.aborted.lock().unwrap().push(subtask_id.to_string());
             Ok(())
         }
+    }
+
+    fn test_task(id: &str, status: FleetTaskStatus) -> FleetTask {
+        FleetTask {
+            id: id.into(),
+            project_id: "p1".into(),
+            title: "t".into(),
+            intake_text: "i".into(),
+            clarify_log: vec![],
+            understanding: None,
+            consent: None,
+            budget: None,
+            plan: None,
+            status,
+            workspace_dir: None,
+            leader_session_id: None,
+            reject_reason: None,
+            agent_ids: None,
+            created_at: crate::core::fleet::store::now_ms(),
+            updated_at: crate::core::fleet::store::now_ms(),
+        }
+    }
+
+    fn test_subtask(id: &str, task_id: &str, status: FleetSubtaskStatus) -> FleetSubtask {
+        FleetSubtask {
+            id: id.into(),
+            task_id: task_id.into(),
+            node_id: "n1".into(),
+            seq: 1,
+            kind: FleetSubtaskKind::Agent,
+            role: "coder".into(),
+            agent_entity_id: None,
+            title: "sub".into(),
+            brief: "brief".into(),
+            deps: vec![],
+            expected_artifacts: None,
+            check_command: None,
+            model_chain: None,
+            timeout_minutes: None,
+            started_at: None,
+            status,
+            session_id: None,
+            result_summary: None,
+            retry_count: 0,
+            rework_count: 0,
+            failover_count: 0,
+            created_at: crate::core::fleet::store::now_ms(),
+            updated_at: crate::core::fleet::store::now_ms(),
+        }
+    }
+
+    fn service_with(surface: Arc<MockWorkerSurface>) -> (Arc<FleetStore>, Arc<FleetService>) {
+        let store = Arc::new(FleetStore::open_memory().unwrap());
+        let (consult_tx, consult_rx) = mpsc::unbounded_channel();
+        let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
+        let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
+        let effects = Arc::new(ServiceEffects {
+            resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
+            worker_surface: surface,
+            consult_tx,
+            models: Arc::clone(&models),
+        });
+        let service = Arc::new(FleetService::new(
+            Arc::clone(&store),
+            effects,
+            None,
+            consult_rx,
+            models,
+            runtime,
+        ));
+        (store, service)
     }
 
     struct MockLeaderPort {
@@ -581,7 +695,7 @@ mod tests {
         let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
-            worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
+            worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),
         });
@@ -613,7 +727,7 @@ mod tests {
         let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
             resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
-            worker_surface: Arc::new(MockWorkerSurface { spawned: Mutex::new(vec![]) }),
+            worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),
         });
@@ -669,4 +783,61 @@ mod tests {
         assert_eq!(reloaded[0].status, FleetSubtaskStatus::Running, "retry requeues and redispatches");
     }
 
+
+    #[tokio::test]
+    async fn cancel_stops_live_workers_and_releases_leases() {
+        let surface = Arc::new(MockWorkerSurface::ok());
+        let (store, service) = service_with(Arc::clone(&surface));
+        store.insert_task(&test_task("t1", FleetTaskStatus::Dispatch)).unwrap();
+        store.insert_subtask(&test_subtask("s1", "t1", FleetSubtaskStatus::Running)).unwrap();
+        store.acquire_lease("s1", 60_000).unwrap();
+
+        service.cancel_task("t1").await.unwrap();
+
+        assert_eq!(surface.aborted.lock().unwrap().as_slice(), ["s1".to_string()]);
+        assert_eq!(store.get_task("t1").unwrap().unwrap().status, FleetTaskStatus::Canceled);
+        assert!(store.expired_leases().unwrap().is_empty(), "cancel must release leases");
+    }
+
+    #[tokio::test]
+    async fn spawn_failure_requeues_instead_of_leaving_running() {
+        let surface = Arc::new(MockWorkerSurface::failing());
+        let (store, service) = service_with(Arc::clone(&surface));
+        store.insert_task(&test_task("t1", FleetTaskStatus::Dispatch)).unwrap();
+        store.insert_subtask(&test_subtask("s1", "t1", FleetSubtaskStatus::Queued)).unwrap();
+
+        service.crate_tick_for_test("t1").await;
+
+        let st = store.get_subtask("s1").unwrap().unwrap();
+        assert_eq!(st.status, FleetSubtaskStatus::Queued, "failed spawn must not leave the node running");
+        assert_eq!(st.retry_count, 1, "failed spawn consumes one retry");
+    }
+
+    #[tokio::test]
+    async fn resume_returns_to_review_when_all_nodes_terminal() {
+        let surface = Arc::new(MockWorkerSurface::ok());
+        let (store, service) = service_with(surface);
+        store.insert_task(&test_task("t1", FleetTaskStatus::Paused)).unwrap();
+        store.insert_subtask(&test_subtask("s1", "t1", FleetSubtaskStatus::Done)).unwrap();
+
+        let resumed = service.resume_task("t1").unwrap();
+        assert_eq!(resumed.status, FleetTaskStatus::Review, "pausing during review must resume into review");
+    }
+
+    #[tokio::test]
+    async fn budget_overrun_pauses_the_task() {
+        let surface = Arc::new(MockWorkerSurface::ok());
+        let (store, service) = service_with(surface);
+        let mut task = test_task("t1", FleetTaskStatus::Dispatch);
+        task.budget = Some(FleetBudget { concurrency_cap: None, max_cost_usd: None, max_tokens: Some(10), max_duration_ms: None });
+        store.insert_task(&task).unwrap();
+        store.insert_subtask(&test_subtask("s1", "t1", FleetSubtaskStatus::Queued)).unwrap();
+        store.record_budget("t1", "qoder", 8, 5, 0.0).unwrap();
+
+        service.crate_tick_for_test("t1").await;
+
+        let paused = store.get_task("t1").unwrap().unwrap();
+        assert_eq!(paused.status, FleetTaskStatus::Paused);
+        assert!(paused.reject_reason.unwrap_or_default().contains("预算"));
+    }
 }

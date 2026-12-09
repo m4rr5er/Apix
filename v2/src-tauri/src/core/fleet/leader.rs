@@ -184,11 +184,21 @@ pub struct LeaderRuntime<'a> {
     heavy_model_ref: Option<AgentModelRef>,
     /// Ordered failover chain — empty means "run the single configured slot".
     chain: Vec<AgentModelRef>,
+    /// Optional ledger: when present, every model switch lands as a ModelFailover
+    /// event so the operator can see it in the task timeline.
+    store: Option<&'a super::store::FleetStore>,
+    task_id: Option<String>,
 }
 
 impl<'a> LeaderRuntime<'a> {
     pub fn new(model: &'a dyn LeaderModelPort, model_ref: Option<AgentModelRef>, heavy_model_ref: Option<AgentModelRef>) -> Self {
-        Self { model, model_ref, heavy_model_ref, chain: vec![] }
+        Self { model, model_ref, heavy_model_ref, chain: vec![], store: None, task_id: None }
+    }
+
+    pub fn with_store(mut self, store: &'a super::store::FleetStore, task_id: &str) -> Self {
+        self.store = Some(store);
+        self.task_id = Some(task_id.to_string());
+        self
     }
 
     /// Operator-configured chain (index 0 preferred). When set it overrides the
@@ -286,6 +296,18 @@ impl<'a> LeaderRuntime<'a> {
                     next.provider,
                     next.model_id
                 );
+                if let (Some(store), Some(task_id)) = (self.store, self.task_id.as_deref()) {
+                    let _ = store.append_event(
+                        task_id,
+                        FleetEventType::ModelFailover,
+                        &serde_json::json!({
+                            "from": label,
+                            "to": format!("{}/{}", next.provider, next.model_id),
+                            "strikes": Self::MODEL_STRIKES,
+                            "lastError": last_err,
+                        }),
+                    );
+                }
             }
         }
         Err(format!(
