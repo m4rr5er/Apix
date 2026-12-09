@@ -1817,6 +1817,12 @@ body {
 }
 
 .warroom-back {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   padding: var(--s1) var(--s2);
 }
 
@@ -2459,7 +2465,7 @@ body {
 
 .git-commit-time {
   color: var(--fg-30);
-  font-size: 10px;
+  font-size: var(--fs-micro);
   flex-shrink: 0;
   width: 40px;
   text-align: right;
@@ -2570,7 +2576,7 @@ html[data-theme="light"] .team-card-head:hover {
   text-overflow: ellipsis;
 }
 .team-card-count {
-  font-size: 10px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -2597,7 +2603,7 @@ html[data-theme="light"] .team-card-head:hover {
   line-height: 1.2;
 }
 .team-agg-label {
-  font-size: 9px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   letter-spacing: 0.06em;
 }
@@ -2665,7 +2671,7 @@ html[data-theme="light"] .member-row:hover {
 }
 .member-role {
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   border: 1px solid var(--line-subtle);
   border-radius: 4px;
@@ -2677,7 +2683,7 @@ html[data-theme="light"] .member-row:hover {
 }
 .member-builtin {
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   letter-spacing: 0.04em;
   border: 1px solid var(--line-subtle);
@@ -2724,7 +2730,7 @@ html[data-theme="light"] .member-row:hover {
   background: none;
   border: none;
   padding: 2px 6px;
-  font-size: 10px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   cursor: pointer;
   border-radius: 4px;
@@ -2778,7 +2784,7 @@ html[data-theme="light"] .member-action:hover {
   letter-spacing: 0.08em;
 }
 .reserve-hint {
-  font-size: 10px;
+  font-size: var(--fs-micro);
   color: var(--fg-30);
 }
 .reserve-rows .member-row {
@@ -2822,7 +2828,7 @@ html[data-theme="light"] .agent-card:hover {
 }
 
 .agent-role-chip {
-  font-size: 9px;
+  font-size: var(--fs-micro);
   color: var(--fg-50);
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -2853,7 +2859,7 @@ html[data-theme="light"] .agent-card:hover {
 }
 
 .agent-builtin {
-  font-size: 9px;
+  font-size: var(--fs-micro);
   color: var(--fg-30);
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -2877,7 +2883,7 @@ html[data-theme="light"] .agent-card:hover {
 }
 
 .agent-model {
-  font-size: 10px;
+  font-size: var(--fs-micro);
   color: var(--fg-30);
   border: 1px solid var(--line-subtle);
   border-radius: 2px;
@@ -2916,7 +2922,7 @@ html[data-theme="light"] .agent-card:hover {
 }
 
 .agent-stat-label {
-  font-size: 10px;
+  font-size: var(--fs-micro);
   letter-spacing: 0.04em;
   color: var(--fg-30);
 }
@@ -4648,6 +4654,11 @@ html[data-theme="light"] .sidebar-segment-pill {
 .fleet-status-done, .fleet-status-completed { background: var(--ok); }
 .fleet-status-failed, .fleet-status-rejected { background: var(--err); }
 .fleet-status-paused, .fleet-status-blocked { background: var(--warn); }
+.fleet-status-intake, .fleet-status-plan { background: var(--fg-30); }
+.fleet-status-clarify, .fleet-status-awaiting-plan-approval { background: var(--info); }
+.fleet-status-dispatch, .fleet-status-monitor { background: var(--accent); }
+.fleet-status-review, .fleet-status-awaiting-deliverable-approval { background: var(--warn); }
+.fleet-status-canceled { background: var(--line-strong); }
 
 /* ---- bottom utility bar: icons only, tooltips carry the words ---- */
 
@@ -11165,33 +11176,193 @@ html[data-theme="light"] .forge-rail-roundel {
   white-space: nowrap;
 }
 
-/* war-room delivery strip — evidence (artifacts), cost (usage) and the way back
-   into the project (diff + apply-back), all on one row above the lanes */
-.warroom-delivery {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 2fr);
+/* ============================================================
+   fleet polish pass — one type ladder, one spacing rhythm.
+   Rules applied: 11px floor for meta text, real mono for ids and
+   numbers, borders instead of shadows, actions on a single baseline.
+   ============================================================ */
+
+/* -- task board: a reading column, not a stretched canvas -- */
+.fleet-board {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 var(--s6) var(--s6);
+  gap: 10px;
+}
+.fleet-board-inner { display: contents; }
+
+.fleet-card {
+  border-left-width: 2px;
+  border-left-color: var(--line);
+  padding: 12px var(--s4);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.fleet-card:hover { background: color-mix(in srgb, var(--bg-2) 94%, white); }
+.fleet-st-clarify { border-left-color: var(--info); }
+.fleet-st-plan,
+.fleet-st-awaiting-plan-approval { border-left-color: var(--info); }
+.fleet-st-dispatch,
+.fleet-st-monitor { border-left-color: var(--accent); }
+.fleet-st-review,
+.fleet-st-awaiting-deliverable-approval { border-left-color: var(--warn); }
+.fleet-st-done { border-left-color: var(--ok); }
+.fleet-st-failed { border-left-color: var(--err); }
+.fleet-st-paused,
+.fleet-st-canceled { border-left-color: var(--line-strong); }
+
+.fleet-card-head { margin-bottom: 4px; }
+.fleet-card-title { font-size: var(--fs-body); font-weight: 600; letter-spacing: -0.01em; }
+.fleet-card-intake { margin-bottom: var(--s2); font-size: var(--fs-meta); color: var(--fg-50); }
+.fleet-card-meta { gap: var(--s4); }
+
+/* mono is a promise: ids, timings and token counts use the mono stack */
+.fleet-mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.01em;
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-chip {
+  font-size: var(--fs-micro);
+  line-height: 1;
+  padding: 4px 8px;
+  font-weight: 500;
+}
+
+/* -- create card: same column as the board -- */
+.fleet-create {
+  width: calc(100% - 48px);
+  max-width: 960px;
+  margin: 0 auto var(--s4);
+  padding: var(--s4);
   gap: var(--s3);
-  padding: var(--s3) var(--s4);
+}
+.fleet-create-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding-top: var(--s1);
+  border-top: 1px solid var(--line-subtle);
+}
+.fleet-create-select {
+  height: 28px;
+  padding: 0 var(--s2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--fg-100);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+}
+.fleet-create-chain {
+  color: var(--fg-30);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* -- war room header: instrument strip that wraps instead of overflowing -- */
+.warroom-header { padding: var(--s4) var(--s6) var(--s3); }
+.warroom-header-top { margin-bottom: var(--s2); }
+.warroom-vitals {
+  display: flex;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  flex-wrap: wrap;
+}
+.warroom-progress { width: 160px; height: 3px; }
+.warroom-vital { font-size: var(--fs-micro); color: var(--fg-50); font-variant-numeric: tabular-nums; }
+.warroom-vital-sep { height: 10px; }
+.warroom-vital-id { font-size: var(--fs-micro); font-family: var(--font-mono); color: var(--fg-30); }
+
+/* -- lanes: role is a label, not a headline -- */
+.warroom-lanes { gap: var(--s3); padding: var(--s3) var(--s6); }
+.warroom-lane { min-width: 232px; border-color: var(--line); }
+.warroom-lane-head { padding: 6px var(--s3); align-items: center; }
+.warroom-role { font-size: var(--fs-body); font-weight: 600; letter-spacing: -0.01em; }
+.warroom-count { font-family: var(--font-mono); font-size: var(--fs-micro); }
+.warroom-lane-body { padding: 10px; gap: var(--s2); }
+
+/* -- subtask card: denser, quieter, readable -- */
+.sub-card { padding: 10px 12px; background: var(--bg-2); }
+.sub-card-head { margin-bottom: 2px; gap: var(--s2); }
+.sub-title { font-size: var(--fs-body); line-height: 1.4; }
+.sub-result { margin-top: 8px; padding-top: 8px; font-size: var(--fs-meta); }
+.sub-kind,
+.sub-duration,
+.sub-scars { font-family: var(--font-mono); font-size: var(--fs-micro); }
+
+/* -- ticker: console strip with breathing room -- */
+.warroom-ticker { height: 168px; }
+.warroom-ticker-head { padding: var(--s2) var(--s6); }
+.warroom-ticker-title { font-size: var(--fs-micro); letter-spacing: 0.06em; color: var(--fg-50); }
+.warroom-ticker-count { font-family: var(--font-mono); font-size: var(--fs-micro); }
+.warroom-ticker-body { padding: var(--s2) var(--s6); }
+.ticker-row { font-size: var(--fs-micro); line-height: 1.7; }
+.ticker-time { font-family: var(--font-mono); color: var(--fg-30); }
+
+/* -- action strip (clarify / plan): one column, aligned with lanes -- */
+.action-strip { margin: var(--s3) var(--s6) 0; padding: var(--s4); }
+.action-strip-title { font-size: var(--fs-body); font-weight: 600; margin-bottom: var(--s3); }
+.clarify-role { width: 44px; font-size: var(--fs-micro); letter-spacing: 0.04em; }
+.clarify-turn { font-size: var(--fs-body); }
+.clarify-input { height: 34px; padding: 0 var(--s3); }
+.plan-node { padding: 8px var(--s3); }
+.plan-node-role { font-size: var(--fs-micro); width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-node-deps { font-family: var(--font-mono); font-size: var(--fs-micro); }
+
+/* -- delivery strip: three labelled blocks on hairlines, actions on one baseline -- */
+.warroom-delivery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s6);
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--fg-100) 2%, transparent);
+  background: var(--bg-1);
+  flex-shrink: 0;
 }
-@media (max-width: 1100px) {
-  .warroom-delivery { grid-template-columns: minmax(0, 1fr); }
+.delivery-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.7fr) minmax(0, 2.2fr);
+  gap: 0;
+  align-items: start;
 }
-.delivery-block { min-width: 0; }
+.delivery-block { min-width: 0; padding: 0 var(--s4); }
+.delivery-block:first-child { padding-left: 0; }
+.delivery-block + .delivery-block { border-left: 1px solid var(--line-subtle); }
 .delivery-head {
   display: flex;
   align-items: center;
   gap: var(--s2);
   flex-wrap: wrap;
-  margin-bottom: 4px;
+  min-height: 20px;
+  margin-bottom: 2px;
 }
-.delivery-title { font-size: var(--fs-micro); letter-spacing: 0.06em; color: var(--fg-50); }
-.delivery-count { font-size: var(--fs-micro); color: var(--fg-30); }
+.delivery-title {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  color: var(--fg-50);
+  text-transform: uppercase;
+}
+.delivery-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--fg-30);
+  font-variant-numeric: tabular-nums;
+}
 .delivery-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
-.delivery-btn { padding: 3px 9px; font-size: var(--fs-micro); }
+.delivery-btn {
+  height: 24px;
+  padding: 0 10px;
+  font-size: var(--fs-micro);
+  line-height: 22px;
+}
 .delivery-danger { color: var(--err); }
-.delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .delivery-item {
   font-size: var(--fs-micro);
   color: var(--fg-70);
@@ -11199,21 +11370,41 @@ html[data-theme="light"] .forge-rail-roundel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.delivery-empty { font-size: var(--fs-micro); color: var(--fg-30); }
-.delivery-meta { font-size: var(--fs-micro); color: var(--fg-50); }
-.delivery-plan { display: flex; gap: var(--s3); flex-wrap: wrap; margin-top: 6px; font-size: var(--fs-micro); color: var(--fg-50); }
+.delivery-empty,
+.delivery-meta { font-size: var(--fs-micro); color: var(--fg-50); line-height: 1.6; }
+.delivery-meta.fleet-mono { color: var(--fg-50); }
+.delivery-plan {
+  display: flex;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  font-size: var(--fs-micro);
+  color: var(--fg-50);
+  padding-top: var(--s1);
+  border-top: 1px solid var(--line-subtle);
+}
 .delivery-conflict { color: var(--warn); }
-.delivery-note { margin-top: 6px; font-size: var(--fs-micro); color: var(--fg-70); }
+.delivery-note { font-size: var(--fs-micro); color: var(--fg-70); }
 .delivery-patch {
-  margin: 8px 0 0;
-  padding: var(--s2);
+  margin: 0;
+  padding: var(--s2) var(--s3);
   max-height: 220px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--bg-1);
+  background: var(--bg-0);
   font-size: var(--fs-micro);
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--fg-70);
   white-space: pre-wrap;
 }
+
+@media (max-width: 1180px) {
+  .delivery-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .delivery-block:nth-child(3) { grid-column: 1 / -1; border-left: none; padding-left: 0; padding-top: var(--s2); margin-top: var(--s1); border-top: 1px solid var(--line-subtle); }
+  .delivery-block:nth-child(2) { padding-right: 0; }
+}
+
+/* control rows share one height — an input taller than its button reads as a bug */
+.clarify-input-row { align-items: center; }
+.clarify-input-row .btn { height: 34px; }
+.action-row { align-items: center; }

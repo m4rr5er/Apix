@@ -129,7 +129,7 @@ function TaskCard({ task, onOpen }: { task: FleetTask; onOpen: () => void }) {
   const meta = statusTone(task.status);
   const when = formatMs(task.updatedAt);
   return (
-    <button className="fleet-card" onClick={onOpen}>
+    <button className={`fleet-card fleet-st-${task.status}`} onClick={onOpen}>
       <div className="fleet-card-head">
         <span className="fleet-card-title">{task.title}</span>
         <span className={`fleet-chip tone-${meta.tone}`}>{meta.label}</span>
@@ -464,79 +464,92 @@ function DeliveryPanel({ task, onChanged }: { task: FleetTask; onChanged: () => 
 
   const tokens = budget ? budget.tokensIn + budget.tokensOut : 0;
   const changed = diff?.files.length ?? 0;
+  // Before dispatch there is nothing to deliver — an all-zero strip above the
+  // lanes is noise, not information.
+  const showDelivery =
+    !["intake", "clarify", "plan", "awaiting-plan-approval"].includes(task.status)
+    || artifacts.length > 0
+    || changed > 0;
+  if (!showDelivery) return null;
 
   return (
     <section className="warroom-delivery">
-      <div className="delivery-block">
-        <div className="delivery-head">
-          <span className="delivery-title">产物</span>
-          <span className="delivery-count fleet-mono">{artifacts.length}</span>
-        </div>
-        {artifacts.length === 0 ? (
-          <div className="delivery-empty">暂无产物——节点完工时会记录预期文件。</div>
-        ) : (
-          <ul className="delivery-list">
-            {artifacts.slice(0, 8).map((a) => (
-              <li key={`${a.subtaskId}-${a.path}`} className="delivery-item fleet-mono">{a.path}</li>
-            ))}
-            {artifacts.length > 8 && <li className="delivery-item">…共 {artifacts.length} 项</li>}
-          </ul>
-        )}
-      </div>
-
-      <div className="delivery-block">
-        <div className="delivery-head">
-          <span className="delivery-title">用量</span>
-          <span className="delivery-count fleet-mono">{tokens.toLocaleString()} tok</span>
-        </div>
-        <div className="delivery-meta fleet-mono">
-          入 {budget?.tokensIn?.toLocaleString() ?? 0} · 出 {budget?.tokensOut?.toLocaleString() ?? 0}
-          {budget?.budget?.maxTokens ? ` · 上限 ${budget.budget.maxTokens.toLocaleString()}` : " · 未设上限"}
-        </div>
-      </div>
-
-      <div className="delivery-block delivery-block-wide">
-        <div className="delivery-head">
-          <span className="delivery-title">变更</span>
-          <span className="delivery-count fleet-mono">{changed} 文件</span>
-          <span className="delivery-actions">
-            {changed > 0 && (
-              <button className="btn btn-ghost delivery-btn" onClick={() => setShowPatch((v) => !v)}>
-                {showPatch ? "收起补丁" : "查看补丁"}
-              </button>
-            )}
-            {changed > 0 && (
-              <button className="btn delivery-btn" disabled={busy} onClick={() => void apply(true)}>
-                预览回灌
-              </button>
-            )}
-            {plan && plan.dryRun && (
-              <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void apply(false)}>
-                确认回灌 {plan.applied.length} 个文件
-              </button>
-            )}
-            {task.status === "awaiting-deliverable-approval" && (
-              <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void deliver()}>
-                确认交付
-              </button>
-            )}
-            <button className="btn btn-ghost delivery-btn delivery-danger" disabled={busy} onClick={() => void remove()}>
-              删除任务
-            </button>
-          </span>
-        </div>
-        {plan && (
-          <div className="delivery-plan">
-            <span className="fleet-mono">回灌 {plan.applied.length}</span>
-            {plan.conflicts.length > 0 && <span className="delivery-conflict fleet-mono">冲突跳过 {plan.conflicts.length}：{plan.conflicts.slice(0, 3).join("、")}</span>}
-            {plan.missing.length > 0 && <span className="fleet-mono">缺失 {plan.missing.length}</span>}
+      <div className="delivery-grid">
+        <div className="delivery-block">
+          <div className="delivery-head">
+            <span className="delivery-title">产物</span>
+            <span className="delivery-count">{artifacts.length}</span>
           </div>
-        )}
-        {note && <div className="delivery-note">{note}</div>}
-        {showPatch && diff && (
-          <pre className="delivery-patch fleet-mono">{diff.patch || "（无变更）"}</pre>
-        )}
+          {artifacts.length === 0 ? (
+            <div className="delivery-empty">暂无产物——节点完工时会记录预期文件。</div>
+          ) : (
+            <ul className="delivery-list">
+              {artifacts.slice(0, 8).map((a) => (
+                <li key={`${a.subtaskId}-${a.path}`} className="delivery-item fleet-mono">{a.path}</li>
+              ))}
+              {artifacts.length > 8 && <li className="delivery-item">…共 {artifacts.length} 项</li>}
+            </ul>
+          )}
+        </div>
+
+        <div className="delivery-block">
+          <div className="delivery-head">
+            <span className="delivery-title">用量</span>
+            <span className="delivery-count">{tokens.toLocaleString()} tok</span>
+          </div>
+          <div className="delivery-meta fleet-mono">
+            入 {budget?.tokensIn?.toLocaleString() ?? 0} · 出 {budget?.tokensOut?.toLocaleString() ?? 0}
+          </div>
+          <div className="delivery-meta">
+            {budget?.budget?.maxTokens ? `上限 ${budget.budget.maxTokens.toLocaleString()}` : "未设上限"}
+          </div>
+        </div>
+
+        <div className="delivery-block delivery-block-actions">
+          <div className="delivery-head">
+            <span className="delivery-title">变更</span>
+            <span className="delivery-count">{changed} 文件</span>
+            <span className="delivery-actions">
+              {changed > 0 && (
+                <button className="btn btn-ghost delivery-btn" onClick={() => setShowPatch((v) => !v)}>
+                  {showPatch ? "收起补丁" : "查看补丁"}
+                </button>
+              )}
+              {changed > 0 && (
+                <button className="btn delivery-btn" disabled={busy} onClick={() => void apply(true)}>
+                  预览回灌
+                </button>
+              )}
+              {plan && plan.dryRun && (
+                <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void apply(false)}>
+                  确认回灌 {plan.applied.length}
+                </button>
+              )}
+              {task.status === "awaiting-deliverable-approval" && (
+                <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void deliver()}>
+                  确认交付
+                </button>
+              )}
+              <button className="btn btn-ghost delivery-btn delivery-danger" disabled={busy} onClick={() => void remove()}>
+                删除任务
+              </button>
+            </span>
+          </div>
+          <div className="delivery-meta fleet-mono">{diff?.stat?.trim().split("\n").pop() || "（尚无提交变更）"}</div>
+        </div>
       </div>
+
+      {plan && (
+        <div className="delivery-plan">
+          <span className="fleet-mono">回灌 {plan.applied.length}</span>
+          {plan.conflicts.length > 0 && (
+            <span className="delivery-conflict fleet-mono">冲突跳过 {plan.conflicts.length}：{plan.conflicts.slice(0, 3).join("、")}</span>
+          )}
+          {plan.missing.length > 0 && <span className="fleet-mono">缺失 {plan.missing.length}</span>}
+        </div>
+      )}
+      {note && <div className="delivery-note">{note}</div>}
+      {showPatch && diff && <pre className="delivery-patch fleet-mono">{diff.patch || "（无变更）"}</pre>}
     </section>
   );
 }
