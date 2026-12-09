@@ -350,11 +350,11 @@ export function SettingsModal() {
                     </div>
                   </SettingRow>
                   <SettingRow label={t("工人高危动作")} hint={t("deny：无人值守直接拒绝；ask：转审批层等人确认")}>
-                    <div className="settings-seg">
+                    <div className="settings-segmented">
                       {(["deny", "ask"] as const).map((v) => (
                         <button
                           key={v}
-                          className={`settings-seg-btn${(settings.fleet?.workerApprovalMode ?? "deny") === v ? " active" : ""}`}
+                          className={`settings-seg${(settings.fleet?.workerApprovalMode ?? "deny") === v ? " active" : ""}`}
                           onClick={() => void update({ fleet: { ...settings.fleet, workerApprovalMode: v } })}
                         >
                           {v === "deny" ? t("直接拒绝") : t("转人工审批")}
@@ -363,11 +363,11 @@ export function SettingsModal() {
                     </div>
                   </SettingRow>
                   <SettingRow label={t("交付需人工确认")} hint={t("开启后验收通过停在「待批交付」，由你点确认交付")}>
-                    <div className="settings-seg">
+                    <div className="settings-segmented">
                       {[true, false].map((v) => (
                         <button
                           key={String(v)}
-                          className={`settings-seg-btn${(settings.fleet?.requireDeliverableApproval ?? false) === v ? " active" : ""}`}
+                          className={`settings-seg${(settings.fleet?.requireDeliverableApproval ?? false) === v ? " active" : ""}`}
                           onClick={() => void update({ fleet: { ...settings.fleet, requireDeliverableApproval: v } })}
                         >
                           {v ? t("需要") : t("自动交付")}
@@ -377,7 +377,7 @@ export function SettingsModal() {
                   </SettingRow>
                   <SettingRow label={t("主控人格")} hint={t("填智能体角色名，主控规划/验收时按该人格行事；留空用默认")}>
                     <input
-                      className="settings-input"
+                      className="settings-text-input"
                       placeholder={t("如：智能体指挥官")}
                       value={settings.fleet?.leaderPersona ?? ""}
                       onChange={(e) => void update({ fleet: { ...settings.fleet, leaderPersona: e.target.value } })}

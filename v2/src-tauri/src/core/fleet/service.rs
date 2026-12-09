@@ -74,8 +74,7 @@ pub struct ServiceEffects {
 impl FleetEffects for ServiceEffects {
     async fn init_workspace(&self, task: &FleetTask) -> Result<Option<String>, String> {
         let project_dir = (self.resolve_project_dir)(&task.project_id).ok_or("fleet workspace: project not found")?;
-        let dir = FleetWorkspace::default_dir(&project_dir, &task.id);
-        let initialized = FleetWorkspace::init(&dir).await?;
+        let initialized = FleetWorkspace::init(&project_dir, &task.id).await?;
         Ok(Some(initialized.to_string_lossy().to_string()))
     }
 
@@ -787,13 +786,26 @@ mod tests {
         }
     }
 
+    /// A tiny throwaway project dir — the workspace snapshots it, so pointing at
+    /// the system temp root would try to copy the whole machine's temp tree.
+    fn test_project_dir() -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("apix-fleet-proj-{nanos}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("README.md"), "fixture project");
+        dir
+    }
+
     fn service_with(surface: Arc<MockWorkerSurface>) -> (Arc<FleetStore>, Arc<FleetService>) {
         let store = Arc::new(FleetStore::open_memory().unwrap());
         let (consult_tx, consult_rx) = mpsc::unbounded_channel();
         let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
         let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
-            resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
+            resolve_project_dir: Arc::new(|_| Some(test_project_dir())),
             worker_surface: surface,
             consult_tx,
             models: Arc::clone(&models),
@@ -843,7 +855,7 @@ mod tests {
         let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
         let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
-            resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
+            resolve_project_dir: Arc::new(|_| Some(test_project_dir())),
             worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),
@@ -876,7 +888,7 @@ mod tests {
         let models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::FleetModels::default()));
         let runtime = Arc::new(std::sync::Mutex::new(crate::core::settings::FleetRuntimeSettings::default()));
         let effects = Arc::new(ServiceEffects {
-            resolve_project_dir: Arc::new(|_| Some(std::env::temp_dir())),
+            resolve_project_dir: Arc::new(|_| Some(test_project_dir())),
             worker_surface: Arc::new(MockWorkerSurface::ok()),
             consult_tx,
             models: Arc::clone(&models),

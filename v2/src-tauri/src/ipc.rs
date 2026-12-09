@@ -122,6 +122,10 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     if let Err(e) = crate::core::fleet::policy::ensure_worker_level(&user_data_dir) {
         eprintln!("fleet worker level setup failed: {e}");
     }
+    match crate::core::fleet::policy::purge_worker_sessions(&user_data_dir) {
+        Ok(n) if n > 0 => eprintln!("[fleet] purged {n} stale worker security pin(s)"),
+        _ => {}
+    }
     let fleet_runtime = Arc::new(std::sync::Mutex::new(
         crate::core::settings::SettingsStore::load(user_data_dir.clone()).settings.fleet,
     ));
@@ -959,6 +963,19 @@ pub async fn fleet_list_events_paged(state: State<'_, Arc<AppState>>, task_id: S
 /// Hide a task from the board (ledger + workspace intact).
 #[tauri::command]
 pub async fn fleet_archive_task(state: State<'_, Arc<AppState>>, task_id: String, archived: Option<bool>) -> Result<(), String> {
+    // Archiving a live task would hide it while it keeps burning tokens.
+    if archived.unwrap_or(true) {
+        if let Some(task) = state.fleet.get_task(&task_id)? {
+            if !matches!(
+                task.status,
+                crate::core::fleet::types::FleetTaskStatus::Done
+                    | crate::core::fleet::types::FleetTaskStatus::Failed
+                    | crate::core::fleet::types::FleetTaskStatus::Canceled
+            ) {
+                return Err("任务仍在进行，先取消或等它结束后再归档".into());
+            }
+        }
+    }
     state.fleet.store.archive_task(&task_id, archived.unwrap_or(true))
 }
 

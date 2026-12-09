@@ -103,6 +103,29 @@ pub fn ensure_worker_level(user_data_dir: &Path) -> Result<(), String> {
     write_policy(&path, &policy)
 }
 
+/// Drop every `fw-` session pin — after a crash the sessions are gone but the
+/// pins linger, and a recycled id would inherit a stale level.
+pub fn purge_worker_sessions(user_data_dir: &Path) -> Result<usize, String> {
+    let _guard = write_lock().lock().map_err(|e| e.to_string())?;
+    let path = policy_path(user_data_dir);
+    if !path.exists() {
+        return Ok(0);
+    }
+    let mut policy = read_policy(&path);
+    let mut removed = 0;
+    if let Some(map) = policy.get_mut("sessionLevels").and_then(|v| v.as_object_mut()) {
+        let stale: Vec<String> = map.keys().filter(|k| k.starts_with("fw-")).cloned().collect();
+        removed = stale.len();
+        for key in stale {
+            map.remove(&key);
+        }
+    }
+    if removed > 0 {
+        write_policy(&path, &policy)?;
+    }
+    Ok(removed)
+}
+
 /// Pin one worker session to a level. Missing policy file is created from the
 /// minimal shape so a fresh install still gets a constrained worker.
 pub fn set_session_level(user_data_dir: &Path, session_id: &str, level_id: &str) -> Result<(), String> {

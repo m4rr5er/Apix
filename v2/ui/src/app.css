@@ -11422,3 +11422,17 @@ html[data-theme="light"] .forge-rail-roundel {
   font-size: var(--fs-micro);
 }
 .plan-node-model:focus { border-color: var(--accent-line); color: var(--fg-100); outline: none; }
+
+/* settings text input — same visual weight as the selects beside it */
+.settings-text-input {
+  width: 220px;
+  height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  color: var(--fg-100);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+}
+.settings-text-input:focus { border-color: var(--accent-line); outline: none; }
