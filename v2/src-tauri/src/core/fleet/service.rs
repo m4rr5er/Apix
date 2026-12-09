@@ -218,6 +218,7 @@ impl FleetService {
                 .max_concurrent_tasks
                 .max(1)
                 .saturating_mul(runtime.concurrency_default.max(1)),
+            max_rework_rounds: runtime.max_rework_rounds,
             ..OrchestratorOptions::default()
         };
         FleetOrchestrator::new(&self.store, self.effects.as_ref(), opts)
@@ -226,7 +227,16 @@ impl FleetService {
     /// The leader runs on the task's resolved chain: agent scope first, then the
     /// operator default, then the product default. The chain is also the failover
     /// ladder, so a dead provider degrades instead of wedging the task.
+    /// Persona precedence: settings > boot-time config.
+    fn persona_override(&self) -> Option<String> {
+        let live = self.runtime_settings().leader_persona;
+        let persona = if live.trim().is_empty() { self.leader_persona.clone() } else { Some(live) };
+        persona.filter(|p| !p.trim().is_empty())
+    }
+
     fn leader(&self, task: &FleetTask) -> Option<LeaderRuntime<'_>> {
+        // Persona is read live so a settings change applies to the next call.
+        let persona = self.runtime_settings().leader_persona;
         let models = self.models.lock().map(|m| m.clone()).unwrap_or_default();
         let chain = resolve_task_chain(self.store.as_ref(), &models, task);
         self.leader_port.as_ref().map(|port| {
@@ -292,7 +302,7 @@ impl FleetService {
             return Ok(ClarifyStepOutcome::Ready);
         }
         let Some(leader) = self.leader(&task) else { return Ok(ClarifyStepOutcome::NoLeader) };
-        let result = match leader.clarify(&task, self.leader_persona.as_deref()).await {
+        let result = match leader.clarify(&task, self.persona_override().as_deref()).await {
             Ok(r) => r,
             Err(err) => {
                 self.record_leader_error(task_id, "clarify", &err);
@@ -344,7 +354,7 @@ impl FleetService {
             let _ = self.store.record_playbook_injections(task_id, &playbook_ids);
         }
         let lessons = self.store.list_lessons_for_role("", 5).unwrap_or_default();
-        let plan = match leader.draft_plan(&task, &roles, &playbooks, &lessons, self.leader_persona.as_deref()).await {
+        let plan = match leader.draft_plan(&task, &roles, &playbooks, &lessons, self.persona_override().as_deref()).await {
             Ok(p) => p,
             Err(err) => {
                 self.record_leader_error(task_id, "plan", &err);
@@ -401,7 +411,7 @@ impl FleetService {
             .join("\n");
         let subtasks = self.store.list_subtasks(task_id)?;
         let artifacts = self.store.list_artifacts(task_id)?;
-        let result = leader.review(&task, &subtasks, &artifacts, &evidence_text, &check_runs_text, self.leader_persona.as_deref()).await.map_err(|e| e.to_string());
+        let result = leader.review(&task, &subtasks, &artifacts, &evidence_text, &check_runs_text, self.persona_override().as_deref()).await.map_err(|e| e.to_string());
         let result = match result {
             Ok(r) => r,
             Err(err) => {
@@ -464,7 +474,7 @@ impl FleetService {
         let Some(leader) = self.leader(&task) else { return Ok(()) };
         let Some(st) = self.store.list_subtasks(task_id)?.into_iter().find(|s| s.id == check_subtask_id) else { return Ok(()) };
         let failures_text = render_failure_evidence(&self.store, task_id, check_subtask_id)?;
-        let verdict = leader.consult(&task, &st, &failures_text, self.leader_persona.as_deref()).await;
+        let verdict = leader.consult(&task, &st, &failures_text, self.persona_override().as_deref()).await;
         match verdict {
             Ok(LeaderConsultResult::Impossible { evidence }) => {
                 self.orchestrator().fail_task_impossible(task_id, &evidence)?;
@@ -615,6 +625,10 @@ impl FleetService {
         self.orchestrator().deliver(task_id)
     }
 
+    pub async fn retry_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {
+        self.orchestrator().retry_subtask(task_id, subtask_id).await
+    }
+
     pub async fn skip_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {
         self.orchestrator().skip_subtask(task_id, subtask_id).await
     }
@@ -737,6 +751,7 @@ mod tests {
             leader_session_id: None,
             reject_reason: None,
             agent_ids: None,
+            archived: false,
             created_at: crate::core::fleet::store::now_ms(),
             updated_at: crate::core::fleet::store::now_ms(),
         }

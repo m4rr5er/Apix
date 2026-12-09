@@ -59,6 +59,14 @@ pub struct FleetRuntimeSettings {
     pub auto_deny_worker_approvals: bool,
     /// When true, a passing review stops at awaiting-deliverable-approval.
     pub require_deliverable_approval: bool,
+    /// Rework rounds a node may take before the leader is consulted for a new
+    /// approach (0 = never consult, rework unbounded).
+    pub max_rework_rounds: u32,
+    /// Worker security asks: "deny" (unattended, fail-closed) or "ask" (forward
+    /// to the approval layer and wait for the operator).
+    pub worker_approval_mode: String,
+    /// Optional leader persona id (agent role/name) injected into leader prompts.
+    pub leader_persona: String,
 }
 
 impl Default for FleetRuntimeSettings {
@@ -69,6 +77,9 @@ impl Default for FleetRuntimeSettings {
             worker_security_level: "fleet-worker".into(),
             auto_deny_worker_approvals: true,
             require_deliverable_approval: false,
+            max_rework_rounds: 3,
+            worker_approval_mode: "deny".into(),
+            leader_persona: String::new(),
         }
     }
 }

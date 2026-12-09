@@ -285,7 +285,7 @@ function TaskWarRoom({ taskId, onBack }: { taskId: string; onBack: () => void })
       const [t, subs, evts, agts] = await Promise.all([
         bridge.fleetGetTask(taskId),
         bridge.fleetListSubtasks(taskId),
-        bridge.fleetListEvents(taskId),
+        bridge.fleetEventsPaged(taskId, undefined, 600),
         bridge.fleetListAgents(),
       ]);
       setTask(t);
@@ -480,6 +480,17 @@ function DeliveryPanel({ task, onChanged, onDeleted }: { task: FleetTask; onChan
     }
   };
 
+  const archive = async () => {
+    setBusy(true);
+    try {
+      await bridge.fleetArchiveTask(task.id, true);
+      onDeleted?.();
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async () => {
     if (!window.confirm("删除这个任务的台账？工作区目录会保留在项目 .fleet 下。")) return;
     setBusy(true);
@@ -573,6 +584,9 @@ function DeliveryPanel({ task, onChanged, onDeleted }: { task: FleetTask; onChan
               )}
               <button className="btn btn-ghost delivery-btn" disabled={busy} onClick={() => void rerun()}>
                 重跑
+              </button>
+              <button className="btn btn-ghost delivery-btn" disabled={busy} onClick={() => void archive()}>
+                归档
               </button>
               <button className="btn btn-ghost delivery-btn delivery-danger" disabled={busy} onClick={() => void remove()}>
                 删除任务
@@ -783,6 +797,22 @@ function ActionStrip({ task, onChanged }: { task: FleetTask; onChanged: () => vo
                 <span className={`fleet-chip tone-${node.kind === "check" ? "info" : "accent"}`}>{node.kind === "check" ? "机器验收" : "工人"}</span>
                 <span className="plan-node-role fleet-mono">{node.role}</span>
                 <span className="plan-node-title">{node.title}</span>
+                {node.kind !== "check" && (
+                  <input
+                    className="plan-node-model fleet-mono"
+                    placeholder="默认链"
+                    defaultValue={
+                      node.modelChainOverride && node.modelChainOverride.length > 0
+                        ? `${node.modelChainOverride[0].provider}/${node.modelChainOverride[0].modelId}`
+                        : ""
+                    }
+                    data-tip="为该节点单独指定模型（provider/modelId），留空用任务链"
+                    onBlur={(e) => {
+                      const value = e.target.value.trim();
+                      void bridge.fleetSetNodeModel(task.id, node.id, value ? value : null).then(() => onChanged());
+                    }}
+                  />
+                )}
                 {node.deps.length > 0 && <span className="plan-node-deps fleet-mono">依赖 {node.deps.join(", ")}</span>}
               </div>
             ))}
@@ -861,6 +891,7 @@ interface PlanNode {
   role: string;
   title: string;
   deps: string[];
+  modelChainOverride?: { provider: string; modelId: string }[];
 }
 
 function parsePlan(plan: unknown): { nodes: PlanNode[] } | null {
@@ -911,6 +942,7 @@ function SubtaskCard({ sub, taskId, onChanged }: { sub: FleetSubtask; taskId?: s
     }
   };
   const skippable = (sub.status === "queued" || sub.status === "blocked" || sub.status === "failed") && taskId && onChanged;
+  const retryable = (sub.status === "failed" || sub.status === "skipped" || sub.status === "rework") && taskId && onChanged;
   const meta = SUB_STATUS_META[sub.status] ?? { label: sub.status, tone: "neutral" };
   const duration = sub.startedAt ? Math.max(0, (sub.status === "running" ? Date.now() : sub.updatedAt) - sub.startedAt) : null;
   return (
@@ -932,6 +964,17 @@ function SubtaskCard({ sub, taskId, onChanged }: { sub: FleetSubtask; taskId?: s
         ) : null}
         {duration !== null && (sub.status === "running" || sub.status === "done") && (
           <span className="sub-duration fleet-mono">{formatDuration(duration)}</span>
+        )}
+        {retryable && (
+          <button
+            className="sub-skip-btn"
+            data-tip="重新排队此节点并立即调度"
+            onClick={() => {
+              void bridge.fleetRetrySubtask(taskId as string, sub.id).then(() => (onChanged as () => void)());
+            }}
+          >
+            重试
+          </button>
         )}
         {sub.sessionFile && (
           <button className="sub-skip-btn" data-tip="打开这名工人的会话记录" onClick={() => void openTranscript()}>

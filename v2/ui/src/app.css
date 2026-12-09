@@ -11408,3 +11408,17 @@ html[data-theme="light"] .forge-rail-roundel {
 .clarify-input-row { align-items: center; }
 .clarify-input-row .btn { height: 34px; }
 .action-row { align-items: center; }
+
+/* per-node model override: a narrow mono field on the plan card row */
+.plan-node-model {
+  width: 168px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-70);
+  font-size: var(--fs-micro);
+}
+.plan-node-model:focus { border-color: var(--accent-line); color: var(--fg-100); outline: none; }

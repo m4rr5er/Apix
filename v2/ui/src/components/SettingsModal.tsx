@@ -297,6 +297,92 @@ export function SettingsModal() {
                       <span className="settings-number-unit fleet-mono">{t("秒")}</span>
                     </div>
                   </SettingRow>
+                  <div className="settings-section-title" style={{ marginTop: 18 }}>{t("多智能体")}</div>
+                  <SettingRow label={t("单任务并发")} hint={t("计划卡未写并发上限时，一个任务同时最多跑几个工人")}>
+                    <div className="settings-number">
+                      <input
+                        type="number"
+                        className="settings-number-input fleet-mono"
+                        min={1}
+                        max={16}
+                        value={settings.fleet?.concurrencyDefault ?? 3}
+                        onChange={(e) =>
+                          void update({
+                            fleet: { ...settings.fleet, concurrencyDefault: Math.max(1, Number(e.target.value) || 3) },
+                          })
+                        }
+                      />
+                      <span className="settings-number-unit fleet-mono">{t("个")}</span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow label={t("并行任务上限")} hint={t("全局工人预算 = 该值 × 单任务并发，超出后新任务排队")}>
+                    <div className="settings-number">
+                      <input
+                        type="number"
+                        className="settings-number-input fleet-mono"
+                        min={1}
+                        max={8}
+                        value={settings.fleet?.maxConcurrentTasks ?? 2}
+                        onChange={(e) =>
+                          void update({
+                            fleet: { ...settings.fleet, maxConcurrentTasks: Math.max(1, Number(e.target.value) || 2) },
+                          })
+                        }
+                      />
+                      <span className="settings-number-unit fleet-mono">{t("个任务")}</span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow label={t("返工上限")} hint={t("单节点返工超过该轮数转主控会诊，换思路而不是重复重试")}>
+                    <div className="settings-number">
+                      <input
+                        type="number"
+                        className="settings-number-input fleet-mono"
+                        min={0}
+                        max={10}
+                        value={settings.fleet?.maxReworkRounds ?? 3}
+                        onChange={(e) =>
+                          void update({
+                            fleet: { ...settings.fleet, maxReworkRounds: Math.max(0, Number(e.target.value) || 0) },
+                          })
+                        }
+                      />
+                      <span className="settings-number-unit fleet-mono">{t("轮")}</span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow label={t("工人高危动作")} hint={t("deny：无人值守直接拒绝；ask：转审批层等人确认")}>
+                    <div className="settings-seg">
+                      {(["deny", "ask"] as const).map((v) => (
+                        <button
+                          key={v}
+                          className={`settings-seg-btn${(settings.fleet?.workerApprovalMode ?? "deny") === v ? " active" : ""}`}
+                          onClick={() => void update({ fleet: { ...settings.fleet, workerApprovalMode: v } })}
+                        >
+                          {v === "deny" ? t("直接拒绝") : t("转人工审批")}
+                        </button>
+                      ))}
+                    </div>
+                  </SettingRow>
+                  <SettingRow label={t("交付需人工确认")} hint={t("开启后验收通过停在「待批交付」，由你点确认交付")}>
+                    <div className="settings-seg">
+                      {[true, false].map((v) => (
+                        <button
+                          key={String(v)}
+                          className={`settings-seg-btn${(settings.fleet?.requireDeliverableApproval ?? false) === v ? " active" : ""}`}
+                          onClick={() => void update({ fleet: { ...settings.fleet, requireDeliverableApproval: v } })}
+                        >
+                          {v ? t("需要") : t("自动交付")}
+                        </button>
+                      ))}
+                    </div>
+                  </SettingRow>
+                  <SettingRow label={t("主控人格")} hint={t("填智能体角色名，主控规划/验收时按该人格行事；留空用默认")}>
+                    <input
+                      className="settings-input"
+                      placeholder={t("如：智能体指挥官")}
+                      value={settings.fleet?.leaderPersona ?? ""}
+                      onChange={(e) => void update({ fleet: { ...settings.fleet, leaderPersona: e.target.value } })}
+                    />
+                  </SettingRow>
                 </section>
               ) : null}
 

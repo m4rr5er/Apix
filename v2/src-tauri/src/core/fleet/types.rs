@@ -198,6 +198,9 @@ pub struct FleetTask {
     /// Team constraint: restricted expert role ids; None/empty = everyone available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_ids: Option<Vec<String>>,
+    /// Hidden from the board, ledger intact.
+    #[serde(default)]
+    pub archived: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }

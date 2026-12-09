@@ -92,11 +92,13 @@ pub struct OrchestratorOptions {
     pub default_concurrency: u32,
     /// Global worker budget across every task (memory guard).
     pub global_worker_cap: u32,
+    /// Rework rounds before consulting the leader (0 = unbounded).
+    pub max_rework_rounds: u32,
 }
 
 impl Default for OrchestratorOptions {
     fn default() -> Self {
-        Self { max_clarify_turns: 3, max_retry: 2, concurrency_per_task: None, default_concurrency: 3, global_worker_cap: 6 }
+        Self { max_clarify_turns: 3, max_retry: 2, concurrency_per_task: None, default_concurrency: 3, global_worker_cap: 6, max_rework_rounds: 3 }
     }
 }
 
@@ -114,6 +116,31 @@ fn is_active_subtask(status: FleetSubtaskStatus) -> bool {
 const CHECK_CONSULT_THRESHOLD: u32 = 3;
 
 pub const LEASE_TTL_MS: u64 = 5 * 60 * 1000;
+
+/// Per-task scheduling guard: reentrancy-safe (nested ticks skip instead of
+/// deadlocking), process-wide so two service instances cannot interleave.
+fn tick_guard_set() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+struct TickGuard(String);
+
+impl Drop for TickGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = tick_guard_set().lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+fn acquire_tick_guard(task_id: &str) -> Option<TickGuard> {
+    let mut set = tick_guard_set().lock().ok()?;
+    if !set.insert(task_id.to_string()) {
+        return None;
+    }
+    Some(TickGuard(task_id.to_string()))
+}
 
 pub struct FleetOrchestrator<'a> {
     store: &'a FleetStore,
@@ -250,6 +277,10 @@ impl<'a> FleetOrchestrator<'a> {
     }
 
     pub async fn tick(&self, task_id: &str) -> Result<(), String> {
+        // One scheduling round per task at a time. Nested callers (a settlement
+        // that triggers another tick) simply skip — the outer fixed-point loop
+        // already covers the state they would have advanced.
+        let Some(_guard) = acquire_tick_guard(task_id) else { return Ok(()) };
         let task = self.must_task(task_id)?;
         if matches!(task.status, FleetTaskStatus::Dispatch | FleetTaskStatus::Monitor) {
             if let Some(reason) = self.budget_exceeded(&task)? {
@@ -677,6 +708,7 @@ impl<'a> FleetOrchestrator<'a> {
             failed.status = FleetSubtaskStatus::Failed;
             failed.result_summary = Some(error.into());
             self.store.update_subtask(&failed)?;
+            let _ = self.store.increment_agent_stat(&st.role, "failed");
             self.store.append_event(&st.task_id, FleetEventType::SubtaskFailed, &serde_json::json!({ "subtaskId": subtask_id, "error": error }))?;
         }
         self.tick(&st.task_id).await
@@ -742,12 +774,27 @@ impl<'a> FleetOrchestrator<'a> {
                 continue;
             }
             let count = st.rework_count + 1;
+            // Rework cap: past N rounds another blind redo is just burning tokens —
+            // hand the node to the leader for a different approach instead.
+            let capped = self.opts.max_rework_rounds > 0 && count > self.opts.max_rework_rounds;
             let mut updated = st.clone();
-            updated.status = FleetSubtaskStatus::Rework;
             updated.rework_count = count;
-            updated.result_summary = Some(format!("返工原因：{reason}"));
-            self.store.update_subtask(&updated)?;
-            self.store.append_event(task_id, FleetEventType::SubtaskRework, &serde_json::json!({ "subtaskId": st.id, "reason": reason, "count": count }))?;
+            if capped {
+                updated.status = FleetSubtaskStatus::Consulting;
+                updated.result_summary = Some(format!("返工 {count} 轮仍未通过，转主控会诊：{reason}"));
+                self.store.update_subtask(&updated)?;
+                self.store.append_event(
+                    task_id,
+                    FleetEventType::LeaderConsult,
+                    &serde_json::json!({ "subtaskId": st.id, "reason": reason, "reworkRounds": count }),
+                )?;
+                self.effects.consult_leader(&task, &updated);
+            } else {
+                updated.status = FleetSubtaskStatus::Rework;
+                updated.result_summary = Some(format!("返工原因：{reason}"));
+                self.store.update_subtask(&updated)?;
+                self.store.append_event(task_id, FleetEventType::SubtaskRework, &serde_json::json!({ "subtaskId": st.id, "reason": reason, "count": count }))?;
+            }
         }
         let rest = self.store.list_subtasks(task_id)?;
         for st in &rest {
@@ -767,6 +814,33 @@ impl<'a> FleetOrchestrator<'a> {
         self.store.update_task(&next)?;
         self.tick(task_id).await?;
         Ok(next)
+    }
+
+    /// Manual retry of one node: failed/skipped/rework → queued, then one round.
+    pub async fn retry_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {
+        let st = self.must_subtask(subtask_id)?;
+        if st.task_id != task_id {
+            return Err("subtask does not belong to this task".into());
+        }
+        if matches!(st.status, FleetSubtaskStatus::Running | FleetSubtaskStatus::Consulting) {
+            return Err("node is still live".into());
+        }
+        let mut queued = st.clone();
+        queued.status = FleetSubtaskStatus::Queued;
+        queued.result_summary = Some("人工重试".into());
+        self.store.update_subtask(&queued)?;
+        self.store.release_lease(&st.id)?;
+        let mut task = self.must_task(task_id)?;
+        if matches!(task.status, FleetTaskStatus::Done | FleetTaskStatus::Failed | FleetTaskStatus::Canceled) {
+            task.status = FleetTaskStatus::Dispatch;
+            self.store.update_task(&task)?;
+        }
+        self.store.append_event(
+            task_id,
+            FleetEventType::SubtaskRetry,
+            &serde_json::json!({ "subtaskId": st.id, "manual": true }),
+        )?;
+        self.tick(task_id).await
     }
 
     /// A10 manual stop of a single subtask: mark skipped and cascade-skip downstream nodes

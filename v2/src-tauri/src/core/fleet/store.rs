@@ -214,6 +214,9 @@ impl FleetStore {
         db.execute_batch(SCHEMA).map_err(|e| format!("schema failed: {e}"))?;
         let store = Self { conn: std::sync::Mutex::new(db) };
         store.run_lightweight_migrations()?;
+        // Record the schema generation so future migrations can branch on it
+        // instead of probing every column forever.
+        let _ = store.conn().pragma_update(None, "user_version", 1i64);
         Ok(store)
     }
 
@@ -236,6 +239,9 @@ impl FleetStore {
         }
         if !self.has_column("subtasks", "timeout_minutes")? {
             self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN timeout_minutes INTEGER").map_err(|e| e.to_string())?;
+        }
+        if !self.has_column("tasks", "archived")? {
+            self.conn().execute_batch("ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
         }
         if !self.has_column("teams", "model_chain")? {
             self.conn().execute_batch("ALTER TABLE teams ADD COLUMN model_chain TEXT").map_err(|e| e.to_string())?;
@@ -268,8 +274,8 @@ impl FleetStore {
     pub fn insert_task(&self, task: &FleetTask) -> Result<(), String> {
         self.conn()
             .execute(
-                "INSERT INTO tasks (id, project_id, title, intake_text, clarify_log, understanding, consent, budget, plan, status, workspace_dir, leader_session_id, reject_reason, agent_ids, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                "INSERT INTO tasks (id, project_id, title, intake_text, clarify_log, understanding, consent, budget, plan, status, workspace_dir, leader_session_id, reject_reason, agent_ids, created_at, updated_at, archived)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
                 params![
                     task.id,
                     task.project_id,
@@ -287,6 +293,7 @@ impl FleetStore {
                     task.agent_ids.as_ref().map(to_json).transpose()?,
                     task.created_at as i64,
                     task.updated_at as i64,
+                    if task.archived { 1 } else { 0 },
                 ],
             )
             .map_err(|e| format!("insert task failed: {e}"))?;
@@ -312,11 +319,12 @@ impl FleetStore {
             agent_ids: row.get::<_, Option<String>>(13)?.and_then(|t| serde_json::from_str(&t).ok()),
             created_at: row.get::<_, i64>(14)? as u64,
             updated_at: row.get::<_, i64>(15)? as u64,
+            archived: row.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
         })
     }
 
     const TASK_COLS: &'static str =
-        "id, project_id, title, intake_text, clarify_log, understanding, consent, budget, plan, status, workspace_dir, leader_session_id, reject_reason, agent_ids, created_at, updated_at";
+        "id, project_id, title, intake_text, clarify_log, understanding, consent, budget, plan, status, workspace_dir, leader_session_id, reject_reason, agent_ids, created_at, updated_at, archived";
 
     pub fn get_task(&self, id: &str) -> Result<Option<FleetTask>, String> {
         let sql = format!("SELECT {} FROM tasks WHERE id = ?1", Self::TASK_COLS);
@@ -331,7 +339,10 @@ impl FleetStore {
     }
 
     pub fn list_tasks(&self, project_id: &str) -> Result<Vec<FleetTask>, String> {
-        let sql = format!("SELECT {} FROM tasks WHERE project_id = ?1 ORDER BY updated_at DESC", Self::TASK_COLS);
+        let sql = format!(
+            "SELECT {} FROM tasks WHERE project_id = ?1 AND archived = 0 ORDER BY updated_at DESC",
+            Self::TASK_COLS
+        );
         let conn_guard_3 = self.conn();
         let mut stmt = conn_guard_3.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
@@ -340,6 +351,17 @@ impl FleetStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         Ok(rows)
+    }
+
+    /// Hide a task from the board without deleting its ledger or workspace.
+    pub fn archive_task(&self, id: &str, archived: bool) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "UPDATE tasks SET archived = ?1, updated_at = ?2 WHERE id = ?3",
+                params![if archived { 1 } else { 0 }, now_ms() as i64, id],
+            )
+            .map_err(|e| format!("archive task failed: {e}"))?;
+        Ok(())
     }
 
     pub fn update_task_status(&self, id: &str, status: FleetTaskStatus) -> Result<(), String> {
@@ -906,6 +928,19 @@ impl FleetStore {
     }
 
     /// Incremental event query — renderer live-tail input.
+    /// Newest `limit` events (or the page after `after_id`) — the war room must
+    /// not re-read an unbounded ledger on every tick.
+    pub fn list_events_limited(&self, task_id: &str, after_id: Option<i64>, limit: usize) -> Result<Vec<FleetEvent>, String> {
+        if let Some(after) = after_id {
+            let mut rows = self.list_events_after(task_id, after)?;
+            rows.truncate(limit.max(1));
+            return Ok(rows);
+        }
+        let all = self.list_events(task_id)?;
+        let start = all.len().saturating_sub(limit.max(1));
+        Ok(all[start..].to_vec())
+    }
+
     pub fn list_events_after(&self, task_id: &str, after_id: i64) -> Result<Vec<FleetEvent>, String> {
         let conn_guard_13 = self.conn();
         let mut stmt = conn_guard_13
@@ -970,6 +1005,7 @@ impl FleetStore {
             leader_session_id: None,
             reject_reason: None,
             agent_ids,
+            archived: false,
             created_at: t,
             updated_at: t,
         };
@@ -983,7 +1019,7 @@ impl FleetStore {
     pub fn update_task(&self, task: &FleetTask) -> Result<(), String> {
         self.conn()
             .execute(
-                "UPDATE tasks SET project_id=?2, title=?3, intake_text=?4, clarify_log=?5, understanding=?6, consent=?7, budget=?8, plan=?9, status=?10, workspace_dir=?11, leader_session_id=?12, reject_reason=?13, agent_ids=?14, updated_at=?15 WHERE id=?1",
+                "UPDATE tasks SET project_id=?2, title=?3, intake_text=?4, clarify_log=?5, understanding=?6, consent=?7, budget=?8, plan=?9, status=?10, workspace_dir=?11, leader_session_id=?12, reject_reason=?13, agent_ids=?14, updated_at=?15, archived=?16 WHERE id=?1",
                 params![
                     task.id,
                     task.project_id,
@@ -1000,6 +1036,7 @@ impl FleetStore {
                     task.reject_reason,
                     task.agent_ids.as_ref().map(to_json).transpose()?,
                     now_ms() as i64,
+                    if task.archived { 1 } else { 0 },
                 ],
             )
             .map_err(|e| format!("update task failed: {e}"))?;
@@ -1278,6 +1315,7 @@ mod tests {
             leader_session_id: None,
             reject_reason: None,
             agent_ids: None,
+            archived: false,
             created_at: now_ms(),
             updated_at: now_ms(),
         }

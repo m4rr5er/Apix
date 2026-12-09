@@ -918,6 +918,56 @@ pub async fn fleet_apply_to_project(state: State<'_, Arc<AppState>>, task_id: St
     .await
 }
 
+/// Pin one plan node to a model (`provider/modelId`), or clear it with null.
+/// The override lands on the subtask at approval time.
+#[tauri::command]
+pub async fn fleet_set_node_model(
+    state: State<'_, Arc<AppState>>,
+    task_id: String,
+    node_id: String,
+    model: Option<String>,
+) -> Result<Value, String> {
+    use crate::core::fleet::types::AgentModelRef;
+    let mut task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
+    let Some(plan) = task.plan.as_mut() else { return Err("task has no plan".into()) };
+    let Some(node) = plan.nodes.iter_mut().find(|n| n.id == node_id) else {
+        return Err(format!("node not found: {node_id}"));
+    };
+    node.model_chain_override = match model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        Some(spec) => {
+            let cut = spec.find('/').ok_or("model must look like provider/modelId")?;
+            let provider = spec[..cut].trim().to_string();
+            let model_id = spec[cut + 1..].trim().to_string();
+            if provider.is_empty() || model_id.is_empty() {
+                return Err("model must look like provider/modelId".into());
+            }
+            Some(vec![AgentModelRef { provider, model_id, thinking_level: None }])
+        }
+        None => None,
+    };
+    state.fleet.store.update_task(&task)?;
+    serde_json::to_value(&task.plan).map_err(|e| e.to_string())
+}
+
+/// Paged event feed: newest page, or everything after `after_id`.
+#[tauri::command]
+pub async fn fleet_list_events_paged(state: State<'_, Arc<AppState>>, task_id: String, after_id: Option<i64>, limit: Option<usize>) -> Result<Value, String> {
+    let events = state.fleet.store.list_events_limited(&task_id, after_id, limit.unwrap_or(600))?;
+    serde_json::to_value(events).map_err(|e| e.to_string())
+}
+
+/// Hide a task from the board (ledger + workspace intact).
+#[tauri::command]
+pub async fn fleet_archive_task(state: State<'_, Arc<AppState>>, task_id: String, archived: Option<bool>) -> Result<(), String> {
+    state.fleet.store.archive_task(&task_id, archived.unwrap_or(true))
+}
+
+/// Retry one node by hand (failed / skipped / rework → queued).
+#[tauri::command]
+pub async fn fleet_retry_subtask(state: State<'_, Arc<AppState>>, task_id: String, subtask_id: String) -> Result<(), String> {
+    state.fleet.retry_subtask(&task_id, &subtask_id).await
+}
+
 /// Re-run a task with the same intake and agent scope.
 #[tauri::command]
 pub async fn fleet_clone_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
@@ -1496,12 +1546,12 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                     Ok(PiHostEvent::SecurityAsk { session_id, ask_id, tool, detail, level }) => {
                         // Workers are unattended: waiting the gate's 5-minute timeout
                         // would wedge the node. Deny immediately, record the attempt.
+                        let runtime = state_bridge.fleet_runtime.lock().map(|r| r.clone()).unwrap_or_default();
+                        // "deny" keeps unattended runs unblocked; "ask" forwards the
+                        // ask to the approval layer and waits for the operator.
                         let auto_deny = session_id.starts_with("fw-")
-                            && state_bridge
-                                .fleet_runtime
-                                .lock()
-                                .map(|r| r.auto_deny_worker_approvals)
-                                .unwrap_or(true);
+                            && runtime.auto_deny_worker_approvals
+                            && runtime.worker_approval_mode != "ask";
                         if auto_deny {
                             if let Some(host) = &state_bridge.pihost {
                                 let _ = host.security_answer(&ask_id, false).await;

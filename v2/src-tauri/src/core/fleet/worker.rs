@@ -281,6 +281,7 @@ mod tests {
                 leader_session_id: None,
                 reject_reason: None,
                 agent_ids: None,
+                archived: false,
                 created_at: 0,
                 updated_at: 0,
             },

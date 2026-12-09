@@ -358,6 +358,17 @@ export interface AppSettings {
   /** PiDeck-side UI preference (`provider/modelId` entries), never written into
       pi-owned files. v2 settings keys use snake_case. */
   hidden_models?: string[];
+  /** Multi-agent guardrails (camelCase inside, matching the Rust struct). */
+  fleet?: {
+    concurrencyDefault?: number;
+    maxConcurrentTasks?: number;
+    workerSecurityLevel?: string;
+    autoDenyWorkerApprovals?: boolean;
+    requireDeliverableApproval?: boolean;
+    maxReworkRounds?: number;
+    workerApprovalMode?: string;
+    leaderPersona?: string;
+  };
 }
 
 export interface AgentProfile {
@@ -419,6 +430,18 @@ sessionsReadHistory: (path: string, max?: number) =>
   },
   sessionsScanOne: (path: string) => invoke<ScannedSession | null>("sessions_scan_one", { path }),
   fleetListArtifacts: (taskId: string) => invoke<FleetArtifact[]>("fleet_list_artifacts", { taskId }),
+  fleetSetNodeModel: (taskId: string, nodeId: string, model: string | null) =>
+    invoke<unknown>("fleet_set_node_model", { taskId, nodeId, model }),
+  fleetEventsPaged: (taskId: string, afterId?: number, limit?: number) =>
+    invoke<FleetEvent[]>("fleet_list_events_paged", { taskId, afterId: afterId ?? null, limit: limit ?? 600 }),
+  fleetArchiveTask: async (taskId: string, archived: boolean) => {
+    await invoke<void>("fleet_archive_task", { taskId, archived });
+    notifyFleetChanged();
+  },
+  fleetRetrySubtask: async (taskId: string, subtaskId: string) => {
+    await invoke<void>("fleet_retry_subtask", { taskId, subtaskId });
+    notifyFleetChanged();
+  },
   fleetBudget: (taskId: string) =>
     invoke<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } }>("fleet_budget", { taskId }),
   fleetWorkspaceDiff: (taskId: string) =>

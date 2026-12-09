@@ -1,6 +1,7 @@
 import { useEffect , useRef} from "react";
-import { useAtom, useAtomValue } from "jotai";
-import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom } from "./atoms";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom } from "./atoms";
+import { bridge, onFleetChanged } from "./bridge";
 import { Sidebar } from "./components/Sidebar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 
@@ -117,9 +118,46 @@ export function App() {
         </div>
       </div>
       <SecurityApprovalLayer />
+      <FleetToastNotifier />
       <WindowResizeHandles />
     </div>
   );
+}
+
+// FleetToastNotifier — a fleet task that finishes while the operator is elsewhere
+// announces itself; without it the only way to learn a 20-minute run ended is
+// to go looking.
+function FleetToastNotifier() {
+  const projects = useAtomValue(projectsAtom);
+  const setToast = useSetAtom(toastAtom);
+  const prev = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const lists = await Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [])));
+        if (cancelled) return;
+        for (const task of lists.flat()) {
+          const before = prev.current.get(task.id);
+          if (before && before !== task.status && (task.status === "done" || task.status === "failed")) {
+            setToast(task.status === "done" ? `任务完成：${task.title}` : `任务失败：${task.title}`);
+          }
+          prev.current.set(task.id, task.status);
+        }
+      } catch {
+        /* notification is best-effort */
+      }
+    };
+    void refresh();
+    const off = onFleetChanged(() => void refresh());
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [projects, setToast]);
+
+  return null;
 }
 
 // ToastHost — renders the global transient toast (toastAtom), auto-dismiss after 2.4s.
