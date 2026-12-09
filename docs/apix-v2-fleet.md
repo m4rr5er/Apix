@@ -1,0 +1,265 @@
+# Apix v2 多智能体任务（Fleet）功能文档
+
+> 状态：v2 已落地骨架与主链路，可用性缺口集中在"可观测 / 可控制 / 可恢复"三面。
+> 本文既是功能说明，也是缺口台账——每一条断言都附代码位置，便于后续逐项销账。
+> 更新纪律：修完一条就把对应条目移入"已验证可用"，不留"已修复"注记。
+
+---
+
+## 1. 定位与边界
+
+多智能体任务（Fleet）解决的是**一句需求 → 一张 DAG 分工 → 多个会话并行执行 → 机器+主控双重验收 → 产物落地**这一整条链路。
+
+| 维度 | 聊天会话 | 多智能体任务 |
+|---|---|---|
+| 执行者 | 单个 pi 会话 | 主控（leader）+ N 个工人（worker）会话 |
+| 模型来源 | composer 里选的模型 | `fleet-models.json` 的模型链（per-agent / 任务默认） |
+| 产物位置 | 项目目录（直接改） | 独立 workspace 目录（git 版本化，不回灌项目） |
+| 验收 | 人看 | check 节点机器验收 + 主控证据验收 |
+| 身份 | composer 绑定 chip | 调度智能体（fleet agent，按 role 匹配） |
+
+**边界**：leader 无工具、只做 JSON 决策；worker 有完整工具面、只做自己节点；两者都跑在同一个 pi-host 进程里（每会话 2-3MB 边际内存）。
+
+---
+
+## 2. 架构
+
+### 2.1 模块
+
+| 模块 | 职责 |
+|---|---|
+| `core/fleet/types.rs` | 全部领域类型：任务/子任务/事件/计划卡/智能体/团队/设置 |
+| `core/fleet/orchestrator.rs` | 状态机与调度：tick、派工、check、返工、会诊、验收、恢复 |
+| `core/fleet/service.rs` | 装配层：CRUD + clarify/plan/review 驱动循环 + worker 结算 |
+| `core/fleet/leader.rs` | 主控运行时：模型端口 + 链式故障转移 + 协议纠错重试 |
+| `core/fleet/leader_port.rs` | 主控模型端口实现（pi-host 会话，300s 超时） |
+| `core/fleet/leader_prompt.rs` | 主控提示词与输出契约（澄清/规划/验收/会诊） |
+| `core/fleet/plan.rs` | 计划卡结构校验（节点 id/角色/brief/产物/依赖） |
+| `core/fleet/worker.rs` | 工人提示词组装、事件分类、看门狗参数 |
+| `core/fleet/pihost_worker.rs` | 工人执行面：spawn/abort、静默与硬超时扫描、结算 |
+| `core/fleet/store.rs` | SQLite 持久化（tasks/subtasks/events/artifacts/budget/playbooks/agents/teams/leases） |
+| `core/fleet/workspace.rs` | 每任务 git 工作区（init + checkpoint） |
+| `core/fleet/check_runner.rs` | check 节点命令执行与输出截断 |
+| `core/fleet/review_evidence.rs` | 验收证据采集（工作区文件清单与摘要） |
+| `core/fleet/models.rs` | 模型链配置（per-agent + 默认 + 产品默认） |
+
+### 2.2 进程模型
+
+```
+Tauri main process
+ ├─ pi-host (单进程多路复用)
+ │    ├─ leader 会话（无工具，systemPrompt=输出契约）
+ │    └─ worker 会话 × N（有工具，systemPrompt=角色设定+派工单）
+ ├─ fleet service（tick 驱动状态机）
+ └─ SQLite（fleet.db）
+```
+
+### 2.3 状态机
+
+任务：`intake → clarify → plan → awaiting-plan-approval → dispatch → monitor → review → (done | awaiting-deliverable-approval) → done`，旁路 `paused / canceled / failed`。
+
+子任务：`queued → blocked → running → (done | rework | failed | skipped | consulting)`。
+
+### 2.4 关键参数（当前实际生效值）
+
+| 参数 | 值 | 位置 |
+|---|---|---|
+| 主控调用超时 | 300s | `leader_port.rs:30` |
+| 工人静默超时 | 15min | `worker.rs:9` |
+| 工人硬超时 | `timeoutMinutes` 或 静默×8 | `worker.rs:238` |
+| 子任务自动重试 | 2 次 | `orchestrator.rs:90` |
+| 租约 TTL | 5min（**从不续期**） | `orchestrator.rs:107` |
+| 并发上限 | 计划卡 `budget.concurrencyCap`，缺省 **u32::MAX** | `orchestrator.rs:249` |
+| 模型故障转移 | 单模型连续失败 3 次切下一级 | `leader.rs` / `pihost_worker.rs` |
+
+---
+
+## 3. 端到端流程
+
+1. **建任务**：`fleet_create_task(projectId, title, intake, agentIds?)` → 状态 `intake`，初始化 workspace（git init）。
+2. **澄清**：战争房间自动 `fleet_step_clarify` → 主控要么提问（写入 clarify_log），要么判定 `ready`（产出 goal/deliverables/boundary）并**自动进入规划**。
+3. **规划**：主控输出计划卡（节点/角色/brief/依赖/预期产物/check 命令/预算/consent）→ `validate_plan_card` 结构校验 → 进入 `awaiting-plan-approval`。
+4. **批准**：人工批准 → `approve_plan` → `dispatch`；可带理由驳回，主控重新规划。
+5. **调度**：`tick` 按依赖就绪 + 并发上限派工；`check` 节点直接机器执行。
+6. **执行**：工人会话按模型链 spawn（失败逐级回退）；事件心跳续活；静默/硬超时结算失败。
+7. **结算**：`handle_worker_done` → 成本落账 → 成功则收集预期产物 → `complete_subtask` → 重新 tick。
+8. **验收**：全部节点 done/skipped → `review` → 自动 `run_review`（证据=工作区文件 + check 输出）→ 通过 / 返工 / 判定不可能。
+9. **交付**：通过 → 直接 `done`（**注意：见缺口 #7，"待批交付"状态不可达**）。
+
+---
+
+## 4. 模型与故障转移
+
+### 4.1 配置
+
+`<userData>/fleet-models.json`：
+
+```json
+{
+  "defaultChain": [
+    { "provider": "qoder", "modelId": "DeepSeek-Flash" },
+    { "provider": "AI-VBV", "modelId": "deepseek-v4.1-flash-1017" }
+  ],
+  "agents": { "<agentId>": [ { "provider": "...", "modelId": "..." } ] }
+}
+```
+
+解析优先级：**任务 agentIds 命中链 → 任务默认链 → 产品默认链**（`models.rs:resolve_chain`）。永不为空。
+
+### 4.2 故障转移（方案 A）
+
+单模型连续 3 次失败才切下一级；全链失败时错误里带完整轨迹。leader 与 worker spawn 两侧都覆盖。
+
+### 4.3 缺口
+
+- 切换**不写事件**：`ModelFailover` 类型与 UI 标签都在，实际只打 stderr。
+- `FleetSettings.model_failover_threshold` 是死字段（值硬编码为 3）。
+- 曾经的"轻活/重活分档"（A8）被单链取代：澄清/规划/验收现在同一模型，规划质量与成本无法分别调。
+- 链只按 agent 维度配置，**没有按节点/按阶段**（`model_chain_override` 永远 None）。
+
+---
+
+## 5. 信息共享与同步（重点）
+
+### 5.1 现在共享什么
+
+| 通道 | 内容 | 时机 |
+|---|---|---|
+| 工作区目录 | 所有工人写同一个 `workspace_dir` | 全程 |
+| 上游产物 | **仅路径列表**（`orchestrator.rs:upstream_artifacts_for`） | spawn 时一次性快照 |
+| 任务目标 | `understanding.goal` 一句 | spawn 时 |
+| 授权 | `consent`（网络出站/高危动作） | spawn 时 |
+| 角色设定 | agent.systemPrompt | spawn 时（作为 systemPrompt，抗压缩） |
+| 返工原因 | `result_summary` 以"返工原因"开头时注入 | 返工时 |
+
+### 5.2 现在不共享什么
+
+- **产物内容与摘要**：只给路径，工人得自己去读；依赖方的 `result_summary` 完全不传。
+- **兄弟节点进度**：并行节点互相不可见（谁改了什么、改到哪一步）。
+- **deliverables / boundary**：`understanding` 只传 goal，交付物清单与"不做什么"没进工人提示词 → 越界风险。
+- **运行时消息**：工人无法向主控提问，主控也无法中途给工人追加指令（会诊只从 check 连败触发，且是主控单方决策）。
+- **共享黑板/草稿区**：没有 blackboard、没有约定文件（只有可选的 `worklog.md` 被观测，不强制）。
+
+### 5.3 结构性风险
+
+1. **并发写同一文件无协调**：两个节点同改一个文件 = 后写覆盖，且不会报错。
+2. **一次性快照**：上游在 spawn 之后新增的产物，下游永远看不到（除非重跑）。
+3. **靠约定不靠契约**：产物格式、命名、目录结构全靠提示词里的"预期产物"，没有 schema 校验（check 节点是唯一的机器闸门，但可选）。
+4. **回滚粒度粗**：workspace 有 git checkpoint，但返工只重跑节点，不回滚到某 checkpoint。
+
+**结论**：当前是"**共享文件系统 + 一次性快照注入**"，不是真正的"运行时信息同步"。跨节点协作强度越高（改同一批文件、需要互相等），越容易出问题。
+
+---
+
+## 6. 自学习（重点）
+
+### 6.1 现在有什么
+
+| 机制 | 实现 | 生效点 |
+|---|---|---|
+| 预案沉淀（playbook） | 验收通过时把计划卡 JSON 存库（按 goal 去重） | `service.rs:303-318` |
+| 预案复用 | 规划时注入最近 5 条计划的骨架 | `service.rs:259` |
+| 智能体计数 | `stats.tasks` / `stats.succeeded` 自增 | `orchestrator.rs:283,527` |
+| 智能体铸造 | 女娲按对话创建 persona（提示词层） | 会话侧 |
+
+### 6.2 缺什么
+
+1. **预案使用次数不自增**：`use_count` 只在插入时写 0/1，从不递增 → 无法按"真的有用"排序，复用价值无法评估。
+2. **失败教训不沉淀**：返工原因、check 失败输出、会诊结论都只进事件流水，不进任何"经验库"；下次同类任务会重犯。
+3. **`knowledge_dir` 只存不读**：智能体档案里的知识目录从未注入工人提示词 → 没有"角色专属记忆"。
+4. **没有能力画像**：只有 tasks/succeeded 两个计数，没有按角色/按任务类型的成功率、平均返工次数、耗时 → 规划时无法"按擅长程度派活"。
+5. **没有用户偏好记忆**：你的驳回理由、澄清偏好、验收口味不沉淀，每次从零开始问。
+6. **没有技能进化**：智能体的 systemPrompt 不会因为表现差而被修订（女娲只在铸造时写一次）。
+7. **没有评测回路**：没有离线回放/对比（同一 intake 换模型/换提示词跑一遍），无法判断"改进了没有"。
+
+**结论**：目前只有"**计划骨架记忆**"这一层最浅的自学习，且因为 `use_count` 不自增，连"哪个预案更好用"都学不到。角色能力、失败教训、用户偏好三层完全空白。
+
+---
+
+## 7. 编排框架问题（按严重度）
+
+### P0 —— 会直接导致"任务失控/卡死/烧钱"
+
+| # | 问题 | 证据 | 后果 |
+|---|---|---|---|
+| 1 | 取消/暂停不中止在跑的工人 | `orchestrator.rs:682-716` 只改状态，不调 `abort_worker` | 取消后 token 继续烧到自然结束 |
+| 2 | 崩溃恢复未接线 | `orchestrator.rs:717 recover()` 零调用点 | 重启后 Running 节点永久卡死 |
+| 3 | 并发缺省无上限 | `orchestrator.rs:249-254` 缺省 `u32::MAX`；`default_concurrency_cap` 死字段 | 大计划一次起 N 个会话，内存爆 |
+| 4 | 预算只有账本没有闸 | `budget_totals()` 零调用；`maxCostUsd/maxTokens` 死字段 | 超预算不停任务 |
+| 5 | 工人权限档不生效 | `permission_profile` 只存不读；spawn `tools=None, boundary=false` | 工人拿全工具面，档案权限形同虚设 |
+| 6 | 澄清上限未执行 | `clarify_capped()` 零调用 | 主控可无限追问，永不进规划 |
+| 7 | 租约从不续期 | 全仓无 `renew_lease` | 5 分钟后租约恒过期；配合 #2 使恢复逻辑无意义 |
+
+### P1 —— 语义断链
+
+| # | 问题 | 证据 |
+|---|---|---|
+| 8 | "待批交付"状态不可达；`deliver()` 无 IPC | `orchestrator.rs:576` |
+| 9 | resume 一律回 Dispatch（暂停在 Review 会被拉回调度） | `orchestrator.rs:692-698` |
+| 10 | 返工无上限（`max_rework_rounds` 死字段） | `types.rs:106` |
+| 11 | 模型切换不落账（`ModelFailover` 从不发射） | `leader.rs` / `pihost_worker.rs` |
+| 12 | 工人空闲回收未实现（`WorkerSlept/Woke` 从不发射，`worker_idle_ttl_ms` 死字段） | `types.rs:102` |
+| 13 | 逐动作审批流不存在（`ApprovalRequested` 从不发射） | `types.rs:100` |
+| 14 | spawn 失败把节点留在 Running（错误从 tick 冒泡，节点无结算） | `orchestrator.rs:279` |
+| 15 | 无任务级互斥：tick 从 6 处并发调用，读-改-写无锁 | `orchestrator.rs` 多处 |
+| 16 | 事件全量加载、无分页（`list_events_after` 无 IPC） | `store.rs:list_events` |
+
+### P2 —— 体验与工程
+
+| # | 问题 |
+|---|---|
+| 17 | 主控无工具、单次调用、只有结构校验，没有第二意见/批判者角色 |
+| 18 | 计划卡不能按节点换模型（`model_chain_override` 永远 None） |
+| 19 | 团队只有 roles，无团队级模型/预算/模板 |
+| 20 | persona 与调度智能体两套存储（现靠同名镜像补丁） |
+| 21 | 任务列表只增不减（无归档/删除） |
+| 22 | 无完成通知（切走页面即错过） |
+| 23 | 无单节点重跑（只有 skip） |
+| 24 | 产物不回灌项目（workspace 独立） |
+| 25 | agent stats 无 failed 计数 → 成功率虚高 |
+| 26 | FleetPage 全中文硬编码，未接 i18n |
+| 27 | `leader_persona` 永远 None，主控人格无入口 |
+
+---
+
+## 8. 已验证可用（不要重复怀疑）
+
+- 澄清→规划→批准→调度→验收主链路（56 个 fleet 单元测试通过）
+- DAG 依赖、返工、自动重试（2 次）、check 机器验收、会诊
+- 失败节点会让任务进入 `failed`（`orchestrator.rs:304-311`）
+- 工人会话在完成/中止/超时时都被销毁（无泄漏）
+- 计划角色校验（`unknown-role` 拒绝）
+- 模型链 + 3 strikes 故障转移（本轮新增）
+- 事件流水、车道视图、计划卡、暂停/恢复/取消/跳过（状态层面）
+- 侧栏"团队"列表实时刷新与按团队归属（本轮修复）
+- 工人 systemPrompt 走真 system prompt（抗压缩）
+
+---
+
+## 9. 里程碑建议
+
+**M1 安全与正确性**：#1 取消杀工人、#2 恢复接线、#3 并发读设置、#4 预算闸门、#5 权限档、#6 澄清上限、#7 租约续期
+
+**M2 可观测与可控**：工人会话落盘并可从车道点开、产物面板、用量面板、#8 交付闸门、#16 事件分页
+
+**M3 信息同步升级**：产物摘要注入（不只路径）、deliverables/boundary 进提示词、并发写协调（节点声明写入范围）、可选黑板文件
+
+**M4 自学习**：#2 失败教训库、预案 `use_count` 与效果评估、能力画像进规划、knowledge_dir 注入、评测回放
+
+---
+
+## 10. 代码索引
+
+| 关注点 | 位置 |
+|---|---|
+| 状态机与调度 | `v2/src-tauri/src/core/fleet/orchestrator.rs` |
+| 装配与驱动循环 | `v2/src-tauri/src/core/fleet/service.rs` |
+| 主控提示词/契约 | `v2/src-tauri/src/core/fleet/leader_prompt.rs` |
+| 工人提示词 | `v2/src-tauri/src/core/fleet/worker.rs:build_worker_prompt` |
+| 工人执行面 | `v2/src-tauri/src/core/fleet/pihost_worker.rs` |
+| 持久化表结构 | `v2/src-tauri/src/core/fleet/store.rs` |
+| 模型链 | `v2/src-tauri/src/core/fleet/models.rs` |
+| IPC 命令 | `v2/src-tauri/src/ipc.rs`（fleet_*） |
+| 战争房间 UI | `v2/ui/src/pages/FleetPage.tsx` |
+| 智能体/团队 UI | `v2/ui/src/pages/RosterPage.tsx` |
+| 侧栏团队列表 | `v2/ui/src/components/Sidebar.tsx:TeamsList` |
