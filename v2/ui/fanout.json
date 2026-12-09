@@ -1,0 +1,31 @@
+{
+  "direction": "TD",
+  "groups": [
+    { "id": "client", "label": "客户端", "nodes": ["web", "mobile", "desktop"] }
+  ],
+  "nodes": [
+    { "id": "web", "label": "Web 浏览器" },
+    { "id": "mobile", "label": "移动端 App" },
+    { "id": "desktop", "label": "桌面客户端" },
+    { "id": "gw", "label": "API 网关" },
+    { "id": "auth", "label": "认证服务" },
+    { "id": "order", "label": "订单服务" },
+    { "id": "pay", "label": "支付服务" },
+    { "id": "db", "label": "主数据库" },
+    { "id": "cache", "label": "缓存集群" },
+    { "id": "mq", "label": "消息队列" }
+  ],
+  "edges": [
+    { "from": "web", "to": "gw", "label": "https" },
+    { "from": "mobile", "to": "gw", "label": "https" },
+    { "from": "desktop", "to": "gw", "label": "https" },
+    { "from": "gw", "to": "auth", "label": "鉴权" },
+    { "from": "gw", "to": "order", "label": "路由" },
+    { "from": "order", "to": "pay", "label": "发起支付" },
+    { "from": "pay", "to": "order", "label": "支付回调" },
+    { "from": "order", "to": "db", "label": "读写" },
+    { "from": "auth", "to": "cache", "label": "会话" },
+    { "from": "order", "to": "mq", "label": "事件" },
+    { "from": "pay", "to": "mq", "label": "对账事件" }
+  ]
+}

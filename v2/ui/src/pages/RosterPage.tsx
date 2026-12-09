@@ -1,67 +1,76 @@
-// RosterPage — the personnel view: agent cards as staff files. NAME identity
-// front and center; role anchors surface only when human-readable — uuid roles
-// are machinery noise and never render directly.
-import { useCallback, useEffect, useState } from "react";
+// RosterPage — 1:1 port of the demo's 智能体 / 团队 pages. Markup and classes
+// follow apix_demo.html; data is real (personas, fleet agents, teams, chains).
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useAtom } from "jotai";
-import { listen } from "@tauri-apps/api/event";
-import { MIcon } from "../components/MIcon";
-import { rosterTabAtom } from "../atoms";
-import { bridge, type AgentProfile } from "../bridge";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-interface AgentModelRef {
-  provider: string;
-  modelId: string;
-  thinkingLevel?: string;
-}
+import { bridge, type AgentProfile, type FleetModelRef } from "../bridge";
 
 interface FleetAgent {
   id: string;
   name: string;
-  description?: string;
   role: string;
-  systemPrompt: string;
-  modelChain: AgentModelRef[];
-  permissionProfile: string;
-  builtin: boolean;
-  stats: { tasks: number; succeeded: number; lastActiveAt?: number };
-  createdAt: number;
-  updatedAt: number;
+  description?: string;
+  modelChain?: FleetModelRef[];
+  builtin?: boolean;
 }
 
 interface FleetTeam {
   id: string;
   name: string;
   roles: string[];
-  modelChain?: AgentModelRef[];
+  modelChain?: FleetModelRef[];
 }
 
+const CHAIN_FALLBACK: FleetModelRef[] = [
+  { provider: "qoder", modelId: "DeepSeek-Flash" },
+  { provider: "AI-VBV", modelId: "deepseek-v4.1-flash-1017" },
+];
+
+const chainText = (chain?: FleetModelRef[]) =>
+  (chain && chain.length ? chain : CHAIN_FALLBACK).map((m) => `${m.provider}/${m.modelId}`).join(" → ");
+
 export function RosterPage() {
+  const [tab, setTab] = useState<"agents" | "teams">("agents");
+  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [agents, setAgents] = useState<FleetAgent[]>([]);
   const [teams, setTeams] = useState<FleetTeam[]>([]);
-  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
-  const [editing, setEditing] = useState<Partial<FleetAgent> | null>(null);
-  const [editingTeam, setEditingTeam] = useState<Partial<FleetTeam> | null>(null);
-  const [modelConfigFor, setModelConfigFor] = useState<AgentProfile | null>(null);
+  const [chains, setChains] = useState<Record<string, FleetModelRef[]>>({});
+  const [defaultChain, setDefaultChain] = useState<FleetModelRef[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useAtom(rosterTabAtom);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [editing, setEditing] = useState<AgentProfile | null>(null);
+  const [editChain, setEditChain] = useState<string[]>([]);
+  const [editDefault, setEditDefault] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+
+  const [teamForm, setTeamForm] = useState<{ id?: string } | null>(null);
+  const [teamName, setTeamName] = useState("");
+  const [teamMembers, setTeamMembers] = useState<Set<string>>(new Set());
+  const [teamChain, setTeamChain] = useState("");
+  const [teamBusy, setTeamBusy] = useState(false);
+
+  const showToast = useCallback((text: string) => setToast(text), []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 2400);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   const load = useCallback(async () => {
     try {
-      const [a, t, p] = await Promise.all([
-        invoke<FleetAgent[]>("fleet_list_agents"),
-        invoke<FleetTeam[]>("fleet_list_teams"),
+      const [profileList, agentList, teamList, models] = await Promise.all([
         bridge.agentProfilesList().catch(() => ({ agents: [] as AgentProfile[] })),
+        invoke<FleetAgent[]>("fleet_list_agents").catch(() => []),
+        invoke<FleetTeam[]>("fleet_list_teams").catch(() => []),
+        bridge.fleetModelsGet().catch(() => null),
       ]);
-      setAgents(a);
-      setTeams(t);
-      setProfiles(p.agents);
-      setError(null);
-    } catch (e) {
-      setError(String(e));
+      setProfiles(profileList.agents ?? []);
+      setAgents(agentList);
+      setTeams(teamList);
+      if (models) {
+        setChains(models.agents ?? {});
+        setDefaultChain(models.defaultChain ?? []);
+      }
     } finally {
       setLoading(false);
     }
@@ -69,206 +78,40 @@ export function RosterPage() {
 
   useEffect(() => {
     void load();
-    // 女娲 writes the archive mid-conversation — the backend watcher fires and
-    // the roster refreshes within a breath, exactly as her contract promises.
-    const unlisten = listen("agents://changed", () => void load());
-    // 女娲 writes the archive straight to disk from a pi session — no IPC, so no
-    // event ever fires. A quiet poll keeps the roster honest without a watcher.
     const timer = window.setInterval(() => void load(), 8000);
-    return () => {
-      window.clearInterval(timer);
-      void unlisten.then((f) => f());
-    };
+    return () => window.clearInterval(timer);
   }, [load]);
 
-  // reserve — agents whose role no team claims; they render in the quiet
-  // block below the battalions, visually subordinate by design
-  const teamed = new Set(teams.flatMap((t) => t.roles));
-  const reserve = agents.filter((a) => !teamed.has(a.role));
+  const openAgent = (profile: AgentProfile) => {
+    const chain = chains[profile.id] ?? defaultChain;
+    setEditing(profile);
+    setEditChain((chain.length ? chain : CHAIN_FALLBACK).map((m) => `${m.provider}/${m.modelId}`));
+    setEditDefault(false);
+  };
 
-  return (
-    <div className="page">
-      <header className="page-header roster-header">
-        <div className="roster-tabs" role="tablist">
-          {(
-            [
-              { id: "agents", label: "智能体" },
-              { id: "teams", label: "团队" },
-            ] as const
-          ).map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={`roster-tab${tab === t.id ? " roster-tab-active" : ""}`} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="page-header-actions">
-          <span className="page-meta">{profiles.length > 0 ? `${profiles.length} 个智能体` : ""}</span>
-        </div>
-      </header>
+  const moveChain = (idx: number, dir: number) => {
+    setEditChain((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
 
-      {/* tab 1: the persona archive — a card opens that agent's fleet model
-          configuration. Chat identity is never decided here: whatever the
-          composer shows is what the conversation runs on. */}
-      {tab === "agents" && (
-        <div className="roster-body">
-          {profiles.length > 0 && (
-            <div className="profile-grid">
-              {profiles.map((p) => (
-                <ProfileCard key={p.id} profile={p} onOpen={() => setModelConfigFor(p)} />
-              ))}
-            </div>
-          )}
-          {!loading && profiles.length === 0 && (
-            <div className="state-block">
-              <div className="state-title">暂无智能体</div>
-              <div className="state-detail">在任意会话输入框的 + 菜单里绑定「女娲」为身份——描述你想要的智能体，她会铸造并写入档案。</div>
-            </div>
-          )}
-        </div>
-      )}
-
-
-      {/* tab 2: teams as the protagonist — each team is a battalion panel,
-          members are dense rows inside the unit; unassigned agents fall to
-          the reserve block below. the hierarchy is the message. */}
-      {tab === "teams" && (
-        <div className="roster-body">
-          <section className="roster-section-head roster-section-head-flush">
-            <div className="roster-section-label">团队编制</div>
-            <div className="roster-section-actions">
-              <button className="btn btn-ghost" onClick={() => setEditing({})}>
-                + 调度智能体
-              </button>
-              <button className="btn btn-primary" onClick={() => setEditingTeam({})}>
-                新建团队
-              </button>
-            </div>
-          </section>
-
-          {error && (
-            <div className="state-block state-error">
-              <div className="state-title">加载失败</div>
-              <div className="state-detail">{error}</div>
-            </div>
-          )}
-
-          {!error && loading && (
-            <div className="state-block">
-              <div className="state-spinner" />
-              <div className="state-title">加载中…</div>
-            </div>
-          )}
-
-          {!error && !loading && agents.length === 0 && (
-            <div className="state-block">
-              <div className="state-title">暂无调度智能体</div>
-              <div className="state-detail">创建后，多智能体任务即可按角色自动调度——在此定义角色、system prompt 与模型链。</div>
-            </div>
-          )}
-
-          {!error && !loading && agents.length > 0 && teams.length === 0 && (
-            <div className="state-block">
-              <div className="state-title">暂无团队</div>
-              <div className="state-detail">团队是调度的分组约束——把智能体编入团队，任务即可按团队整体指派。点击右上角「新建团队」开始。</div>
-            </div>
-          )}
-
-          <div className="team-list">
-            {teams.map((t, i) => (
-              <TeamCard
-                key={t.id}
-                team={t}
-                agents={agents}
-                index={i}
-                onEdit={() => setEditingTeam(t)}
-                onDisband={() => {
-                  if (!window.confirm("解散团队 " + t.name + "？成员保留，仅解除编制。")) return;
-                  void invoke("fleet_delete_team", { teamId: t.id }).then(() => void load());
-                }}
-                onEditAgent={(a) => setEditing(a)}
-                onDeleteAgent={(a) => void invoke("fleet_delete_agent", { agentId: a.id }).then(() => void load())}
-              />
-            ))}
-          </div>
-
-          {reserve.length > 0 && (
-            <section className="reserve-block">
-              <div className="reserve-head">
-                <span className="reserve-label">未编入</span>
-                <span className="reserve-hint">预备役——不参与团队整体指派，可单独调度或编入团队</span>
-              </div>
-              <div className="reserve-rows">
-                {reserve.map((a) => (
-                  <MemberRow
-                    key={a.id}
-                    agent={a}
-                    onEdit={() => setEditing(a)}
-                    onDelete={
-                      a.builtin
-                        ? undefined
-                        : () => void invoke("fleet_delete_agent", { agentId: a.id }).then(() => void load())
-                    }
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      )}
-
-      {modelConfigFor && (
-        <AgentModelPanel profile={modelConfigFor} onClose={() => setModelConfigFor(null)} />
-      )}
-      {editingTeam !== null && (
-        <TeamForm
-          initial={editingTeam}
-          agents={agents}
-          onClose={() => setEditingTeam(null)}
-          onSaved={() => {
-            setEditingTeam(null);
-            void load();
-          }}
-        />
-      )}
-      {editing !== null && (
-        <AgentForm
-          initial={editing}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            void load();
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function TeamForm({ initial, agents, onClose, onSaved }: { initial: Partial<FleetTeam>; agents: FleetAgent[]; onClose: () => void; onSaved: () => void }) {
-  const isNew = !initial.id;
-  const [name, setName] = useState(initial.name ?? "");
-  const [roles, setRoles] = useState<string[]>(initial.roles ?? []);
-  const [chainRows, setChainRows] = useState<string[]>(
-    (initial.modelChain ?? []).map((m) => `${m.provider}/${m.modelId}`),
-  );
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const toggle = (role: string) => setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
-
-  const save = async () => {
-    if (!name.trim()) {
-      setFormError("团队名为必填");
+  const removeChain = (idx: number) => {
+    if (editChain.length <= 1) {
+      showToast("至少保留一条可用模型链");
       return;
     }
-    if (roles.length === 0) {
-      setFormError("至少编入一名角色");
-      return;
-    }
-    setBusy(true);
-    setFormError(null);
+    setEditChain((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const saveAgent = async () => {
+    if (!editing) return;
+    setEditBusy(true);
     try {
-      const modelChain = chainRows
+      const chain = editChain
         .map((row) => row.trim())
         .filter(Boolean)
         .map((row) => {
@@ -278,534 +121,354 @@ function TeamForm({ initial, agents, onClose, onSaved }: { initial: Partial<Flee
             : { provider: row.slice(0, cut).trim(), modelId: row.slice(cut + 1).trim() };
         })
         .filter((m) => m.provider && m.modelId);
-      await invoke("fleet_upsert_team", { id: initial.id ?? "", name: name.trim(), roles, modelChain });
-      onSaved();
-    } catch (e) {
-      setFormError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="fleet-form-overlay" onClick={onClose}>
-      <div className="fleet-form" onClick={(e) => e.stopPropagation()}>
-        <div className="fleet-form-head">
-          <div className="fleet-form-title">{isNew ? "新建团队" : "编辑团队"}</div>
-          <div className="fleet-form-sub">团队是调度的分组约束——任务可按团队整体指派</div>
-        </div>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">团队名</span>
-          <input className="fleet-form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="数据采集小队" autoFocus />
-        </label>
-        <div className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            成员<span className="fleet-form-hint">点击编入/移出，已选 {roles.length} 名</span>
-          </span>
-          <div className="team-role-picker">
-            {agents.map((a) => {
-              const on = roles.includes(a.role);
-              return (
-                <button key={a.role} type="button" className={"team-role-chip" + (on ? " active" : "")} data-tip={`${a.name}\n调度角色：${a.role}`} onClick={() => toggle(a.role)}>
-                  <span className="team-role-chip-check" aria-hidden>
-                    <MIcon name="check" size={11} />
-                  </span>
-                  {a.name || a.role}
-                </button>
-              );
-            })}
-            {agents.length === 0 && <span className="team-role-empty">暂无智能体——请先创建</span>}
-          </div>
-        </div>
-        <div className="fleet-form-section">团队模型链（可选）</div>
-        <div className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            优先级<span className="fleet-form-hint">按此团队整体指派任务时生效；留空则用任务默认链</span>
-          </span>
-          <div className="model-chain-editor">
-            {chainRows.map((row, i) => (
-              <div className="model-chain-row" key={i}>
-                <span className="model-chain-order fleet-mono" aria-hidden>{i + 1}</span>
-                <input
-                  className="fleet-form-input fleet-mono model-chain-input"
-                  value={row}
-                  onChange={(e) => setChainRows((prev) => prev.map((r, idx) => (idx === i ? e.target.value : r)))}
-                  placeholder="qoder/DeepSeek-Flash"
-                />
-                <button
-                  type="button"
-                  className="model-chain-remove"
-                  data-tip="移除此级"
-                  onClick={() => setChainRows((prev) => prev.filter((_, idx) => idx !== i))}
-                >
-                  <MIcon name="close" size={12} />
-                </button>
-              </div>
-            ))}
-            <button type="button" className="btn btn-ghost model-chain-add" onClick={() => setChainRows((prev) => [...prev, ""])}>
-              <MIcon name="add" size={13} /> 添加一级
-            </button>
-          </div>
-        </div>
-
-        {formError && <div className="action-error">{formError}</div>}
-        <div className="fleet-form-actions">
-          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
-            放弃
-          </button>
-          <button className="btn btn-primary" onClick={() => void save()} disabled={busy}>
-            {busy ? "保存中…" : isNew ? "创建团队" : "保存团队"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function AgentForm({ initial, onClose, onSaved }: { initial: Partial<FleetAgent>; onClose: () => void; onSaved: () => void }) {
-  const isNew = !initial.id;
-  const [name, setName] = useState(initial.name ?? "");
-  const [role, setRole] = useState(initial.role ?? "");
-  const [description, setDescription] = useState(initial.description ?? "");
-  const [systemPrompt, setSystemPrompt] = useState(initial.systemPrompt ?? "");
-  // model chain as structured rows — priority reads top to bottom, no syntax to learn
-  const [chainRows, setChainRows] = useState<string[]>(() => {
-    const rows = (initial.modelChain ?? []).map((m) => `${m.provider}/${m.modelId}`);
-    return rows.length > 0 ? rows : [""];
-  });
-  const [permissionProfile, setPermissionProfile] = useState(initial.permissionProfile ?? "standard");
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const setRow = (i: number, value: string) => setChainRows((rows) => rows.map((r, j) => (j === i ? value : r)));
-  const removeRow = (i: number) => setChainRows((rows) => (rows.length > 1 ? rows.filter((_, j) => j !== i) : rows));
-
-  const save = async () => {
-    if (!name.trim() || !role.trim()) {
-      setFormError("代号与角色为必填");
-      return;
-    }
-    setBusy(true);
-    setFormError(null);
-    try {
-      const chain = chainRows
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const slash = line.indexOf("/");
-          return slash > 0 ? { provider: line.slice(0, slash), modelId: line.slice(slash + 1) } : { provider: "qoder", modelId: line };
-        });
-      await invoke("fleet_upsert_agent", {
-        agent: {
-          id: initial.id ?? "",
-          name: name.trim(),
-          role: role.trim(),
-          description: description.trim(),
-          systemPrompt,
-          modelChain: chain,
-          permissionProfile,
-        },
-      });
-      onSaved();
-    } catch (e) {
-      setFormError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="fleet-form-overlay" onClick={onClose}>
-      <div className="fleet-form" onClick={(e) => e.stopPropagation()}>
-        <div className="fleet-form-head">
-          <div className="fleet-form-title">{isNew ? "新建智能体" : `编辑智能体——${initial.name}`}</div>
-          <div className="fleet-form-sub">定义身份、模型链与系统提示词——创建后即可参与多智能体任务调度</div>
-        </div>
-
-        <div className="fleet-form-section">身份</div>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            名称<span className="fleet-form-hint">人读的名字，卡片与团队都显示它</span>
-          </span>
-          <input className="fleet-form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="协议分析助手" autoFocus />
-        </label>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            角色<span className="fleet-form-hint">调度时按角色分配子任务，全局唯一，建议英文短横线式</span>
-          </span>
-          <input className="fleet-form-input fleet-mono" value={role} onChange={(e) => setRole(e.target.value)} placeholder="protocol-engineer" />
-        </label>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            简介<span className="fleet-form-hint">一句话职责，卡片副标题</span>
-          </span>
-          <input className="fleet-form-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="一句话职责" />
-        </label>
-
-        <div className="fleet-form-section">能力</div>
-        <div className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            模型链<span className="fleet-form-hint">provider/model，上行优先，失败逐级回退</span>
-          </span>
-          <div className="model-chain-editor">
-            {chainRows.map((row, i) => (
-              <div className="model-chain-row" key={i}>
-                <span className="model-chain-order fleet-mono" aria-hidden>
-                  {i + 1}
-                </span>
-                <input className="fleet-form-input fleet-mono model-chain-input" value={row} onChange={(e) => setRow(i, e.target.value)} placeholder="qoder/Fast" />
-                <button type="button" className="model-chain-remove" data-tip="移除此级" onClick={() => removeRow(i)} disabled={chainRows.length <= 1}>
-                  <MIcon name="close" size={12} />
-                </button>
-              </div>
-            ))}
-            <button type="button" className="btn btn-ghost model-chain-add" onClick={() => setChainRows((rows) => [...rows, ""])}>
-              <MIcon name="add" size={13} /> 添加回退级
-            </button>
-          </div>
-        </div>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            权限档<span className="fleet-form-hint">如 standard / default</span>
-          </span>
-          <input className="fleet-form-input fleet-mono" value={permissionProfile} onChange={(e) => setPermissionProfile(e.target.value)} />
-        </label>
-
-        <div className="fleet-form-section">系统提示词</div>
-        <label className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            System Prompt<span className="fleet-form-hint">行为与人格定义，调度时注入</span>
-          </span>
-          <textarea className="fleet-form-textarea" rows={6} value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} placeholder="你是……" />
-        </label>
-
-        {formError && <div className="action-error">{formError}</div>}
-        <div className="fleet-form-actions">
-          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
-            放弃
-          </button>
-          <button className="btn btn-primary" onClick={() => void save()} disabled={busy}>
-            {busy ? "保存中…" : isNew ? "创建" : "保存"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Persona archive card — icon + name + description. Clicking opens this
-// agent's fleet model configuration: the card configures how the agent runs in
-// multi-agent tasks, never how the chat behaves.
-function ProfileCard({ profile, onOpen }: { profile: AgentProfile & { builtin?: boolean }; onOpen: () => void }) {
-  const usage = parseInt(profile.usageCount ?? "0", 10) || 0;
-  return (
-    <div
-      className="profile-card"
-      role="button"
-      tabIndex={0}
-      data-tip={`配置「${profile.name}」的多智能体任务模型`}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-    >
-      <div className="profile-card-head">
-        <span className="profile-roundel" aria-hidden>
-          {profile.icon?.trim() || profile.name.trim().charAt(0) || "?"}
-        </span>
-        <span className="profile-titling">
-          <span className="profile-name" data-tip={profile.name}>
-            {profile.name}
-          </span>
-          <span className="profile-subline">
-            {profile.builtin === true && <span className="profile-builtin-tag">内置</span>}
-            {usage > 0 && <span className="profile-usage">已用 {usage} 次</span>}
-          </span>
-        </span>
-        <span className="profile-go" aria-hidden>
-          <MIcon name="chevron_right" size={14} />
-        </span>
-      </div>
-      {profile.description && <div className="profile-desc">{profile.description}</div>}
-    </div>
-  );
-}
-
-
-// AgentModelPanel — the fleet model chain for one agent: ordered preference,
-// first entry preferred, later entries are failover targets. Three strikes per
-// model before the next one takes over (operator doctrine A). This panel never
-// touches chat: the composer's model is the conversation's model.
-const MODEL_PRESETS = [
-  { provider: "qoder", modelId: "DeepSeek-Flash", label: "Qoder · DeepSeek-Flash" },
-  { provider: "AI-VBV", modelId: "deepseek-v4.1-flash-1017", label: "AI-VBV · deepseek flash" },
-];
-
-function AgentModelPanel({ profile, onClose }: { profile: AgentProfile; onClose: () => void }) {
-  const [rows, setRows] = useState<string[]>([]);
-  const [setDefault, setSetDefault] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const config = await bridge.fleetModelsGet();
-        if (cancelled) return;
-        const own = config.agents?.[profile.id] ?? [];
-        const chain = own.length > 0 ? own : (config.defaultChain?.length ? config.defaultChain : (config.productDefaultChain ?? []));
-        setRows(chain.map((m) => `${m.provider}/${m.modelId}`));
-      } catch (e) {
-        if (!cancelled) setError(String(e));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [profile.id]);
-
-  const setRow = (index: number, value: string) => setRows((prev) => prev.map((row, i) => (i === index ? value : row)));
-  const removeRow = (index: number) => setRows((prev) => prev.filter((_, i) => i !== index));
-  const moveRow = (index: number, delta: number) => setRows((prev) => {
-    const next = [...prev];
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return prev;
-    [next[index], next[target]] = [next[target], next[index]];
-    return next;
-  });
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const chain = rows
-        .map((row) => row.trim())
-        .filter(Boolean)
-        .map((row) => {
-          const cut = row.indexOf("/");
-          return cut === -1
-            ? { provider: row, modelId: "" }
-            : { provider: row.slice(0, cut).trim(), modelId: row.slice(cut + 1).trim() };
-        })
-        .filter((m) => m.provider && m.modelId);
-      if (chain.length === 0) {
-        setError("至少保留一级模型——空链会让任务无处运行");
+      if (!chain.length) {
+        showToast("至少保留一条可用模型链");
         return;
       }
-      await bridge.fleetModelsSave(profile.id, chain, setDefault, profile.name);
-      onClose();
+      await bridge.fleetModelsSave(editing.id, chain, editDefault, editing.name);
+      setEditing(null);
+      await load();
+      showToast("已保存智能体模型回退链配置");
     } catch (e) {
-      setError(String(e));
+      showToast(String(e));
     } finally {
-      setBusy(false);
+      setEditBusy(false);
     }
   };
 
-  return (
-    <div className="fleet-form-overlay" onClick={onClose}>
-      <div className="fleet-form" onClick={(e) => e.stopPropagation()}>
-        <div className="fleet-form-head">
-          <div className="fleet-form-title">多智能体模型配置——{profile.name}</div>
-          <div className="fleet-form-sub">
-            只作用于多智能体任务；聊天会话仍用输入框里选的模型
-          </div>
-        </div>
+  const openTeamForm = (team?: FleetTeam) => {
+    setTeamForm({ id: team?.id });
+    setTeamName(team?.name ?? "");
+    setTeamMembers(new Set(team ? agents.filter((a) => team.roles.includes(a.role)).map((a) => a.id) : []));
+    setTeamChain(team?.modelChain?.length ? `${team.modelChain[0].provider}/${team.modelChain[0].modelId}` : "");
+  };
 
-        <div className="fleet-form-section">模型链</div>
-        <div className="fleet-form-label">
-          <span className="fleet-form-label-text">
-            优先级<span className="fleet-form-hint">上行优先；同一模型连续失败 3 次才切下一级</span>
-          </span>
-          {loading ? (
-            <div className="fleet-form-hint">读取配置…</div>
-          ) : (
-            <div className="model-chain-editor">
-              {rows.map((row, i) => (
-                <div className="model-chain-row" key={i}>
-                  <span className="model-chain-order fleet-mono" aria-hidden>{i + 1}</span>
-                  <input
-                    className="fleet-form-input fleet-mono model-chain-input"
-                    value={row}
-                    onChange={(e) => setRow(i, e.target.value)}
-                    placeholder="qoder/DeepSeek-Flash"
-                  />
-                  <button type="button" className="model-chain-remove" data-tip="上移" onClick={() => moveRow(i, -1)} disabled={i === 0}>
-                    <MIcon name="unfold_less" size={12} />
-                  </button>
-                  <button type="button" className="model-chain-remove" data-tip="下移" onClick={() => moveRow(i, 1)} disabled={i === rows.length - 1}>
-                    <MIcon name="unfold_more" size={12} />
-                  </button>
-                  <button type="button" className="model-chain-remove" data-tip="移除此级" onClick={() => removeRow(i)} disabled={rows.length <= 1}>
-                    <MIcon name="close" size={12} />
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="btn btn-ghost model-chain-add" onClick={() => setRows((prev) => [...prev, ""])}>
-                <MIcon name="add" size={13} /> 添加回退级
+  const saveTeam = async () => {
+    if (teamBusy) return;
+    setTeamBusy(true);
+    try {
+      const selected = agents.filter((a) => teamMembers.has(a.id));
+      const roles = [...new Set(selected.map((a) => a.role))];
+      if (!teamName.trim()) {
+        showToast("团队名为必填");
+        return;
+      }
+      if (!roles.length) {
+        showToast("至少编入一名角色");
+        return;
+      }
+      const spec = teamChain.trim();
+      const modelChain = spec
+        ? (() => {
+            const cut = spec.indexOf("/");
+            return cut === -1 ? [] : [{ provider: spec.slice(0, cut).trim(), modelId: spec.slice(cut + 1).trim() }];
+          })()
+        : [];
+      await invoke("fleet_upsert_team", { id: teamForm?.id ?? "", name: teamName.trim(), roles, modelChain });
+      setTeamForm(null);
+      await load();
+      showToast(`已保存团队：${teamName.trim()}`);
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
+  const disbandTeam = async (team: FleetTeam) => {
+    try {
+      await invoke("fleet_delete_team", { teamId: team.id });
+      await load();
+      showToast("已解散团队，成员已归入预备队");
+    } catch (e) {
+      showToast(String(e));
+    }
+  };
+
+  const teamMembersOf = (team: FleetTeam) => agents.filter((a) => team.roles.includes(a.role));
+  const inTeam = useMemo(() => new Set(teams.flatMap((t) => teamMembersOf(t).map((a) => a.id))), [teams, agents]);
+  const reserve = agents.filter((a) => !inTeam.has(a.id));
+
+  return (
+    <div className="fleet-demo flex h-full min-h-0 flex-col">
+      <div className="flex-1 overflow-y-auto p-6">
+        {tab === "agents" ? (
+          <div className="max-w-[1040px] mx-auto space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b b-subtle">
+              <div className="flex items-center gap-4">
+                <button className="fs-16 font-semibold text-[#ecece7] border-b-2 border-[#ecece7] pb-1">智能体</button>
+                <button className="fs-16 font-medium text-[#9a9a94] hover:text-[#ecece7] pb-1" onClick={() => setTab("teams")}>团队</button>
+              </div>
+              <span className="fs-12 text-[#9a9a94]">{profiles.length} 个智能体</span>
+            </div>
+
+            <div className="px-3 py-2 surf-card border b-subtle rounded flex items-center justify-between fs-12 text-[#b8b8b2]">
+              <span>提示：此处配置各角色在「多智能体任务」中的专属模型回退链；普通单聊会话仍遵循对话输入框所选模型。</span>
+              <span className="font-mono-code fs-11 text-[#9a9a94]">点击卡片编辑模型链</span>
+            </div>
+
+            {loading && profiles.length === 0 && (
+              <div className="flex items-center gap-2.5 py-6">
+                <div className="w-4 h-4 border-2 border-[#ecece7]/20 border-t-[#ecece7] rounded-full spinner-ring" />
+                <span className="fs-13 text-[#b8b8b2]">正在加载智能体…</span>
+              </div>
+            )}
+
+            <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
+              {profiles.map((p) => {
+                const builtin = (p as AgentProfile & { builtin?: boolean }).builtin === true;
+                const used = parseInt(p.usageCount ?? "0", 10) || 0;
+                return (
+                  <div key={p.id} onClick={() => openAgent(p)} className="surf-card border b-subtle rounded p-4 surf-hover cursor-pointer space-y-2.5 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-full bg-[#262626] border b-subtle flex items-center justify-center fs-14 shrink-0">
+                            {p.icon?.trim() || p.name.trim().charAt(0) || "?"}
+                          </span>
+                          <span className="fs-14 font-semibold text-[#ecece7] truncate">{p.name}</span>
+                          <span className={`px-1.5 py-0.5 rounded fs-11 shrink-0 ${builtin ? "bg-white/[0.06] text-[#9a9a94]" : "bg-[#60a5fa]/12 text-[#60a5fa]"}`}>
+                            {builtin ? "内置" : "自定义"}
+                          </span>
+                        </div>
+                        <span className="fs-11 text-[#9a9a94] shrink-0">已用 {used} 次</span>
+                      </div>
+                      <p className="fs-12 text-[#b8b8b2] line-clamp-2">{p.description || "（暂无描述）"}</p>
+                    </div>
+                    <div className="pt-2 border-t b-subtle flex items-center justify-between fs-11 font-mono-code text-[#9a9a94]">
+                      <span className="truncate">{chainText(chains[p.id] ?? defaultChain)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-[1040px] mx-auto space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b b-subtle">
+              <div className="flex items-center gap-4">
+                <button className="fs-16 font-medium text-[#9a9a94] hover:text-[#ecece7] pb-1" onClick={() => setTab("agents")}>智能体</button>
+                <button className="fs-16 font-semibold text-[#ecece7] border-b-2 border-[#ecece7] pb-1">团队</button>
+              </div>
+              <button className="btn-primary px-3 py-1.5 fs-13 flex items-center gap-1.5" onClick={() => openTeamForm()}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>新建团队</span>
               </button>
-              <div className="model-chain-presets">
-                {MODEL_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className="model-chain-preset"
-                    onClick={() => setRows((prev) => [...prev, `${preset.provider}/${preset.modelId}`])}
-                  >
-                    + {preset.label}
-                  </button>
-                ))}
+            </div>
+
+            <div className="space-y-4">
+              {teams.length === 0 && (
+                <div className="surf-card border b-subtle rounded p-6 text-center">
+                  <div className="fs-13 font-medium text-[#ecece7]">还没有团队</div>
+                  <div className="fs-12 text-[#9a9a94] mt-1">把智能体编成团队后，可以按团队整体指派任务并使用团队模型链。</div>
+                </div>
+              )}
+              {teams.map((team) => {
+                const members = teamMembersOf(team);
+                return (
+                  <div key={team.id} className="surf-card border b-subtle rounded overflow-hidden">
+                    <div className="px-4 py-3 border-b b-subtle flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 cursor-pointer group" onClick={() => openTeamForm(team)}>
+                        <h3 className="fs-14 font-semibold text-[#ecece7] group-hover:underline">{team.name}</h3>
+                        <span className="fs-12 text-[#9a9a94]">· {members.length} 名成员</span>
+                        <span className="px-2 py-0.5 rounded bg-[#121212] border b-subtle fs-11 font-mono-code text-[#b8b8b2]">
+                          {team.modelChain?.length ? `团队链 ${chainText(team.modelChain)}` : "团队链：跟随任务默认"}
+                        </span>
+                      </div>
+                      <button className="btn-danger px-2.5 py-1 fs-12" onClick={() => void disbandTeam(team)}>解散</button>
+                    </div>
+
+                    <div className="divide-y divide-white/[0.06]">
+                      {members.length === 0 && <div className="px-4 py-3 fs-12 text-[#9a9a94]">该团队暂无对应角色的智能体</div>}
+                      {members.map((m) => (
+                        <div key={m.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 surf-hover">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="px-1.5 py-0.5 rounded fs-11 bg-white/[0.06] text-[#b8b8b2]">{m.role}</span>
+                            <span className="fs-13 font-medium text-[#ecece7]">{m.name}</span>
+                            <span className="fs-11 font-mono-code text-[#9a9a94] truncate">{chainText(m.modelChain)}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button className="fs-11 text-[#b8b8b2] hover:text-[#ecece7]" onClick={() => openTeamForm(team)}>编辑</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t b-subtle space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="fs-13 font-medium text-[#ecece7]">预备队</span>
+                <span className="fs-11 text-[#9a9a94]">未编入团队的智能体，可随时指派或编入新团队</span>
+              </div>
+              <div className="surf-card border b-subtle rounded divide-y divide-white/[0.09]">
+                {reserve.length === 0 ? (
+                  <div className="px-4 py-3 fs-12 text-[#9a9a94]">当前所有智能体均已编入团队</div>
+                ) : (
+                  reserve.map((a) => (
+                    <div key={a.id} className="px-4 py-2.5 flex items-center justify-between gap-3 surf-hover">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="fs-13 font-medium text-[#ecece7]">{a.name}</span>
+                        <span className="fs-11 text-[#9a9a94]">{a.role}</span>
+                        <span className="fs-11 font-mono-code text-[#9a9a94] hidden sm:inline truncate">{chainText(a.modelChain)}</span>
+                      </div>
+                      <button className="btn-secondary px-2.5 py-1 fs-11" onClick={() => openTeamForm()}>编入团队</button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
-          )}
-        </div>
-
-        <label className="fleet-form-check">
-          <input type="checkbox" checked={setDefault} onChange={(e) => setSetDefault(e.target.checked)} />
-          <span>同时设为多智能体任务的默认链（未指定智能体的任务走它）</span>
-        </label>
-
-        {error && <div className="action-error">{error}</div>}
-        <div className="fleet-form-actions">
-          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>取消</button>
-          <button className="btn btn-primary" onClick={() => void save()} disabled={busy || loading}>
-            {busy ? "保存中…" : "保存配置"}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
-    </div>
-  );
-}
 
-// TeamCard — the battalion panel. The team is the protagonist: its name is
-// the headline, its battle record is aggregated across members into the
-// unit's own statistics, and members render as dense rows inside the roster
-// — line items subordinate to the whole, never cards of their own.
-function TeamCard({
-  team,
-  agents,
-  index,
-  onEdit,
-  onDisband,
-  onEditAgent,
-  onDeleteAgent,
-}: {
-  team: FleetTeam;
-  agents: FleetAgent[];
-  index: number;
-  onEdit: () => void;
-  onDisband: () => void;
-  onEditAgent: (a: FleetAgent) => void;
-  onDeleteAgent: (a: FleetAgent) => void;
-}) {
-  const members = team.roles.map((r) => ({ role: r, agent: agents.find((a) => a.role === r) }));
-  const present = members.flatMap((m) => (m.agent ? [m.agent] : []));
-  const tasks = present.reduce((s, a) => s + a.stats.tasks, 0);
-  const delivered = present.reduce((s, a) => s + a.stats.succeeded, 0);
-  const rate = tasks > 0 ? Math.round((delivered / tasks) * 100) : null;
-  return (
-    <div className="team-card" style={{ animationDelay: `${Math.min(index * 70, 280)}ms` }}>
-      <div className="team-card-head" onClick={onEdit} data-tip="点击编辑团队——编入/移出成员">
-        <div className="team-identity">
-          <span className="team-card-name">{team.name}</span>
-          <span className="team-card-count">{members.length} 名成员</span>
-        </div>
-        <div className="team-agg">
-          <div className="team-agg-item">
-            <span className="team-agg-value fleet-mono">{tasks}</span>
-            <span className="team-agg-label">任务</span>
-          </div>
-          <div className="team-agg-item">
-            <span className="team-agg-value fleet-mono">{delivered}</span>
-            <span className="team-agg-label">交付</span>
-          </div>
-          <div className="team-agg-item">
-            <span className="team-agg-value fleet-mono">{rate !== null ? `${rate}%` : "—"}</span>
-            <span className="team-agg-label">成功率</span>
-          </div>
-        </div>
-        <div className="team-card-actions" onClick={(e) => e.stopPropagation()}>
-          <button className="team-action" onClick={onEdit} data-tip="编辑团队——编入/移出成员">
-            编辑
-          </button>
-          <button className="team-action team-action-danger" onClick={onDisband} data-tip="解散团队——成员保留，仅解除编制">
-            解散
-          </button>
-        </div>
-      </div>
-      <div className="team-members">
-        {members.map(({ role, agent }, i) =>
-          agent ? (
-            <MemberRow
-              key={`${role}-${i}`}
-              agent={agent}
-              onEdit={() => onEditAgent(agent)}
-              onDelete={agent.builtin ? undefined : () => onDeleteAgent(agent)}
-            />
-          ) : (
-            <div key={`${role}-${i}`} className="member-row member-row-missing">
-              <span className="member-name member-name-missing fleet-mono">{UUID_RE.test(role) ? `${role.slice(0, 8)}…` : role}</span>
-              <span className="member-missing-note">该角色无对应智能体——可能已被删除</span>
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={(e) => { if (e.target === e.currentTarget) setEditing(null); }}>
+          <div className="surf-card border b-strong rounded w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="p-4 border-b b-subtle">
+              <h3 className="fs-16 font-semibold text-[#ecece7]">多智能体模型配置——{editing.name}</h3>
+              <p className="fs-12 text-[#9a9a94] mt-1">只作用于多智能体任务；聊天会话仍用输入框里选的模型</p>
             </div>
-          ),
-        )}
-      </div>
-    </div>
-  );
-}
 
-// MemberRow — one line in the roster: dense, tabular, quiet. The member's
-// full depth (model chain, system prompt) lives behind 编辑; the row only
-// answers who they are, what they do, and how they've performed.
-function MemberRow({ agent, onEdit, onDelete }: { agent: FleetAgent; onEdit?: () => void; onDelete?: () => void }) {
-  const rate = agent.stats.tasks > 0 ? Math.round((agent.stats.succeeded / agent.stats.tasks) * 100) : null;
-  const roleHuman = !UUID_RE.test(agent.role);
-  return (
-    <div className="member-row">
-      <span className="member-identity">
-        <span className="member-name-line">
-          <span className="member-name" data-tip={agent.name || agent.role}>
-            {agent.name || agent.role}
-          </span>
-          {agent.builtin && <span className="member-builtin fleet-mono">内置</span>}
-        </span>
-        {roleHuman && agent.name ? (
-          <span className="member-role fleet-mono" data-tip={`调度角色：${agent.role}`}>
-            {agent.role}
-          </span>
-        ) : null}
-      </span>
-      <span className="member-desc" data-tip={agent.description}>
-        {agent.description}
-      </span>
-      <span className="member-stats fleet-mono" data-tip={`${agent.stats.tasks} 任务 / ${agent.stats.succeeded} 交付`}>
-        {agent.stats.tasks > 0 ? `${agent.stats.tasks}/${agent.stats.succeeded}` : "—"}
-      </span>
-      <span className="member-rate fleet-mono">{rate !== null ? `${rate}%` : ""}</span>
-      <span className="member-actions">
-        {onEdit && (
-          <button className="member-action" onClick={onEdit} data-tip="编辑——修改名称/提示词/模型链">
-            编辑
-          </button>
-        )}
-        {onDelete && (
-          <button
-            className="member-action member-action-danger"
-            data-tip="删除——不再参与调度，历史任务记录保留"
-            onClick={() => {
-              if (window.confirm(`删除 ${agent.name}？历史任务记录保留，但不再参与调度。`)) onDelete();
-            }}
-          >
-            删除
-          </button>
-        )}
-      </span>
+            <div className="p-4 space-y-4">
+              <div className="space-y-2">
+                <div className="fs-12 text-[#b8b8b2]">模型回退链（按优先级从上到下尝试）</div>
+                <div className="space-y-2">
+                  {editChain.map((model, idx) => (
+                    <div key={`${model}-${idx}`} className="flex items-center justify-between gap-2 p-2 bg-[#121212] border b-subtle rounded">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="fs-11 font-mono-code text-[#9a9a94] w-4">{idx + 1}</span>
+                        <input
+                          className="bg-transparent outline-none fs-12 font-mono-code text-[#ecece7] truncate w-full"
+                          value={model}
+                          onChange={(e) => setEditChain((prev) => prev.map((m, i) => (i === idx ? e.target.value : m)))}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button className="px-1.5 py-0.5 fs-11 text-[#9a9a94] hover:text-[#ecece7] border b-subtle rounded" onClick={() => moveChain(idx, -1)}>上移</button>
+                        <button className="px-1.5 py-0.5 fs-11 text-[#9a9a94] hover:text-[#ecece7] border b-subtle rounded" onClick={() => moveChain(idx, 1)}>下移</button>
+                        <button className="px-1.5 py-0.5 fs-11 text-[#f87171] border border-[#f87171]/25 rounded" onClick={() => removeChain(idx)}>移除</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t b-subtle">
+                <div className="flex items-center justify-between">
+                  <button
+                    className="btn-secondary px-2.5 py-1 fs-12 flex items-center gap-1"
+                    onClick={() => setEditChain((prev) => [...prev, "AI-VBV/deepseek-v4.1-flash-1017"])}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>添加回退级</span>
+                  </button>
+                  <span className="fs-11 text-[#9a9a94]">快速填入预设：</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button className="px-2.5 py-1 fs-11 font-mono-code surf-canvas border b-subtle rounded text-[#b8b8b2] surf-hover" onClick={() => setEditChain((prev) => [...prev, "qoder/DeepSeek-Flash"])}>
+                    Qoder · DeepSeek-Flash
+                  </button>
+                  <button className="px-2.5 py-1 fs-11 font-mono-code surf-canvas border b-subtle rounded text-[#b8b8b2] surf-hover" onClick={() => setEditChain((prev) => [...prev, "AI-VBV/deepseek-v4.1-flash-1017"])}>
+                    AI-VBV · deepseek flash
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 pt-2 border-t b-subtle cursor-pointer">
+                <input type="checkbox" className="accent-[#ecece7] w-3.5 h-3.5" checked={editDefault} onChange={(e) => setEditDefault(e.target.checked)} />
+                <span className="fs-12 text-[#ecece7]">同时设为多智能体任务的默认链（未指定智能体的任务走它）</span>
+              </label>
+            </div>
+
+            <div className="px-4 py-3 bg-[#141414] border-t b-subtle flex items-center justify-end gap-2">
+              <button className="btn-secondary px-3 py-1.5 fs-12" onClick={() => setEditing(null)}>取消</button>
+              <button className="btn-primary px-3 py-1.5 fs-12" disabled={editBusy} onClick={() => void saveAgent()}>{editBusy ? "保存中…" : "保存配置"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {teamForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={(e) => { if (e.target === e.currentTarget) setTeamForm(null); }}>
+          <div className="surf-card border b-strong rounded w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="p-4 border-b b-subtle">
+              <h3 className="fs-16 font-semibold text-[#ecece7]">{teamForm.id ? "编辑团队" : "新建团队"}</h3>
+            </div>
+
+            <div className="p-4 space-y-4">
+              <div>
+                <label className="block fs-12 text-[#b8b8b2] mb-1">团队名</label>
+                <input className="apix-input w-full px-3 py-1.5 fs-13" placeholder="例如：核心架构攻坚组" value={teamName} onChange={(e) => setTeamName(e.target.value)} />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="fs-12 text-[#b8b8b2]">成员 chips</label>
+                  <span className="fs-11 text-[#9a9a94]">已选 {teamMembers.size} 名</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {agents.map((a) => {
+                    const active = teamMembers.has(a.id);
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`px-2.5 py-1 rounded fs-12 border ${active ? "bg-[#262626] border-white/30 text-[#ecece7]" : "bg-[#121212] b-subtle text-[#9a9a94]"}`}
+                        onClick={() =>
+                          setTeamMembers((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(a.id)) next.delete(a.id);
+                            else next.add(a.id);
+                            return next;
+                          })
+                        }
+                      >
+                        {a.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t b-subtle">
+                <div>
+                  <div className="fs-12 text-[#b8b8b2]">团队模型链（可选）</div>
+                  <div className="fs-11 text-[#9a9a94]">按此团队整体指派任务时生效；留空则用任务默认链</div>
+                </div>
+                <input
+                  className="apix-input w-full px-3 py-1.5 fs-12 font-mono-code"
+                  placeholder="留空则用任务默认链，或输入 provider/modelId"
+                  value={teamChain}
+                  onChange={(e) => setTeamChain(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-[#141414] border-t b-subtle flex items-center justify-end gap-2">
+              <button className="btn-secondary px-3 py-1.5 fs-12" onClick={() => setTeamForm(null)}>取消</button>
+              <button className="btn-primary px-3 py-1.5 fs-12" disabled={teamBusy} onClick={() => void saveTeam()}>{teamBusy ? "保存中…" : "保存"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-4 right-4 z-50 pointer-events-none">
+          <div className="surf-card border b-strong rounded px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 t-base">
+            <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-[#60a5fa]" />
+            <span className="fs-12 text-[#ecece7]">{toast}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

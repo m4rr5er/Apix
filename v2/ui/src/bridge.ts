@@ -140,6 +140,7 @@ export interface FleetTask {
   /// Team constraint: restricted expert role ids — the team's fingerprint for
   /// sidebar grouping; absent/empty means every expert was available.
   agentIds?: string[];
+  budget?: { maxTokens?: number; maxCostUsd?: number; concurrencyCap?: number };
   createdAt: number;
   updatedAt: number;
 }
@@ -462,6 +463,29 @@ sessionsReadHistory: (path: string, max?: number) =>
   fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>
     invoke<FleetModelsConfig>("fleet_models_save", { agentId, agentName: agentName ?? null, chain, setDefault: setDefault ?? false }),
   fleetListSubtasks: (taskId: string) => invoke<FleetSubtask[]>("fleet_list_subtasks", { taskId }),
+  fleetStepClarify: async (taskId: string) => {
+    const out = await invoke<string>("fleet_step_clarify", { taskId });
+    notifyFleetChanged();
+    return out;
+  },
+  fleetAnswerClarify: async (taskId: string, text: string) => {
+    await invoke<void>("fleet_answer_clarify", { taskId, text });
+    notifyFleetChanged();
+  },
+  fleetApprovePlan: async (taskId: string) => {
+    const task = await invoke<FleetTask>("fleet_approve_plan", { taskId });
+    notifyFleetChanged();
+    return task;
+  },
+  fleetRejectPlan: async (taskId: string, reason: string) => {
+    const task = await invoke<FleetTask>("fleet_reject_plan", { taskId, reason });
+    notifyFleetChanged();
+    return task;
+  },
+  fleetSkipSubtask: async (taskId: string, subtaskId: string) => {
+    await invoke<void>("fleet_skip_subtask", { taskId, subtaskId });
+    notifyFleetChanged();
+  },
   gitIsRepo: (cwd: string) => invoke<boolean>("git_is_repo", { cwd }),
   gitBranches: (cwd: string) => invoke<{ current: string; local: string[]; remote: string[] }>("git_branches", { cwd }),
   gitStatus: (cwd: string) => invoke<GitStatusEntry[]>("git_status", { cwd }),

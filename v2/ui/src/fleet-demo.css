@@ -1,0 +1,108 @@
+/* Ported 1:1 from the approved demo (apix_demo.html). Only two deviations:
+   1) everything is scoped under .fleet-demo so the demo's .btn-primary / body
+      rules cannot leak into the rest of Apix;
+   2) fonts ride Apix's own stacks instead of Inter / JetBrains Mono. */
+
+@tailwind utilities;
+
+.fleet-demo {
+  box-sizing: border-box;
+  background-color: #121212;
+  color: #ecece7;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+.fleet-demo * {
+  box-sizing: border-box;
+}
+
+.fleet-demo .font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* 严格字号阶梯: 11 / 12 / 13 / 14 / 16 / 20px */
+.fleet-demo .fs-11 { font-size: 11px; }
+.fleet-demo .fs-12 { font-size: 12px; }
+.fleet-demo .fs-13 { font-size: 13px; }
+.fleet-demo .fs-14 { font-size: 14px; }
+.fleet-demo .fs-16 { font-size: 16px; }
+.fleet-demo .fs-20 { font-size: 20px; }
+
+/* 边框纪律 */
+.fleet-demo .b-subtle { border-color: rgba(255, 255, 255, 0.09); }
+.fleet-demo .b-strong { border-color: rgba(255, 255, 255, 0.14); }
+
+/* 海拔层级 */
+.fleet-demo .surf-canvas { background-color: #121212; }
+.fleet-demo .surf-sidebar { background-color: #141414; }
+.fleet-demo .surf-card { background-color: #1a1a1a; }
+.fleet-demo .surf-hover:hover { background-color: #262626; }
+
+.fleet-demo ::-webkit-scrollbar { width: 5px; height: 5px; }
+.fleet-demo ::-webkit-scrollbar-track { background: transparent; }
+.fleet-demo ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 2px; }
+.fleet-demo ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+/* 动效 150-300ms 只动 transform / opacity */
+.fleet-demo .t-base {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+}
+
+@keyframes fleetPulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+.fleet-demo .dot-pulse { animation: fleetPulseDot 1.8s infinite ease-in-out; }
+
+@keyframes fleetSpin { to { transform: rotate(360deg); } }
+.fleet-demo .spinner-ring { animation: fleetSpin 0.9s linear infinite; }
+
+.fleet-demo input::placeholder,
+.fleet-demo textarea::placeholder { color: rgba(236, 236, 231, 0.3); }
+
+.fleet-demo .apix-input {
+  background-color: #121212;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ecece7;
+  border-radius: 4px;
+  outline: none;
+  font-family: var(--font-ui);
+}
+.fleet-demo .apix-input:focus { border-color: rgba(255, 255, 255, 0.35); }
+
+.fleet-demo .btn-primary {
+  background-color: #fafafa;
+  color: #121212;
+  font-weight: 500;
+  border-radius: 4px;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.fleet-demo .btn-primary:hover { opacity: 0.9; }
+.fleet-demo .btn-primary:active { transform: scale(0.99); }
+.fleet-demo .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.fleet-demo .btn-secondary {
+  background-color: #1a1a1a;
+  color: #ecece7;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.fleet-demo .btn-secondary:hover { background-color: #262626; }
+.fleet-demo .btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.fleet-demo .btn-danger {
+  background-color: #1a1a1a;
+  color: #f87171;
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  border-radius: 4px;
+  transition: opacity 150ms ease;
+}
+.fleet-demo .btn-danger:hover { background-color: rgba(248, 113, 113, 0.1); }
+.fleet-demo .btn-danger:disabled { opacity: 0.45; cursor: not-allowed; }
