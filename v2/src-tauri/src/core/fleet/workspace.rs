@@ -68,6 +68,116 @@ impl FleetWorkspace {
 
     /// Default workspace path: `<projectDir>/.fleet/<taskId>/` — inside the project,
     /// not userData (artifacts belong with the project they serve).
+    /// Baseline commit of a workspace: the root commit `init` created.
+    async fn base_sha(dir: &Path) -> Result<String, String> {
+        let out = exec_git(&["rev-list", "--max-parents=0", "HEAD"], dir).await?;
+        Ok(out.lines().last().unwrap_or("").trim().to_string())
+    }
+
+    /// What the task actually produced: changed files + stat + a bounded patch.
+    pub async fn diff_summary(dir: &Path, patch_limit: usize) -> Result<serde_json::Value, String> {
+        let base = Self::base_sha(dir).await?;
+        if base.is_empty() {
+            return Ok(serde_json::json!({ "base": "", "stat": "", "files": [], "patch": "" }));
+        }
+        let range = format!("{base}..HEAD");
+        let stat = exec_git(&["diff", "--stat", &range], dir).await.unwrap_or_default();
+        let names = exec_git(&["diff", "--name-status", &range], dir).await.unwrap_or_default();
+        let patch = exec_git(&["diff", &range], dir).await.unwrap_or_default();
+        let files: Vec<String> = names
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .collect();
+        let patch = if patch.chars().count() > patch_limit {
+            let clipped: String = patch.chars().take(patch_limit).collect();
+            format!("{clipped}\n…（补丁已截断）")
+        } else {
+            patch
+        };
+        Ok(serde_json::json!({ "base": base, "stat": stat, "files": files, "patch": patch }))
+    }
+
+    /// Copy the task's changed files back into the project.
+    ///
+    /// Conflict rule: a project file that no longer matches the workspace baseline
+    /// was edited by someone else since the task started — skip it instead of
+    /// silently overwriting. `dry_run` returns the plan without touching disk.
+    pub async fn apply_to_project(
+        workspace: &Path,
+        project: &Path,
+        backup_dir: &Path,
+        dry_run: bool,
+    ) -> Result<serde_json::Value, String> {
+        let base = Self::base_sha(workspace).await?;
+        if base.is_empty() {
+            return Ok(serde_json::json!({ "applied": [], "conflicts": [], "missing": [] }));
+        }
+        let range = format!("{base}..HEAD");
+        let names = exec_git(&["diff", "--name-only", &range], workspace).await?;
+        let mut applied: Vec<String> = vec![];
+        let mut conflicts: Vec<String> = vec![];
+        let mut missing: Vec<String> = vec![];
+        for rel in names.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let src = workspace.join(rel);
+            let dst = project.join(rel);
+            let baseline = exec_git(&["show", &format!("{base}:{rel}")], workspace).await.ok();
+            let src_exists = src.exists();
+            if !src_exists {
+                // file removed by the task: only delete when the project copy still
+                // matches the baseline, otherwise it is someone else's edit
+                if !dst.exists() {
+                    continue;
+                }
+                match (&baseline, std::fs::read(&dst)) {
+                    (Some(base_text), Ok(current)) if base_text.as_bytes() == current.as_slice() => {
+                        if !dry_run {
+                            if let Err(e) = std::fs::remove_file(&dst) {
+                                return Err(format!("remove {rel} failed: {e}"));
+                            }
+                        }
+                        applied.push(format!("-{rel}"));
+                    }
+                    _ => conflicts.push(rel.to_string()),
+                }
+                continue;
+            }
+            let src_bytes = match std::fs::read(&src) {
+                Ok(b) => b,
+                Err(_) => {
+                    missing.push(rel.to_string());
+                    continue;
+                }
+            };
+            if dst.exists() {
+                let current = std::fs::read(&dst).unwrap_or_default();
+                let unchanged = match &baseline {
+                    Some(base_text) => base_text.as_bytes() == current.as_slice(),
+                    None => false,
+                };
+                if !unchanged {
+                    conflicts.push(rel.to_string());
+                    continue;
+                }
+                if !dry_run {
+                    let backup = backup_dir.join(rel);
+                    if let Some(parent) = backup.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    std::fs::copy(&dst, &backup).map_err(|e| format!("backup {rel} failed: {e}"))?;
+                }
+            }
+            if !dry_run {
+                if let Some(parent) = dst.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::copy(&src, &dst).map_err(|e| format!("copy {rel} failed: {e}"))?;
+            }
+            applied.push(rel.to_string());
+        }
+        Ok(serde_json::json!({ "applied": applied, "conflicts": conflicts, "missing": missing, "dryRun": dry_run }))
+    }
+
     pub fn default_dir(project_dir: &Path, task_id: &str) -> PathBuf {
         project_dir.join(".fleet").join(task_id)
     }

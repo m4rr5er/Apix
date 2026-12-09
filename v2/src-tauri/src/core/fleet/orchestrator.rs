@@ -658,9 +658,20 @@ impl<'a> FleetOrchestrator<'a> {
     /// implies all check nodes passed (no node unfinished reaching review); signing authority
     /// was granted at plan approval — no second human question.
     pub fn review_approve(&self, task_id: &str, report: &str) -> Result<FleetTask, String> {
+        self.review_approve_gated(task_id, report, false)
+    }
+
+    /// `require_approval` turns the pass into a stop at awaiting-deliverable-approval:
+    /// the human signs the delivery instead of the leader delivering on their behalf.
+    pub fn review_approve_gated(&self, task_id: &str, report: &str, require_approval: bool) -> Result<FleetTask, String> {
         let mut task = self.must_task(task_id)?;
         assert_status(&task, &[FleetTaskStatus::Review])?;
         self.store.append_event(task_id, FleetEventType::ReviewApproved, &serde_json::json!({ "report": report }))?;
+        if require_approval {
+            task.status = FleetTaskStatus::AwaitingDeliverableApproval;
+            self.store.update_task(&task)?;
+            return Ok(task);
+        }
         self.store.append_event(task_id, FleetEventType::TaskDone, &serde_json::json!({ "auto": true }))?;
         task.status = FleetTaskStatus::Done;
         self.store.update_task(&task)?;

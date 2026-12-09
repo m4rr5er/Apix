@@ -851,6 +851,68 @@ pub async fn fleet_models_save(state: State<'_, Arc<AppState>>, agent_id: String
     serde_json::to_value(&snapshot).map_err(|e| e.to_string())
 }
 
+
+// ---- fleet delivery surface: artifacts, budget, diff, apply-back, delete ----
+
+/// Everything the task produced, as recorded by settlement.
+#[tauri::command]
+pub async fn fleet_list_artifacts(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let artifacts = state.fleet.store.list_artifacts(&task_id)?;
+    serde_json::to_value(artifacts).map_err(|e| e.to_string())
+}
+
+/// Token accounting for a task plus the caps it was signed with.
+#[tauri::command]
+pub async fn fleet_budget(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let (tokens_in, tokens_out) = state.fleet.store.budget_totals(&task_id)?;
+    let task = state.fleet.get_task(&task_id)?;
+    Ok(json!({
+        "tokensIn": tokens_in,
+        "tokensOut": tokens_out,
+        "budget": task.and_then(|t| t.budget),
+    }))
+}
+
+/// Workspace diff since the task's baseline commit.
+#[tauri::command]
+pub async fn fleet_workspace_diff(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
+    let Some(dir) = task.workspace_dir.clone() else { return Ok(json!({ "files": [], "stat": "", "patch": "" })) };
+    crate::core::fleet::workspace::FleetWorkspace::diff_summary(std::path::Path::new(&dir), 200_000).await
+}
+
+/// Copy the task's changed files back into the project (dry-run by default).
+#[tauri::command]
+pub async fn fleet_apply_to_project(state: State<'_, Arc<AppState>>, task_id: String, dry_run: Option<bool>) -> Result<Value, String> {
+    let task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
+    let Some(dir) = task.workspace_dir.clone() else { return Err("task has no workspace".into()) };
+    let project_dir = {
+        let store = state.projects.lock().await;
+        store.get(&task.project_id).map(|p| PathBuf::from(&p.path)).ok_or("project not found")?
+    };
+    let backup_dir = state.user_data_dir.join("fleet-apply-backup").join(&task_id);
+    crate::core::fleet::workspace::FleetWorkspace::apply_to_project(
+        std::path::Path::new(&dir),
+        &project_dir,
+        &backup_dir,
+        dry_run.unwrap_or(true),
+    )
+    .await
+}
+
+/// Remove a task from the ledger (the workspace directory stays as evidence).
+#[tauri::command]
+pub async fn fleet_delete_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<(), String> {
+    state.fleet.delete_task(&task_id)
+}
+
+/// Human signs off the delivery: awaiting-deliverable-approval → done.
+#[tauri::command]
+pub async fn fleet_deliver(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let task = state.fleet.deliver(&task_id)?;
+    serde_json::to_value(task).map_err(|e| e.to_string())
+}
+
 // ---- fleet drive commands: the real loop — clarify/plan/approve/review ----
 
 #[tauri::command]

@@ -526,6 +526,24 @@ impl FleetStore {
         Ok(())
     }
 
+    /// Delete a task and everything hanging off it. The workspace directory is
+    /// left on disk (it is the operator's evidence) — only ledger rows go.
+    pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
+        let conn = self.conn();
+        for table in ["subtasks", "events", "artifacts", "budget_ledger"] {
+            conn.execute(&format!("DELETE FROM {table} WHERE task_id = ?1"), params![task_id])
+                .map_err(|e| format!("delete {table} failed: {e}"))?;
+        }
+        conn.execute(
+            "DELETE FROM leases WHERE subtask_id IN (SELECT id FROM subtasks WHERE task_id = ?1)",
+            params![task_id],
+        )
+        .ok();
+        conn.execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
+            .map_err(|e| format!("delete task failed: {e}"))?;
+        Ok(())
+    }
+
     /// Every running subtask across all tasks — crash recovery and the
     /// host-exit sweep both need this view. Reuses the canonical row mapper so
     /// a schema change never leaves this copy behind.

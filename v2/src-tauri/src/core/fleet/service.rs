@@ -358,7 +358,8 @@ impl FleetService {
         };
         match &result {
             LeaderReviewResult::Approved { report } => {
-                self.orchestrator().review_approve(task_id, report)?;
+                let require_approval = self.runtime_settings().require_deliverable_approval;
+                self.orchestrator().review_approve_gated(task_id, report, require_approval)?;
                 // 预案沉淀：验收通过的分工结构进 playbook 库。同 goal 查重——重跑相同任务不产生重复预案；
                 // 沉淀失败只告警，不影响交付主链路。
                 if let Some(plan) = &task.plan {
@@ -482,6 +483,16 @@ impl FleetService {
 
     pub async fn cancel_task(&self, task_id: &str) -> Result<FleetTask, String> {
         self.orchestrator().cancel_task(task_id).await
+    }
+
+    /// Delete the ledger rows for a task (workspace stays on disk as evidence).
+    pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
+        self.store.delete_task(task_id)
+    }
+
+    /// Human confirms delivery: awaiting-deliverable-approval → done.
+    pub fn deliver(&self, task_id: &str) -> Result<FleetTask, String> {
+        self.orchestrator().deliver(task_id)
     }
 
     pub async fn skip_subtask(&self, task_id: &str, subtask_id: &str) -> Result<(), String> {

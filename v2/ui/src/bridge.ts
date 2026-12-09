@@ -111,6 +111,15 @@ export interface FleetModelRef {
   thinkingLevel?: string;
 }
 
+export interface FleetArtifact {
+  id?: string;
+  taskId?: string;
+  subtaskId?: string;
+  path: string;
+  kind?: string;
+  createdAt?: number;
+}
+
 export interface FleetModelsConfig {
   defaultChain: FleetModelRef[];
   agents: Record<string, FleetModelRef[]>;
@@ -406,6 +415,15 @@ sessionsReadHistory: (path: string, max?: number) =>
     notifyFleetChanged();
     return task;
   },
+  fleetListArtifacts: (taskId: string) => invoke<FleetArtifact[]>("fleet_list_artifacts", { taskId }),
+  fleetBudget: (taskId: string) =>
+    invoke<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } }>("fleet_budget", { taskId }),
+  fleetWorkspaceDiff: (taskId: string) =>
+    invoke<{ base: string; stat: string; files: string[]; patch: string }>("fleet_workspace_diff", { taskId }),
+  fleetApplyToProject: (taskId: string, dryRun: boolean) =>
+    invoke<{ applied: string[]; conflicts: string[]; missing: string[]; dryRun: boolean }>("fleet_apply_to_project", { taskId, dryRun }),
+  fleetDeleteTask: (taskId: string) => invoke<void>("fleet_delete_task", { taskId }),
+  fleetDeliver: (taskId: string) => invoke<FleetTask>("fleet_deliver", { taskId }),
   fleetModelsGet: () => invoke<FleetModelsConfig>("fleet_models_get"),
   fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>
     invoke<FleetModelsConfig>("fleet_models_save", { agentId, agentName: agentName ?? null, chain, setDefault: setDefault ?? false }),

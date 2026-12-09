@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtomValue } from "jotai";
 import { activeProjectIdAtom, fleetOpenTaskIdAtom, projectsAtom } from "../atoms";
-import { bridge, notifyFleetChanged, type FleetEvent, type FleetSubtask, type FleetTask, onFleetChanged } from "../bridge";
+import { bridge, notifyFleetChanged, type FleetArtifact, type FleetEvent, type FleetSubtask, type FleetTask, onFleetChanged } from "../bridge";
 import { FlowEdges } from "./FlowEdges";
 
 export function FleetPage() {
@@ -352,6 +352,8 @@ function TaskWarRoom({ taskId, onBack }: { taskId: string; onBack: () => void })
 
       <ActionStrip task={task} onChanged={() => void load()} />
 
+      <DeliveryPanel task={task} onChanged={() => void load()} />
+
       {lanes.length === 0 && !["intake", "clarify", "awaiting-plan-approval", "plan"].includes(task.status) && (
         <div className="state-block">
           <div className="state-title">尚未调度</div>
@@ -384,6 +386,158 @@ function TaskWarRoom({ taskId, onBack }: { taskId: string; onBack: () => void })
         <EventTicker events={events} />
       </div>
     </div>
+  );
+}
+
+
+// DeliveryPanel — what the task actually produced, what it cost, and the door
+// back into the project. Apply-back is dry-run first: the operator sees the
+// file plan (and conflicts) before anything is written.
+function DeliveryPanel({ task, onChanged }: { task: FleetTask; onChanged: () => void }) {
+  const [artifacts, setArtifacts] = useState<FleetArtifact[]>([]);
+  const [budget, setBudget] = useState<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } } | null>(null);
+  const [diff, setDiff] = useState<{ files: string[]; stat: string; patch: string } | null>(null);
+  const [showPatch, setShowPatch] = useState(false);
+  const [plan, setPlan] = useState<{ applied: string[]; conflicts: string[]; missing: string[]; dryRun: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [a, b, d] = await Promise.all([
+          bridge.fleetListArtifacts(task.id).catch(() => [] as FleetArtifact[]),
+          bridge.fleetBudget(task.id).catch(() => null),
+          bridge.fleetWorkspaceDiff(task.id).catch(() => null),
+        ]);
+        if (cancelled) return;
+        setArtifacts(a);
+        setBudget(b);
+        setDiff(d);
+      } catch {
+        /* evidence is optional — the war room still works without it */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [task.id, task.updatedAt]);
+
+  const apply = async (dryRun: boolean) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await bridge.fleetApplyToProject(task.id, dryRun);
+      setPlan(res);
+      if (!dryRun) {
+        setNote(`已回灌 ${res.applied.length} 个文件${res.conflicts.length ? `，${res.conflicts.length} 个冲突已跳过` : ""}`);
+        onChanged();
+      }
+    } catch (e) {
+      setNote(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!window.confirm("删除这个任务的台账？工作区目录会保留在项目 .fleet 下。")) return;
+    setBusy(true);
+    try {
+      await bridge.fleetDeleteTask(task.id);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deliver = async () => {
+    setBusy(true);
+    try {
+      await bridge.fleetDeliver(task.id);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tokens = budget ? budget.tokensIn + budget.tokensOut : 0;
+  const changed = diff?.files.length ?? 0;
+
+  return (
+    <section className="warroom-delivery">
+      <div className="delivery-block">
+        <div className="delivery-head">
+          <span className="delivery-title">产物</span>
+          <span className="delivery-count fleet-mono">{artifacts.length}</span>
+        </div>
+        {artifacts.length === 0 ? (
+          <div className="delivery-empty">暂无产物——节点完工时会记录预期文件。</div>
+        ) : (
+          <ul className="delivery-list">
+            {artifacts.slice(0, 8).map((a) => (
+              <li key={`${a.subtaskId}-${a.path}`} className="delivery-item fleet-mono">{a.path}</li>
+            ))}
+            {artifacts.length > 8 && <li className="delivery-item">…共 {artifacts.length} 项</li>}
+          </ul>
+        )}
+      </div>
+
+      <div className="delivery-block">
+        <div className="delivery-head">
+          <span className="delivery-title">用量</span>
+          <span className="delivery-count fleet-mono">{tokens.toLocaleString()} tok</span>
+        </div>
+        <div className="delivery-meta fleet-mono">
+          入 {budget?.tokensIn?.toLocaleString() ?? 0} · 出 {budget?.tokensOut?.toLocaleString() ?? 0}
+          {budget?.budget?.maxTokens ? ` · 上限 ${budget.budget.maxTokens.toLocaleString()}` : " · 未设上限"}
+        </div>
+      </div>
+
+      <div className="delivery-block delivery-block-wide">
+        <div className="delivery-head">
+          <span className="delivery-title">变更</span>
+          <span className="delivery-count fleet-mono">{changed} 文件</span>
+          <span className="delivery-actions">
+            {changed > 0 && (
+              <button className="btn btn-ghost delivery-btn" onClick={() => setShowPatch((v) => !v)}>
+                {showPatch ? "收起补丁" : "查看补丁"}
+              </button>
+            )}
+            {changed > 0 && (
+              <button className="btn delivery-btn" disabled={busy} onClick={() => void apply(true)}>
+                预览回灌
+              </button>
+            )}
+            {plan && plan.dryRun && (
+              <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void apply(false)}>
+                确认回灌 {plan.applied.length} 个文件
+              </button>
+            )}
+            {task.status === "awaiting-deliverable-approval" && (
+              <button className="btn btn-primary delivery-btn" disabled={busy} onClick={() => void deliver()}>
+                确认交付
+              </button>
+            )}
+            <button className="btn btn-ghost delivery-btn delivery-danger" disabled={busy} onClick={() => void remove()}>
+              删除任务
+            </button>
+          </span>
+        </div>
+        {plan && (
+          <div className="delivery-plan">
+            <span className="fleet-mono">回灌 {plan.applied.length}</span>
+            {plan.conflicts.length > 0 && <span className="delivery-conflict fleet-mono">冲突跳过 {plan.conflicts.length}：{plan.conflicts.slice(0, 3).join("、")}</span>}
+            {plan.missing.length > 0 && <span className="fleet-mono">缺失 {plan.missing.length}</span>}
+          </div>
+        )}
+        {note && <div className="delivery-note">{note}</div>}
+        {showPatch && diff && (
+          <pre className="delivery-patch fleet-mono">{diff.patch || "（无变更）"}</pre>
+        )}
+      </div>
+    </section>
   );
 }
 
