@@ -99,6 +99,7 @@ impl FleetEffects for ServiceEffects {
             subtask,
             agent: ctx.agent.clone(),
             upstream_artifacts: ctx.upstream_artifacts.clone(),
+            upstream_notes: ctx.upstream_notes.clone(),
         };
         let (message, agent_message) = build_worker_prompt(&spawn_ctx);
         self.worker_surface.spawn(&spawn_ctx, &message, &agent_message).await
@@ -383,6 +384,9 @@ impl FleetService {
                 self.orchestrator().fail_task_impossible(task_id, evidence)?;
             }
             LeaderReviewResult::Rework { rework_nodes, reason } => {
+                let class = FailureClass::classify(reason);
+                let class_text = serde_json::to_string(&class).unwrap_or_default().trim_matches('"').to_string();
+                let _ = self.store.insert_lesson("", &class_text, reason, Some(&format!("task {task_id}")));
                 self.orchestrator().review_reject(task_id, rework_nodes, reason).await?;
             }
         }

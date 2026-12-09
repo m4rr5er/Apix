@@ -117,7 +117,14 @@ pub fn validate_plan_card(plan: &FleetPlanCard, known_roles: Option<&HashSet<Str
                         issues.push(PlanIssue::node(&n.id, "unknown-role", format!("节点 {} 的角色 {} 不在本任务编制内", n.id, n.role)));
                     }
                 }
-                if n.brief.trim().is_empty() {
+                if let Some(scope) = &n.write_scope {
+                for path in scope {
+                    if path.contains("..") || path.starts_with('/') || path.starts_with('\\') {
+                        issues.push(PlanIssue::node(&n.id, "bad-write-scope", format!("节点 {} 的写入范围越界：{path}", n.id)));
+                    }
+                }
+            }
+            if n.brief.trim().is_empty() {
                     issues.push(PlanIssue::node(&n.id, "no-brief", format!("节点 {} 缺少派工 brief", n.id)));
                 }
             }
@@ -247,6 +254,7 @@ mod tests {
             timeout_minutes: None,
             check_command: if kind == FleetSubtaskKind::Check { Some("node check.js".into()) } else { None },
             model_chain_override: None,
+            write_scope: None,
         }
     }
 

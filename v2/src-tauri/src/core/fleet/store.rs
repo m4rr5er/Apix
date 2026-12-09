@@ -118,6 +118,26 @@ CREATE TABLE IF NOT EXISTS budget_ledger (
 	ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_budget_task ON budget_ledger(task_id);
+CREATE TABLE IF NOT EXISTS failures (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    subtask_id TEXT,
+    role TEXT NOT NULL DEFAULT '',
+    class TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_failures_role ON failures(role);
+
+CREATE TABLE IF NOT EXISTS lessons (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL DEFAULT '',
+    failure_class TEXT NOT NULL,
+    lesson TEXT NOT NULL,
+    evidence TEXT,
+    adopted_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS approvals (
 	id TEXT PRIMARY KEY,
@@ -601,6 +621,78 @@ impl FleetStore {
         }
     }
 
+    // ---- failures & lessons (self-learning substrate) ----
+
+    pub fn record_failure(&self, task_id: &str, subtask_id: Option<&str>, role: &str, class: &str, reason: &str) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "INSERT INTO failures (id, task_id, subtask_id, role, class, reason, ts) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    task_id,
+                    subtask_id,
+                    role,
+                    class,
+                    reason.chars().take(500).collect::<String>(),
+                    now_ms() as i64
+                ],
+            )
+            .map_err(|e| format!("record failure failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Failure histogram per role — the capability profile's raw material.
+    pub fn failure_classes_by_role(&self, role: &str) -> Result<Vec<(String, u32)>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT class, COUNT(*) FROM failures WHERE role = ?1 GROUP BY class ORDER BY COUNT(*) DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![role], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u32)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn insert_lesson(&self, role: &str, failure_class: &str, lesson: &str, evidence: Option<&str>) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "INSERT INTO lessons (id, role, failure_class, lesson, evidence, adopted_count, created_at) VALUES (?1,?2,?3,?4,?5,0,?6)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    role,
+                    failure_class,
+                    lesson.chars().take(300).collect::<String>(),
+                    evidence.map(|e| e.chars().take(500).collect::<String>()),
+                    now_ms() as i64
+                ],
+            )
+            .map_err(|e| format!("insert lesson failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Lessons for a role (plus role-agnostic ones), best-adopted first.
+    pub fn list_lessons_for_role(&self, role: &str, limit: usize) -> Result<Vec<String>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT lesson FROM lessons WHERE role = ?1 OR role = '' ORDER BY adopted_count DESC, created_at DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![role, limit as i64], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn bump_playbook_use(&self, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            self.conn()
+                .execute("UPDATE playbooks SET use_count = use_count + 1 WHERE id = ?1", params![id])
+                .map_err(|e| format!("bump playbook failed: {e}"))?;
+        }
+        Ok(())
+    }
+
     // ---- playbooks ----
 
     pub fn insert_playbook(&self, playbook: &FleetPlaybook) -> Result<(), String> {
@@ -670,8 +762,12 @@ impl FleetStore {
     }
 
     /// Limited variant feeding plan drafting (top-N most-used playbooks as reference).
+    /// Most-used first: a skeleton that never gets reused should not crowd out
+    /// one that does. Ties fall back to recency (list_playbooks order).
     pub fn list_playbooks_limited(&self, limit: usize) -> Result<Vec<FleetPlaybook>, String> {
-        Ok(self.list_playbooks()?.into_iter().take(limit).collect())
+        let mut all = self.list_playbooks()?;
+        all.sort_by(|a, b| b.use_count.cmp(&a.use_count).then(b.created_at.cmp(&a.created_at)));
+        Ok(all.into_iter().take(limit).collect())
     }
 
     // ---- teams ----
@@ -839,7 +935,14 @@ impl FleetStore {
                 role: n.role.clone(),
                 agent_entity_id: None,
                 title: n.title.clone(),
-                brief: n.brief.clone(),
+                brief: match &n.write_scope {
+                    Some(scope) if !scope.is_empty() => format!(
+                        "{}\n\n【写入范围】只允许改动这些路径（相对工作目录）：{}",
+                        n.brief,
+                        scope.join("、")
+                    ),
+                    _ => n.brief.clone(),
+                },
                 deps: n.deps.clone(),
                 expected_artifacts: n.expected_artifacts.clone(),
                 check_command: n.check_command.clone(),
@@ -1184,5 +1287,27 @@ mod tests {
         assert!(store.has_column("tasks", "agent_ids").unwrap());
         assert!(store.has_column("subtasks", "started_at").unwrap());
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn lessons_are_returned_best_first() {
+        let store = FleetStore::open_memory().unwrap();
+        store.insert_lesson("coder", "tool-error", "先跑 tsc 再交活", None).unwrap();
+        store.insert_lesson("", "missing-artifact", "产物必须落盘并列出路径", None).unwrap();
+        let lessons = store.list_lessons_for_role("coder", 5).unwrap();
+        assert_eq!(lessons.len(), 2, "role + global lessons both apply");
+        assert!(lessons.iter().any(|l| l.contains("tsc")));
+        assert!(lessons.iter().any(|l| l.contains("产物")));
+    }
+
+    #[test]
+    fn failures_are_counted_by_role_and_class() {
+        let store = FleetStore::open_memory().unwrap();
+        store.record_failure("t1", Some("s1"), "coder", "tool-error", "command failed").unwrap();
+        store.record_failure("t1", Some("s2"), "coder", "tool-error", "command failed again").unwrap();
+        store.record_failure("t1", Some("s3"), "coder", "missing-artifact", "产物未生成").unwrap();
+        let classes = store.failure_classes_by_role("coder").unwrap();
+        assert_eq!(classes.first().map(|c| c.0.as_str()), Some("tool-error"));
+        assert_eq!(classes.first().map(|c| c.1), Some(2));
     }
 }

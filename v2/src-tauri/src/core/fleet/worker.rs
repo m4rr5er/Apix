@@ -14,6 +14,8 @@ pub struct WorkerSpawnContext {
     pub agent: Option<FleetAgent>,
     /// Delivered artifacts of upstream dependency nodes (workspace-relative paths), injected into the brief.
     pub upstream_artifacts: Vec<String>,
+    /// Upstream conclusions (title: summary) — context the worker would otherwise re-derive.
+    pub upstream_notes: Vec<String>,
 }
 
 /// Terminal outcome of a worker run — mirrors TS WorkerOutcome.
@@ -35,7 +37,7 @@ pub struct WorkerUsage {
 /// Direct port of TS buildWorkerPrompt — the (message, agentMessage) split:
 /// message is the short visible user-line, agentMessage the full instruction body.
 pub fn build_worker_prompt(ctx: &WorkerSpawnContext) -> (String, String) {
-    let WorkerSpawnContext { task, subtask, agent, upstream_artifacts } = ctx;
+    let WorkerSpawnContext { task, subtask, agent, upstream_artifacts, .. } = ctx;
     let agent_name = agent.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| subtask.role.clone());
     let mut lines: Vec<String> = vec![
         format!("你是一支 AI 工作团队里的「{agent_name}」专家，只做你分内的子任务，不越界、不等待追问。"),
@@ -49,6 +51,20 @@ pub fn build_worker_prompt(ctx: &WorkerSpawnContext) -> (String, String) {
         lines.push("【上游交付的产物】".into());
         for p in upstream_artifacts {
             lines.push(format!("- {p}"));
+        }
+    }
+    if !ctx.upstream_notes.is_empty() {
+        lines.push("【上游结论】".into());
+        for note in &ctx.upstream_notes {
+            lines.push(format!("- {note}"));
+        }
+    }
+    if let Some(understanding) = &task.understanding {
+        if !understanding.deliverables.is_empty() {
+            lines.push(format!("【交付物】{}", understanding.deliverables.join("、")));
+        }
+        if !understanding.boundary.trim().is_empty() {
+            lines.push(format!("【边界】{}", understanding.boundary.trim()));
         }
     }
     if let Some(expected) = &subtask.expected_artifacts {
@@ -80,6 +96,7 @@ pub fn build_worker_prompt(ctx: &WorkerSpawnContext) -> (String, String) {
     }
     lines.push(String::new());
     lines.push("完成后：把产物写进工作目录，并在最后一条消息里列出「产物路径 + 一句话说明」。".into());
+    lines.push("交接：在工作目录写 handoff.md（本次结论 / 对外接口或数据结构 / 未决问题），供下游节点直接读取。".into());
     let message = format!("{}：{}", subtask.title, subtask.brief);
     (message, lines.join("\n"))
 }
@@ -248,6 +265,7 @@ mod tests {
 
     fn ctx() -> WorkerSpawnContext {
         WorkerSpawnContext {
+            upstream_notes: vec![],
             task: FleetTask {
                 id: "t1".into(),
                 project_id: "p1".into(),

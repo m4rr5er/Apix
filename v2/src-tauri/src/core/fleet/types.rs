@@ -155,6 +155,10 @@ pub struct FleetDagNode {
     /// Overrides the role's default model chain (swappable on the plan card).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_chain_override: Option<Vec<AgentModelRef>>,
+    /// Paths this node is allowed to touch. Declared by the leader so parallel
+    /// nodes can be checked for overlap instead of silently overwriting each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_scope: Option<Vec<String>>,
 }
 
 /// Plan card = understanding + consent + DAG — the single object the human signs.
@@ -406,6 +410,49 @@ pub struct FleetPlaybook {
     pub use_count: u32,
 }
 
+/// Why a node failed — the taxonomy self-learning hangs off. Free-text errors
+/// cannot be aggregated; these classes can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FailureClass {
+    /// Worker did more than asked (or reworked unrelated code).
+    ScopeCreep,
+    /// Claimed done without running the check / without evidence.
+    UnverifiedClaim,
+    /// Expected artifact never landed on disk.
+    MissingArtifact,
+    /// Tool/command failure (bash, build, missing dependency).
+    ToolError,
+    /// Ran out of context or forgot the brief mid-run.
+    ContextLoss,
+    /// Model output could not be parsed (leader JSON).
+    ProtocolError,
+    Unknown,
+}
+
+impl FailureClass {
+    /// Heuristic classifier over the failure text. Deliberately simple: a wrong
+    /// guess costs a less-relevant lesson, not a wrong decision.
+    pub fn classify(message: &str) -> Self {
+        let m = message.to_lowercase();
+        if m.contains("协议") || m.contains("json") || m.contains("parse") || m.contains("无法解析") {
+            FailureClass::ProtocolError
+        } else if m.contains("产物") || m.contains("artifact") || m.contains("未生成") || m.contains("缺少文件") {
+            FailureClass::MissingArtifact
+        } else if m.contains("越界") || m.contains("超出") || m.contains("scope") {
+            FailureClass::ScopeCreep
+        } else if m.contains("未验证") || m.contains("没有运行") || m.contains("unverified") {
+            FailureClass::UnverifiedClaim
+        } else if m.contains("context") || m.contains("上下文") || m.contains("压缩") {
+            FailureClass::ContextLoss
+        } else if m.contains("command") || m.contains("命令") || m.contains("exit") || m.contains("构建") || m.contains("test") {
+            FailureClass::ToolError
+        } else {
+            FailureClass::Unknown
+        }
+    }
+}
+
 /// Model reference (mirrors src/shared/types/agentProfile.ts AgentModelRef).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -465,5 +512,14 @@ mod tests {
         assert!(json.contains("\"networkEgress\":\"proxy\""));
         let back: FleetConsent = serde_json::from_str(&json).unwrap();
         assert_eq!(back, consent);
+    }
+
+    #[test]
+    fn failure_class_classifies_common_messages() {
+        assert_eq!(FailureClass::classify("产物未生成：report.md"), FailureClass::MissingArtifact);
+        assert_eq!(FailureClass::classify("Leader 输出协议错误：无法解析 JSON"), FailureClass::ProtocolError);
+        assert_eq!(FailureClass::classify("command exited with code 1"), FailureClass::ToolError);
+        assert_eq!(FailureClass::classify("超出范围改动了无关文件"), FailureClass::ScopeCreep);
+        assert_eq!(FailureClass::classify("whatever happened"), FailureClass::Unknown);
     }
 }

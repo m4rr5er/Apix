@@ -57,6 +57,9 @@ pub struct SpawnWorkerCtx {
     pub subtask: FleetSubtask,
     pub agent: Option<FleetAgent>,
     pub upstream_artifacts: Vec<String>,
+    /// One line per upstream node (title + its conclusion). Paths alone force the
+    /// worker to re-derive context that the upstream node already paid for.
+    pub upstream_notes: Vec<String>,
 }
 
 pub struct RunCheckCtx {
@@ -324,7 +327,14 @@ impl<'a> FleetOrchestrator<'a> {
             self.store.update_subtask(&started)?;
             self.store.acquire_lease(&st.id, LEASE_TTL_MS)?;
             let upstream = self.upstream_artifacts_for(&task.id, &st)?;
-            let ctx = SpawnWorkerCtx { task: task.clone(), subtask: started.clone(), agent, upstream_artifacts: upstream };
+            let upstream_notes = self.upstream_notes_for(&task.id, &st)?;
+            let ctx = SpawnWorkerCtx {
+                task: task.clone(),
+                subtask: started.clone(),
+                agent,
+                upstream_artifacts: upstream,
+                upstream_notes,
+            };
             match self.effects.spawn_worker(ctx).await {
                 Ok(Some(session_id)) => {
                     let mut with_session = started.clone();
@@ -633,6 +643,10 @@ impl<'a> FleetOrchestrator<'a> {
             return Ok(());
         }
         self.store.release_lease(subtask_id)?;
+        // Failure taxonomy: free text cannot be aggregated, classes can.
+        let class = FailureClass::classify(error);
+        let class_text = serde_json::to_string(&class).unwrap_or_default().trim_matches('"').to_string();
+        let _ = self.store.record_failure(&st.task_id, Some(&st.id), &st.role, &class_text, error);
         if st.retry_count < self.opts.max_retry {
             let mut retried = st.clone();
             retried.status = FleetSubtaskStatus::Queued;
@@ -695,6 +709,15 @@ impl<'a> FleetOrchestrator<'a> {
         let task = self.must_task(task_id)?;
         assert_status(&task, &[FleetTaskStatus::Review])?;
         let subtasks = self.store.list_subtasks(task_id)?;
+        {
+            let class = FailureClass::classify(reason);
+            let class_text = serde_json::to_string(&class).unwrap_or_default().trim_matches('"').to_string();
+            for node_id in rework_node_ids {
+                if let Some(st) = subtasks.iter().find(|s| &s.node_id == node_id) {
+                    let _ = self.store.record_failure(task_id, Some(&st.id), &st.role, &class_text, reason);
+                }
+            }
+        }
         for node_id in rework_node_ids {
             let Some(st) = subtasks.iter().find(|s| &s.node_id == node_id) else { continue };
             if st.status != FleetSubtaskStatus::Done {
@@ -943,6 +966,25 @@ impl<'a> FleetOrchestrator<'a> {
             .collect();
         let artifacts = self.store.list_artifacts(task_id)?;
         Ok(artifacts.into_iter().filter(|a| dep_ids.contains(a.subtask_id.as_str())).map(|a| a.path).collect())
+    }
+
+    /// Conclusions of upstream nodes, clipped — the cheapest way to keep a
+    /// downstream worker from re-reading what its predecessor already settled.
+    fn upstream_notes_for(&self, task_id: &str, st: &FleetSubtask) -> Result<Vec<String>, String> {
+        if st.deps.is_empty() {
+            return Ok(vec![]);
+        }
+        let subtasks = self.store.list_subtasks(task_id)?;
+        let mut notes = vec![];
+        for dep in &st.deps {
+            if let Some(up) = subtasks.iter().find(|s| &s.node_id == dep) {
+                if let Some(summary) = &up.result_summary {
+                    let clipped: String = summary.chars().take(200).collect();
+                    notes.push(format!("{}：{}", up.title, clipped));
+                }
+            }
+        }
+        Ok(notes)
     }
 
     fn must_task(&self, id: &str) -> Result<FleetTask, String> {
