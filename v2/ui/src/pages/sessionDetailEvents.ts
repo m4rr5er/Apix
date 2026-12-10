@@ -156,6 +156,77 @@ export function terminalAssistant(event: SessionEvent): Record<string, unknown> 
   return undefined;
 }
 
+/** Runtime state as `piGetState` reports it (host forwards pi's getters verbatim). */
+export type RuntimeState = { isStreaming?: boolean; isCompacting?: boolean; isIdle?: boolean };
+
+/**
+ * Is the runtime still working, even though no event arrived?
+ *
+ * `agent_end`/`agent_settled` are protocol-legitimate boundaries that do NOT
+ * mean the logical turn is over: pi compacts (minutes on a 100k+ context),
+ * retries, drains a queued followUp (goal mode, compaction recovery), and then
+ * keeps going in a fresh segment. During those gaps the wire is silent while
+ * the session is provably not finished — so silence alone must never be read
+ * as completion. Unknown/empty state counts as working: the honest default is
+ * "do not claim the turn ended".
+ */
+export function runtimeStillWorking(state: RuntimeState | undefined | null): boolean {
+  if (!state || typeof state !== "object") return true;
+  const knows = state.isStreaming !== undefined || state.isCompacting !== undefined || state.isIdle !== undefined;
+  if (!knows) return true;
+  if (state.isStreaming === true) return true;
+  if (state.isCompacting === true) return true;
+  if (state.isIdle === false) return true;
+  return false;
+}
+
+/**
+ * May this run be settled right now?
+ *
+ * The single product rule behind the "turn looked finished while the agent was
+ * still working" bug: a turn ends when nothing is left to come — not when a
+ * boundary event says so. Three independent witnesses can veto:
+ *  - pi still working (streaming / compacting / explicitly not idle),
+ *  - a queued followUp or steering message (goal mode, compaction recovery) —
+ *    a promise that another segment is coming,
+ *  - compaction in flight (minutes of legitimate silence on a big context).
+ * Event-freshness is checked by the caller (a probe armed before new events is
+ * void), so it is not repeated here.
+ */
+export function maySettle(input: { state?: RuntimeState | null; queued?: number; compacting?: boolean }): boolean {
+  if ((input.queued ?? 0) > 0) return false;
+  if (input.compacting === true) return false;
+  return !runtimeStillWorking(input.state);
+}
+
+/**
+ * A settled run that resumes must look live again.
+ *
+ * Settlement stamps the turn signature (model/level/duration/endedAt) on the
+ * last assistant row. If the turn continues afterwards that stamp is a lie
+ * sitting mid-turn — the exact "已经完成" look the operator reported while the
+ * agent was still working. Re-opening drops the stamp (and any terminal marker
+ * belonging to the false boundary) so the run renders its single live band.
+ */
+export function reopenRun(entries: TimelineEntry[], firstKey: number): TimelineEntry[] {
+  let touched = false;
+  const next = entries.flatMap((entry) => {
+    if (entry.key < firstKey) return [entry];
+    // terminal markers are separate rows stamped at the false boundary — a
+    // continuation proves neither the abort nor the error ended the turn
+    if (entry.role === "aborted") {
+      touched = true;
+      return [];
+    }
+    if (entry.meta) {
+      touched = true;
+      return [{ ...entry, meta: undefined }];
+    }
+    return [entry];
+  });
+  return touched ? next : entries;
+}
+
 /** At a round-trip boundary the assistant message is definitionally complete:
     no more frames for it can arrive after turn_end/agent_end. End frames that
     carry no message payload are otherwise dropped upstream, which used to leave

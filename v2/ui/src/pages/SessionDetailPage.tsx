@@ -23,7 +23,7 @@ import { FileDrawer } from "./FileDrawer";
 import { FileChip, linkAsFilePath, textAsFilePath, fileBaseName, fileChipMenuItems } from "../components/FileChip";
 import { MermaidBlock, MermaidStreamingContext } from "../components/MermaidBlock";
 import { DiagramBlock } from "../components/DiagramBlock";
-import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
+import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, maySettle, reopenRun, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
 import { toolIcon, skillIcon } from "./toolIcons";
@@ -220,6 +220,12 @@ export function SessionDetailPage() {
   const [runStartKey, setRunStartKey] = useState<number | null>(null);
   const working = runStartKey !== null;
   const liveRun = useRef<LiveRun | null>(null);
+  // the last settled run, kept only to recognise a CONTINUATION of it. pi
+  // legally resumes a turn after agent_end/agent_settled (compaction recovery,
+  // goal-mode continuation, a queued followUp) — sometimes a minute later on a
+  // long task. Resuming must fold back into the same visual run, or one turn
+  // renders as two 执行过程 bands with the turn signature stranded between them.
+  const settledRunRef = useRef<{ firstKey: number; startedAt: number } | null>(null);
   const pendingAssistantFrame = useRef<{ rows: AssistantRows; frame: SessionEvent; now: number } | null>(null);
   const assistantFrameFlush = useRef<number | undefined>(undefined);
   // turn telemetry — decisive evidence for the live-row investigation: what
@@ -228,6 +234,17 @@ export function SessionDetailPage() {
   const telemetry = useRef<{ t0: number; lines: string[]; longtasks: number; maxTask: number; flushed: number } | null>(null);
   const beginRun = useCallback(() => {
     if (liveRun.current) return liveRun.current;
+    const prior = settledRunRef.current;
+    if (prior) {
+      // continuation: same turn, new segment. reuse the original key range so
+      // the band, the wall clock and the turn signature all stay singular.
+      settledRunRef.current = null;
+      const run: LiveRun = { firstKey: prior.firstKey, startedAt: prior.startedAt };
+      liveRun.current = run;
+      setRunStartKey(run.firstKey);
+      setEntries((prev) => reopenRun(prev, prior.firstKey));
+      return run;
+    }
     const run: LiveRun = { firstKey: nextKey(), startedAt: Date.now() };
     liveRun.current = run;
     setRunStartKey(run.firstKey);
@@ -621,6 +638,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }
     spawnedRef.current = false;
     clearRun();
+    settledRunRef.current = null;
     abortPendingRef.current = false;
     setEntries([]);
     setLoadState("loading");
@@ -730,6 +748,17 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             state = await update;
           }
           if (!cancelled && revision === modelRevision.current) setRuntime(state);
+          // Re-opening a session that is ALREADY mid-turn: the event stream only
+          // starts a run on the next event, and a long tool leaves minutes of
+          // silence — the composer would offer "send" (and the timeline would
+          // look finished) while the agent is plainly working. Ask the runtime
+          // once and adopt its verdict instead of guessing from the wire.
+          if (!cancelled) {
+            const live = await bridge.piGetState(sessionId).catch(() => null);
+            // strictly "provably working": an idle verdict must never latch the
+            // composer into stop with no event left to settle it
+            if (!cancelled && live && (live.isStreaming === true || live.isCompacting === true)) beginRun();
+          }
         } catch {
           /* read-only degrade */
         }
@@ -745,7 +774,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       modelRevision.current++;
     };
     // Title changes and other catalog metadata must not replace a live timeline.
-  }, [sessionId, sessionPath, sessionCwd, patchOpenSession, clearRun]);
+  }, [sessionId, sessionPath, sessionCwd, patchOpenSession, clearRun, beginRun]);
 
   // Live event stream — the heart of the page.
   useEffect(() => {
@@ -753,14 +782,18 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     let active = true;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     // pi segments long tasks into consecutive SDK runs — each agent_settled is
-    // protocol-legitimate, yet work continues in a fresh run moments later.
-    // settlement therefore waits out a continuation window: any new run event
-    // inside it cancels the fold/stamp entirely and the logical turn proceeds.
-    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    // protocol-legitimate, yet work continues in a fresh run moments (or, after
+    // a compaction, minutes) later. settlement therefore never fires on a
+    // countdown; see probeSettlement below.
     // monotonic pi-event counter — any session event (continuation rows, tool
     // calls, retries) bumps it, so a settle probe armed earlier can tell true
     // silence from a gap inside an ongoing run.
     let piEventSeq = 0;
+    // silent work that proves the turn is not over: pi's queued followUp /
+    // steering count (goal mode, compaction recovery) and an in-flight
+    // compaction. Both are readable from the wire and both suppress settlement.
+    let queuedContinuations = 0;
+    let compacting = false;
     // longtask probe: direct evidence of main-thread saturation during a turn.
     // if rows go missing while this stays silent, rendering is exonerated and
     // the pipe is the suspect; if it screams, the inverse.
@@ -836,8 +869,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }, 1000);
     const finishRun = (aborted: boolean, source: "settled" | "idle-probe") => {
       clearTimeout(idleTimer);
-      clearTimeout(settleTimer);
-      settleTimer = undefined;
       const run = liveRun.current;
       if (!run) return;
       flushPendingAssistant();
@@ -860,6 +891,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       };
       const marker: TimelineEntry | undefined = isAbort ? { key: nextKey(), role: "aborted", text: "" }
         : failed ? { key: nextKey(), role: "error", text: errorMessage ?? "模型调用失败" } : undefined;
+      // remember what settled: a later segment of the same turn folds into it.
+      // Terminal verdicts never fold — a failure is the end, and so is an
+      // OPERATOR stop. A pi-initiated abort (compaction takes an abort to run)
+      // is not the operator's decision: its pill lives on until the continuation
+      // disproves it, which is exactly what folding does.
+      const operatorStop = abortPendingRef.current === true;
+      settledRunRef.current = failed || operatorStop ? null : { firstKey: run.firstKey, startedAt: run.startedAt };
+      queuedContinuations = 0;
+      compacting = false;
       clearRun();
       abortPendingRef.current = false;
       setEntries((prev) => {
@@ -869,32 +909,52 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       void rescanSessions();
       if (last && !isAbort && !failed) drainQueueRef.current();
     };
-    const checkMissingSettlement = (run: LiveRun, willRetry: boolean) => {
+    // Settlement is a CLAIM about the future ("nothing more is coming"), so it
+    // needs proof, never a countdown. Evidence available between events:
+    //  - queued followUp/steering (goal mode, compaction recovery) — a promise
+    //    of more events, reported by pi's queue_update;
+    //  - compaction in flight — minutes of legitimate silence on a big context;
+    //  - the runtime's own state (streaming / compacting / idle).
+    // Any event in the window voids the probe outright (piEventSeq).
+    const SETTLE_FIRST_MS = 1200;      // boundary → first verification
+    const SETTLE_RECHECK_MS = 2500;    // re-check cadence while still working
+    const SETTLE_RETRY_MS = 45000;     // agent_end announced an in-flight retry
+    const SETTLE_GIVE_UP_RECHECKS = 120; // ~5min of "busy forever" → settle anyway
+    const probeSettlement = (run: LiveRun, source: "settled" | "idle-probe", delay: number, rechecks = 0) => {
       clearTimeout(idleTimer);
-      // pi announced an in-flight retry after this agent_end — the run is
-      // provably not finished, and a momentary idle probe between attempts
-      // would settle falsely. the retry's events cancel and re-arm the normal
-      // probe when they land; the long backstop exists only for a host that
-      // wedges mid-retry, where nothing would ever settle the run otherwise.
       const last = run.lastAssistant;
       const seqAtArm = piEventSeq;
-      const delay = willRetry ? 45000 : 8000;
       idleTimer = setTimeout(() => {
-        // Older or interrupted event streams may omit agent_settled. Never
-        // infer completion from silence alone; ask the SDK whether it is idle,
-        // and require the silence to have persisted through the probe — pi can
-        // look momentarily idle in the gap before a compaction/retry/extension
-        // continuation, and any event in the window proves the run lives on.
         void bridge.piGetState(sessionId).then((state) => {
           if (!active || liveRun.current !== run || run.lastAssistant !== last) return;
           if (piEventSeq !== seqAtArm) {
-            telMark("idle-probe-voided");
+            telMark("settle-probe-voided");
             return;
           }
-          if (state.isIdle ?? (state.isStreaming === false && state.isCompacting !== true)) finishRun(false, "idle-probe");
-          else telMark(`idle-probe-busy streaming=${String(state.isStreaming)} compacting=${String(state.isCompacting)}`);
-        }).catch(() => {});
+          const busy = !maySettle({ state, queued: queuedContinuations, compacting });
+          if (busy && rechecks < SETTLE_GIVE_UP_RECHECKS) {
+            // not finished — keep the run alive and look again. The events that
+            // end the wait (continuation rows, compaction_end, queue drain)
+            // void this probe anyway; the timer only covers the silent gaps.
+            telMark(`settle-probe-wait queue=${queuedContinuations} compacting=${compacting || state.isCompacting === true} streaming=${state.isStreaming === true} recheck=${rechecks}`);
+            probeSettlement(run, source, SETTLE_RECHECK_MS, rechecks + 1);
+            return;
+          }
+          if (busy) telMark("settle-probe-gave-up");
+          finishRun(false, source);
+        }).catch(() => {
+          // host unreachable: cannot verify, do not invent an ending
+          telMark("settle-probe-unreachable");
+        });
       }, delay);
+    };
+    const checkMissingSettlement = (run: LiveRun, willRetry: boolean) => {
+      // pi announced an in-flight retry after this agent_end — the run is
+      // provably not finished, and a momentary probe between attempts would
+      // settle falsely. the retry's events cancel and re-arm the normal
+      // probe when they land; the long backstop exists only for a host that
+      // wedges mid-retry, where nothing would ever settle the run otherwise.
+      probeSettlement(run, "idle-probe", willRetry ? SETTLE_RETRY_MS : 8000);
     };
     armSettleProbeRef.current = () => {
       const run = liveRun.current;
@@ -931,11 +991,26 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       // ordinary mid-turn traffic.
       piEventSeq += 1;
       clearTimeout(idleTimer);
-      if (settleTimer !== undefined) {
-        // continuation confirmed — the settled run was only a segment.
-        clearTimeout(settleTimer);
-        settleTimer = undefined;
-        telMark("settle-continuation");
+      if (type === "queue_update") {
+        // pi reports the whole pending queue on every change. A queued followUp
+        // (goal mode, compaction recovery) or steering message IS a promise of
+        // more events: settling under it releases the composer mid-turn and
+        // splits the turn at the boundary that delivered it.
+        const queued = (p.followUp as unknown[] | undefined)?.length ?? 0;
+        const steering = (p.steering as unknown[] | undefined)?.length ?? 0;
+        queuedContinuations = queued + steering;
+        return;
+      }
+      if (type === "compaction_start") {
+        // compaction is minutes of legitimate silence on a large context, and
+        // this app's context-budget extension always follows it with a
+        // recovery turn — never a turn end.
+        compacting = true;
+        return;
+      }
+      if (type === "compaction_end") {
+        compacting = false;
+        return;
       }
       if (type === "agent_start" || type === "turn_start") {
         telMark(type);
@@ -999,19 +1074,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // agent_end can be followed by compaction, retries, or extension-driven
         // continuations — and pi segments long tasks into consecutive runs, so
         // even this boundary is not proof the logical turn is over. aborted
-        // turns never continue and settle at once; anything else waits out the
-        // continuation window — a fresh run inside it cancels the settlement.
+        // turns never continue and settle at once; anything else is a CLAIM
+        // that gets verified against the runtime instead of trusted: a blind
+        // timer here is what flipped the composer back to send while the agent
+        // was still working (and stranded the turn signature mid-turn).
         if (p.aborted === true) {
           finishRun(true, "settled");
         } else {
           telMark("settle-deferred");
-          clearTimeout(settleTimer);
           const run = liveRun.current;
-          settleTimer = setTimeout(() => {
-            settleTimer = undefined;
-            if (!active || liveRun.current !== run) return;
-            finishRun(false, "settled");
-          }, 2000);
+          if (run) probeSettlement(run, "settled", SETTLE_FIRST_MS);
         }
       }
     });
@@ -1019,7 +1091,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       active = false;
       armSettleProbeRef.current = null;
       clearTimeout(idleTimer);
-      clearTimeout(settleTimer);
       window.clearInterval(telTimer);
       window.clearInterval(domProbeTimer);
       telFlush();
@@ -1158,6 +1229,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (isDraft && text && session && !session.first_user_text) {
       patchOpenSession({ first_user_text: text.slice(0, 120), virgin: false });
     }
+    // a new operator message starts a new turn: never fold into the settled one
+    settledRunRef.current = null;
     const run = beginRun();
     const note = echoNote ?? (outgoing.length > 0 ? `${text}${text ? "\n" : ""}[${outgoing.length} 张图片]` : text);
     setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: note, ts: new Date().toISOString(), attachments }]);
@@ -1293,6 +1366,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     setQueue((prev) => prev.filter((q) => q.id !== item.id));
     const pastes = (item.pastes ?? []) as PasteChipData[];
     const wire = composeWire(item.text, pastes);
+    // a steered message is a new prompt in the turn's story — the settled run
+    // above it must not absorb whatever the steer produces
+    settledRunRef.current = null;
     setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: item.text, ts: new Date().toISOString(), attachments: buildAttachments(item.images, pastes) }]);
     try {
       const imgs = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
