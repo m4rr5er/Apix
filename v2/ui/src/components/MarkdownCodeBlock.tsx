@@ -51,9 +51,15 @@ function useHighlightedTokens(text: string, language: string, theme: "light" | "
 		};
 		const timer = window.setTimeout(() => {
 			// same theme twice: we render one surface at a time and re-highlight on
-			// a theme flip, so the light/dark CSS-variable dance is unnecessary
-			const immediate = highlighter.highlight({ code: text, language, themes: [chosen, chosen] }, apply);
-			if (immediate) apply(immediate);
+			// a theme flip, so the light/dark CSS-variable dance is unnecessary.
+			// a throwing tokenizer must cost colours, never the timeline — this runs
+			// inside a timer, where an exception would surface as an unhandled error
+			try {
+				const immediate = highlighter.highlight({ code: text, language, themes: [chosen, chosen] }, apply);
+				if (immediate) apply(immediate);
+			} catch {
+				/* plain text is a complete fallback */
+			}
 		}, HIGHLIGHT_DEBOUNCE_MS);
 		return () => {
 			alive = false;
