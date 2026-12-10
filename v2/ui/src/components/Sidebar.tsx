@@ -378,6 +378,7 @@ function TeamsList() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [agents, setAgents] = useState<{ id: string; role: string }[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; task: FleetTask } | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -434,14 +435,56 @@ function TeamsList() {
   if (tasks.length === 0) return <div className="sidebar-empty">暂无多智能体任务</div>;
 
   const renderTask = (t: FleetTask) => (
-    <button key={t.id} className="tree-session" onClick={() => openTask(t)} data-tip={`${t.title}\n状态：${t.status}`}>
+    <button
+      key={t.id}
+      className="tree-session"
+      onClick={() => openTask(t)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY, task: t });
+      }}
+      data-tip={`${t.title}\n状态：${t.status}`}
+    >
       <span className={`fleet-status-dot fleet-status-${t.status}`} aria-hidden />
       <span className="tree-session-title">{t.title}</span>
     </button>
   );
 
+  const terminal = (t: FleetTask) => ["done", "failed", "canceled"].includes(t.status);
+  const menuItems = (t: FleetTask): MenuItem[] => [
+    { label: "打开任务", icon: "chevron_right", action: () => openTask(t) },
+    {
+      label: "复制任务 ID",
+      icon: "content_copy",
+      action: () => {
+        void navigator.clipboard?.writeText(t.id);
+      },
+    },
+    { divider: true },
+    ...(t.status === "paused"
+      ? [{ label: "恢复执行", icon: "play_arrow", action: () => void bridge.fleetResumeTask(t.id).then(() => void reload()) }]
+      : terminal(t)
+        ? []
+        : [{ label: "暂停任务", icon: "pause", action: () => void bridge.fleetPauseTask(t.id).then(() => void reload()) }]),
+    ...(terminal(t)
+      ? [{ label: "归档任务", icon: "unfold_less", action: () => void bridge.fleetArchiveTask(t.id, true).then(() => void reload()) }]
+      : []),
+    { divider: true },
+    {
+      label: "删除任务",
+      icon: "delete",
+      danger: true,
+      action: () => {
+        if (!window.confirm(`删除任务「${t.title}」的台账？工作区目录会保留。`)) return;
+        void bridge.fleetDeleteTask(t.id).then(() => void reload());
+      },
+    },
+  ];
+
   return (
     <div className="sidebar-flat-list">
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.task)} onClose={() => setMenu(null)} />}
       {teams.map((tm) => {
         const list = groups.byTeam.get(tm.id);
         if (!list || list.length === 0) return null;

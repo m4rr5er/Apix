@@ -14,18 +14,18 @@ import {
 } from "../bridge";
 
 const TASK_STATUS: Record<string, { label: string; color: string; bg: string }> = {
-  intake: { label: "接单", color: "#60a5fa", bg: "rgba(96,165,250,0.12)" },
-  clarify: { label: "澄清", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
-  plan: { label: "规划", color: "#60a5fa", bg: "rgba(96,165,250,0.12)" },
-  "awaiting-plan-approval": { label: "待批规划", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
-  dispatch: { label: "调度", color: "#60a5fa", bg: "rgba(96,165,250,0.12)" },
-  monitor: { label: "执行", color: "#60a5fa", bg: "rgba(96,165,250,0.12)" },
-  review: { label: "验收", color: "#60a5fa", bg: "rgba(96,165,250,0.12)" },
-  "awaiting-deliverable-approval": { label: "待批交付", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
-  done: { label: "完成", color: "#4ade80", bg: "rgba(74,222,128,0.12)" },
-  failed: { label: "失败", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
-  paused: { label: "暂停", color: "#9a9a94", bg: "rgba(154,154,148,0.12)" },
-  canceled: { label: "取消", color: "#9a9a94", bg: "rgba(154,154,148,0.12)" },
+  intake: { label: "接单", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
+  clarify: { label: "澄清", color: "var(--fd-warn)", bg: "var(--fd-warn-soft)" },
+  plan: { label: "规划", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
+  "awaiting-plan-approval": { label: "待批规划", color: "var(--fd-warn)", bg: "var(--fd-warn-soft)" },
+  dispatch: { label: "调度", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
+  monitor: { label: "执行", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
+  review: { label: "验收", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
+  "awaiting-deliverable-approval": { label: "待批交付", color: "var(--fd-warn)", bg: "var(--fd-warn-soft)" },
+  done: { label: "完成", color: "var(--fd-ok)", bg: "var(--fd-ok-soft)" },
+  failed: { label: "失败", color: "var(--fd-err)", bg: "var(--fd-err-soft)" },
+  paused: { label: "暂停", color: "var(--fd-fg-50)", bg: "var(--fd-fg-soft)" },
+  canceled: { label: "取消", color: "var(--fd-fg-50)", bg: "var(--fd-fg-soft)" },
 };
 
 function fmtShort(ms?: number): string {
@@ -169,11 +169,11 @@ export function FleetPage() {
         <div className="max-w-[960px] mx-auto space-y-4">
           <div className="flex items-center justify-between pb-3 border-b b-subtle">
             <div className="flex items-center gap-3">
-              <h1 className="fs-20 font-semibold text-[#ecece7]">多智能体任务</h1>
-              <span className="fs-12 text-[#9a9a94] px-2 py-0.5 surf-card border b-subtle rounded">主控调度与 DAG 执行监控</span>
+              <h1 className="fs-20 font-semibold text-[var(--fd-fg-100)]">多智能体任务</h1>
+              <span className="fs-12 text-[var(--fd-fg-50)] px-2 py-0.5 surf-card border b-subtle rounded">主控调度与 DAG 执行监控</span>
             </div>
             <div className="flex items-center gap-3">
-              <span className="fs-12 text-[#9a9a94]">{tasks.length} 个任务</span>
+              <span className="fs-12 text-[var(--fd-fg-50)]">{tasks.length} 个任务</span>
               <button className="btn-primary px-3 py-1.5 fs-13 flex items-center gap-1.5" onClick={() => setCreating((v) => !v)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <line x1="12" y1="5" x2="12" y2="19" />
@@ -187,8 +187,8 @@ export function FleetPage() {
           {creating && (
             <div className="surf-card border b-strong rounded p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="fs-13 font-medium text-[#ecece7]">新建任务</span>
-                <span className="fs-11 text-[#9a9a94]">启动后主控智能体将先评估需求清晰度并拆解执行 DAG</span>
+                <span className="fs-13 font-medium text-[var(--fd-fg-100)]">新建任务</span>
+                <span className="fs-11 text-[var(--fd-fg-50)]">启动后主控智能体将先评估需求清晰度并拆解执行 DAG</span>
               </div>
 
               <div className="space-y-3">
@@ -208,7 +208,7 @@ export function FleetPage() {
 
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
                   <div className="flex items-center gap-2 flex-1">
-                    <label className="fs-12 text-[#b8b8b2] shrink-0">指派范围</label>
+                    <label className="fs-12 text-[var(--fd-fg-70)] shrink-0">指派范围</label>
                     <select className="apix-input px-2.5 py-1.5 fs-12 flex-1 max-w-sm" value={scope} onChange={(e) => setScope(e.target.value)}>
                       <option value="default">不指定智能体——用任务默认链</option>
                       {teams.length > 0 && (
@@ -227,9 +227,9 @@ export function FleetPage() {
                       )}
                     </select>
                   </div>
-                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#121212] border b-subtle rounded">
-                    <span className="fs-11 text-[#9a9a94]">解析链</span>
-                    <span className="fs-12 font-mono-code text-[#ecece7] truncate">{resolvedChain}</span>
+                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[var(--fd-bg-0)] border b-subtle rounded">
+                    <span className="fs-11 text-[var(--fd-fg-50)]">解析链</span>
+                    <span className="fs-12 font-mono-code text-[var(--fd-fg-100)] truncate">{resolvedChain}</span>
                   </div>
                 </div>
               </div>
@@ -245,25 +245,25 @@ export function FleetPage() {
 
           {error && (
             <div className="surf-card border b-subtle rounded p-4">
-              <div className="flex items-center gap-1.5 fs-13 font-medium text-[#f87171]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#f87171]" />
+              <div className="flex items-center gap-1.5 fs-13 font-medium text-[var(--fd-err)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--fd-err)]" />
                 <span>加载失败</span>
               </div>
-              <div className="fs-12 font-mono-code text-[#9a9a94] mt-1">{error}</div>
+              <div className="fs-12 font-mono-code text-[var(--fd-fg-50)] mt-1">{error}</div>
             </div>
           )}
 
           {!error && loading && tasks.length === 0 && (
             <div className="flex items-center gap-2.5 py-6">
-              <div className="w-4 h-4 border-2 border-[#ecece7]/20 border-t-[#ecece7] rounded-full spinner-ring" />
-              <span className="fs-13 text-[#b8b8b2]">正在加载任务…</span>
+              <div className="w-4 h-4 border-2 border-[var(--fd-fg-100)]/20 border-t-[var(--fd-fg-100)] rounded-full spinner-ring" />
+              <span className="fs-13 text-[var(--fd-fg-70)]">正在加载任务…</span>
             </div>
           )}
 
           {!error && !loading && tasks.length === 0 && (
             <div className="surf-card border b-subtle rounded p-8 text-center space-y-1">
-              <div className="fs-13 font-medium text-[#ecece7]">还没有任务</div>
-              <div className="fs-12 text-[#9a9a94]">描述任务目标——系统会自动拆解、调度子任务智能体执行，并验收结果。</div>
+              <div className="fs-13 font-medium text-[var(--fd-fg-100)]">还没有任务</div>
+              <div className="fs-12 text-[var(--fd-fg-50)]">描述任务目标——系统会自动拆解、调度子任务智能体执行，并验收结果。</div>
             </div>
           )}
 
@@ -279,15 +279,15 @@ export function FleetPage() {
                   <div className="w-[2px] shrink-0" style={{ backgroundColor: st.color }} />
                   <div className="p-4 flex-1 min-w-0 space-y-2">
                     <div className="flex items-center justify-between gap-3">
-                      <h3 className="fs-14 font-semibold text-[#ecece7] truncate">{task.title}</h3>
+                      <h3 className="fs-14 font-semibold text-[var(--fd-fg-100)] truncate">{task.title}</h3>
                       <span className="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded fs-11 font-medium" style={{ color: st.color, backgroundColor: st.bg }}>
                         <span className={`w-1.5 h-1.5 rounded-full ${task.status === "monitor" ? "dot-pulse" : ""}`} style={{ backgroundColor: st.color }} />
                         <span>{st.label}</span>
                       </span>
                     </div>
-                    <p className="fs-12 text-[#b8b8b2] line-clamp-2">{task.intakeText}</p>
+                    <p className="fs-12 text-[var(--fd-fg-70)] line-clamp-2">{task.intakeText}</p>
                     <div className="flex items-center justify-between pt-1">
-                      <div className="flex items-center gap-3 fs-11 font-mono-code text-[#9a9a94]">
+                      <div className="flex items-center gap-3 fs-11 font-mono-code text-[var(--fd-fg-50)]">
                         <span>{task.id.slice(0, 8)}</span>
                         <span>·</span>
                         <span>更新 {fmtShort(task.updatedAt)}</span>
@@ -310,8 +310,8 @@ function Toast({ text, ok }: { text: string; ok?: boolean }) {
   return (
     <div className="fixed bottom-4 right-4 z-50 pointer-events-none">
       <div className="surf-card border b-strong rounded px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 t-base">
-        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: ok ? "#4ade80" : "#60a5fa" }} />
-        <span className="fs-12 text-[#ecece7]">{text}</span>
+        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: ok ? "var(--fd-ok)" : "var(--fd-info)" }} />
+        <span className="fs-12 text-[var(--fd-fg-100)]">{text}</span>
       </div>
     </div>
   );
