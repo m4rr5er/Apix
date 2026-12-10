@@ -11619,3 +11619,10 @@ html[data-theme="light"] .forge-rail-roundel {
   font-size: var(--fs-meta);
 }
 .settings-text-input:focus { border-color: var(--accent-line); outline: none; }
+
+/* 按需加载页面的占位：不闪白、不跳动（块体由 Suspense 挂载，本地磁盘读取 ~10ms） */
+.page-suspense {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-0);
+}

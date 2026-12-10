@@ -225,6 +225,53 @@ fn reason_from(s: &str) -> TurnReason {
 }
 
 impl CompanyStore {
+    fn map_employee(r: &rusqlite::Row<'_>) -> rusqlite::Result<Employee> {
+        let avatar: Option<String> = r.get(5)?;
+        Ok(Employee {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            role: r.get(2)?,
+            purpose: r.get(3)?,
+            model_chain: parse_vec::<String>(&r.get::<_, String>(4)?),
+            avatar: avatar.and_then(|s| serde_json::from_str(&s).ok()),
+            status: status_from(&r.get::<_, String>(6)?),
+            task: r.get(7)?,
+            system_prompt: r.get(8)?,
+            skills: parse_vec::<String>(&r.get::<_, String>(9)?),
+            builtin: r.get::<_, i64>(10)? != 0,
+            created_at: r.get::<_, i64>(11)? as u64,
+            updated_at: r.get::<_, i64>(12)? as u64,
+        })
+    }
+
+    fn map_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
+        Ok(Room {
+            id: r.get(0)?,
+            kind: room_kind_from(&r.get::<_, String>(1)?),
+            title: r.get(2)?,
+            project_id: r.get(3)?,
+            cwd: r.get(4)?,
+            employee_ids: parse_vec::<String>(&r.get::<_, String>(5)?),
+            duty_employee_id: r.get(6)?,
+            reply_mode: reply_mode_from(&r.get::<_, String>(7)?),
+            relay_depth_limit: r.get::<_, i64>(8)? as u32,
+            parallel_limit: r.get::<_, i64>(9)? as u32,
+            digest: r.get(10)?,
+            digest_upto_seq: r.get(11)?,
+            last_message_at: r.get::<_, Option<i64>>(12)?.map(|v| v as u64),
+            last_preview: r.get(13)?,
+            archived: r.get::<_, i64>(14)? != 0,
+            unread: r.get::<_, i64>(15)? as u32,
+            pending_approvals: r.get::<_, i64>(16)? as u32,
+            created_at: r.get::<_, i64>(17)? as u64,
+            updated_at: r.get::<_, i64>(18)? as u64,
+        })
+    }
+
+    const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at";
+    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,pending_approvals,created_at,updated_at";
+    const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,duration_ms,started_at,ended_at,created_at";
+
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -275,51 +322,19 @@ impl CompanyStore {
     }
 
     pub fn get_employee(&self, id: &str) -> Result<Option<Employee>, String> {
+        let sql = format!("SELECT {} FROM employees WHERE id=?1", Self::EMP_COLS);
         self.conn
-            .query_row(
-                "SELECT id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at
-                 FROM employees WHERE id=?1",
-                params![id],
-                |r| {
-                    let avatar: Option<String> = r.get(5)?;
-                    Ok(Employee {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        role: r.get(2)?,
-                        purpose: r.get(3)?,
-                        model_chain: parse_vec::<String>(&r.get::<_, String>(4)?),
-                        avatar: avatar.and_then(|s| serde_json::from_str(&s).ok()),
-                        status: status_from(&r.get::<_, String>(6)?),
-                        task: r.get(7)?,
-                        system_prompt: r.get(8)?,
-                        skills: parse_vec::<String>(&r.get::<_, String>(9)?),
-                        builtin: r.get::<_, i64>(10)? != 0,
-                        created_at: r.get::<_, i64>(11)? as u64,
-                        updated_at: r.get::<_, i64>(12)? as u64,
-                    })
-                },
-            )
+            .query_row(&sql, params![id], Self::map_employee)
             .optional()
             .map_err(|e| format!("get employee: {e}"))
     }
 
+    /// 一次查询取全部员工（原先按 id 逐条 get，N+1）。
     pub fn list_employees(&self) -> Result<Vec<Employee>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM employees ORDER BY created_at ASC")
-            .map_err(|e| e.to_string())?;
-        let ids: Vec<String> = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-        let mut out = Vec::new();
-        for id in ids {
-            if let Some(e) = self.get_employee(&id)? {
-                out.push(e);
-            }
-        }
-        Ok(out)
+        let sql = format!("SELECT {} FROM employees ORDER BY created_at ASC", Self::EMP_COLS);
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], Self::map_employee).map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn delete_employee(&self, id: &str) -> Result<(), String> {
@@ -401,61 +416,23 @@ impl CompanyStore {
     }
 
     pub fn get_room(&self, id: &str) -> Result<Option<Room>, String> {
+        let sql = format!("SELECT {} FROM rooms WHERE id=?1", Self::ROOM_COLS);
         self.conn
-            .query_row(
-                "SELECT id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,
-                   parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,pending_approvals,
-                   created_at,updated_at
-                 FROM rooms WHERE id=?1",
-                params![id],
-                |r| {
-                    Ok(Room {
-                        id: r.get(0)?,
-                        kind: room_kind_from(&r.get::<_, String>(1)?),
-                        title: r.get(2)?,
-                        project_id: r.get(3)?,
-                        cwd: r.get(4)?,
-                        employee_ids: parse_vec::<String>(&r.get::<_, String>(5)?),
-                        duty_employee_id: r.get(6)?,
-                        reply_mode: reply_mode_from(&r.get::<_, String>(7)?),
-                        relay_depth_limit: r.get::<_, i64>(8)? as u32,
-                        parallel_limit: r.get::<_, i64>(9)? as u32,
-                        digest: r.get(10)?,
-                        digest_upto_seq: r.get(11)?,
-                        last_message_at: r.get::<_, Option<i64>>(12)?.map(|v| v as u64),
-                        last_preview: r.get(13)?,
-                        archived: r.get::<_, i64>(14)? != 0,
-                        unread: r.get::<_, i64>(15)? as u32,
-                        pending_approvals: r.get::<_, i64>(16)? as u32,
-                        created_at: r.get::<_, i64>(17)? as u64,
-                        updated_at: r.get::<_, i64>(18)? as u64,
-                    })
-                },
-            )
+            .query_row(&sql, params![id], Self::map_room)
             .optional()
             .map_err(|e| format!("get room: {e}"))
     }
 
     pub fn list_rooms(&self, include_archived: bool) -> Result<Vec<Room>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id FROM rooms WHERE (?1=1 OR archived=0)
-                 ORDER BY COALESCE(last_message_at, created_at) DESC",
-            )
+        let sql = format!(
+            "SELECT {} FROM rooms WHERE (?1=1 OR archived=0) ORDER BY COALESCE(last_message_at, created_at) DESC",
+            Self::ROOM_COLS
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![include_archived as i64], Self::map_room)
             .map_err(|e| e.to_string())?;
-        let ids: Vec<String> = stmt
-            .query_map(params![include_archived as i64], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-        let mut out = Vec::new();
-        for id in ids {
-            if let Some(r) = self.get_room(&id)? {
-                out.push(r);
-            }
-        }
-        Ok(out)
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn set_room_archived(&self, id: &str, archived: bool) -> Result<(), String> {
@@ -616,14 +593,9 @@ impl CompanyStore {
     }
 
     pub fn get_turn(&self, id: &str) -> Result<Option<Turn>, String> {
+        let sql = format!("SELECT {} FROM turns WHERE id=?1", Self::TURN_COLS);
         self.conn
-            .query_row(
-                "SELECT id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,
-                   output,error,tool_count,duration_ms,started_at,ended_at,created_at
-                 FROM turns WHERE id=?1",
-                params![id],
-                Self::map_turn,
-            )
+            .query_row(&sql, params![id], Self::map_turn)
             .optional()
             .map_err(|e| format!("get turn: {e}"))
     }
@@ -649,64 +621,34 @@ impl CompanyStore {
         })
     }
 
+    fn turns_where(&self, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Turn>, String> {
+        let sql = format!("SELECT {} FROM turns WHERE {} ORDER BY created_at ASC", Self::TURN_COLS, clause);
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(args, Self::map_turn).map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// 一次查询（原先按 id 逐条 get，pump 每轮调用会放大成 O(n²)）。
     pub fn list_turns_by_room(&self, room_id: &str, limit: i64) -> Result<Vec<Turn>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM turns WHERE room_id=?1 ORDER BY created_at DESC LIMIT ?2")
+        let sql = format!(
+            "SELECT {} FROM turns WHERE room_id=?1 ORDER BY created_at DESC LIMIT ?2",
+            Self::TURN_COLS
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![room_id, limit], Self::map_turn)
             .map_err(|e| e.to_string())?;
-        let ids: Vec<String> = stmt
-            .query_map(params![room_id, limit], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-        drop(stmt);
-        let mut out = Vec::new();
-        for id in ids {
-            if let Some(t) = self.get_turn(&id)? {
-                out.push(t);
-            }
-        }
+        let mut out: Vec<Turn> = rows.filter_map(|r| r.ok()).collect();
+        out.reverse();
         Ok(out)
     }
 
     pub fn list_chain(&self, chain_id: &str) -> Result<Vec<Turn>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM turns WHERE chain_id=?1 ORDER BY created_at ASC")
-            .map_err(|e| e.to_string())?;
-        let ids: Vec<String> = stmt
-            .query_map(params![chain_id], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-        drop(stmt);
-        let mut out = Vec::new();
-        for id in ids {
-            if let Some(t) = self.get_turn(&id)? {
-                out.push(t);
-            }
-        }
-        Ok(out)
+        self.turns_where("chain_id=?1", &[&chain_id])
     }
 
     pub fn running_turns(&self) -> Result<Vec<Turn>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM turns WHERE status IN ('queued','running')")
-            .map_err(|e| e.to_string())?;
-        let ids: Vec<String> = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect();
-        drop(stmt);
-        let mut out = Vec::new();
-        for id in ids {
-            if let Some(t) = self.get_turn(&id)? {
-                out.push(t);
-            }
-        }
-        Ok(out)
+        self.turns_where("status IN ('queued','running')", &[])
     }
 
     pub fn count_running_global(&self) -> Result<u32, String> {
@@ -714,6 +656,31 @@ impl CompanyStore {
             .query_row("SELECT COUNT(*) FROM turns WHERE status='running'", [], |r| r.get::<_, i64>(0))
             .map(|v| v as u32)
             .map_err(|e| e.to_string())
+    }
+
+    // ---------------- memory index ----------------
+
+    /// 一次查询取全部员工的记忆条数（公司页列表用）。
+    pub fn memory_counts(&self) -> Result<Vec<(String, u32)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT agent_id, facts FROM memory_index")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)))
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn set_memory_index(&self, agent_id: &str, facts: u32, topics: u32) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO memory_index (agent_id, facts, topics, updated_at) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(agent_id) DO UPDATE SET facts=?2, topics=?3, updated_at=?4",
+                params![agent_id, facts as i64, topics as i64, now_ms() as i64],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("memory index: {e}"))
     }
 
     // ---------------- memory pending ----------------

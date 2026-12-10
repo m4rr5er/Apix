@@ -6,7 +6,7 @@
 //! Performance gate: scan 1000 sessions in <500ms.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -375,7 +375,10 @@ fn scan_head(path: &Path, max_lines: usize) -> HeadScan {
         Ok(f) => f,
         Err(_) => return result,
     };
-    let reader = BufReader::new(file);
+    // 字节上限：会话文件可以到几十 MB（超长首条消息/粘贴），而这里只需要头部几行。
+    // 不设上限时 `lines()` 会把整条超长行读进内存——303 个会话扫一遍就是几百 MB 的瞬时峰值。
+    const HEAD_BYTE_CAP: u64 = 64 * 1024;
+    let reader = BufReader::new(file).take(HEAD_BYTE_CAP);
     for (i, line) in reader.lines().enumerate() {
         if i >= max_lines || (result.has_header && result.first_user_text.is_some()) {
             break;

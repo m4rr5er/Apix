@@ -24,6 +24,8 @@ use crate::core::pihost::{PiHostEvent, PiHostManager};
 
 /// 单回合硬超时：员工卡死不能把队列拖住。
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// 公司会话空闲多久回收（pi 每会话一进程，常驻内存是第一大开销）。
+const IDLE_SESSION_TTL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +75,8 @@ pub struct CompanyService {
     /// 已经 spawn 过、仍存活的 pi 会话（host 对重复 spawn 直接报错，
     /// 所以第二回合起只 prompt 不再 spawn——顺带保住上下文缓存）
     sessions: Mutex<HashSet<String>>,
+    /// 会话最后使用时间——空闲回收靠它（pi 每会话一进程，常驻就是内存）
+    session_used: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 impl CompanyService {
@@ -94,11 +98,50 @@ impl CompanyService {
             global_cap: DEFAULT_GLOBAL_PARALLEL,
             running: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashSet::new()),
+            session_used: Mutex::new(HashMap::new()),
         })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, CompanyStore> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 空闲会话回收：每 5 分钟扫一次，超过 `IDLE_SESSION_TTL` 的销毁重建。
+    /// 不回收的代价是「每个 (房间×员工) 一个常驻 pi 进程」，员工多了会明显吃内存。
+    pub fn start_idle_reaper(self: &Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(300));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let Some(host) = me.host.clone() else { continue };
+                let stale: Vec<String> = {
+                    let used = match me.session_used.lock() {
+                        Ok(u) => u,
+                        Err(_) => continue,
+                    };
+                    let busy: HashSet<String> = me
+                        .running
+                        .lock()
+                        .map(|r| r.values().map(|v| v.session_id.clone()).collect())
+                        .unwrap_or_default();
+                    used.iter()
+                        .filter(|(sid, at)| at.elapsed() > IDLE_SESSION_TTL && !busy.contains(*sid))
+                        .map(|(sid, _)| sid.clone())
+                        .collect()
+                };
+                for sid in stale {
+                    let _ = host.destroy_session(&sid).await;
+                    me.sessions.lock().map(|mut s| {
+                        s.remove(&sid);
+                    }).ok();
+                    me.session_used.lock().map(|mut u| {
+                        u.remove(&sid);
+                    }).ok();
+                }
+            }
+        });
     }
 
     fn emit(&self, payload: serde_json::Value) {
@@ -243,6 +286,12 @@ impl CompanyService {
 
     // ---------------- 记忆 ----------------
 
+    /// 一次拿全部员工的记忆条数：原先公司页为每位员工单独 `memory()`（N 个 IPC + N 次读盘），
+    /// 而且每次数据变更都会重来一遍。索引表就是为这个存在的。
+    pub fn memory_counts(&self) -> Result<Vec<(String, u32)>, String> {
+        self.lock().memory_counts()
+    }
+
     pub fn memory_snapshot(&self, employee_id: &str) -> Result<MemorySnapshot, String> {
         let mut snap = self.memory.snapshot(employee_id);
         snap.pending = self.lock().list_pending(employee_id)?;
@@ -251,14 +300,31 @@ impl CompanyService {
 
     pub fn memory_write(&self, employee_id: &str, text: &str) -> Result<MemorySnapshot, String> {
         self.memory.apply(employee_id, text, false)?;
+        let _ = self.refresh_memory_index(employee_id);
         self.emit(json!({ "kind": "memory", "employeeId": employee_id }));
         self.memory_snapshot(employee_id)
     }
 
     pub fn memory_delete(&self, employee_id: &str, index: usize) -> Result<MemorySnapshot, String> {
         self.memory.forget(employee_id, index)?;
+        let _ = self.refresh_memory_index(employee_id);
         self.emit(json!({ "kind": "memory", "employeeId": employee_id }));
         self.memory_snapshot(employee_id)
+    }
+
+    /// 让 memory_index 与磁盘一致（写/删后调用；启动时也补齐一次）。
+    fn refresh_memory_index(&self, employee_id: &str) -> Result<(), String> {
+        let snap = self.memory.snapshot(employee_id);
+        self.lock().set_memory_index(employee_id, snap.facts.len() as u32, snap.topics.len() as u32)
+    }
+
+    /// 启动时补齐缺失的索引行（老数据 / 手改过文件的情况）。
+    pub fn backfill_memory_index(&self) {
+        if let Ok(list) = self.list_employees() {
+            for e in list {
+                let _ = self.refresh_memory_index(&e.id);
+            }
+        }
     }
 
     pub fn memory_accept(&self, pending_id: &str, accept: bool) -> Result<(), String> {
@@ -268,6 +334,7 @@ impl CompanyService {
             .ok_or_else(|| format!("pending not found: {pending_id}"))?;
         if accept {
             self.memory.apply(&p.employee_id, &p.text, false)?;
+            let _ = self.refresh_memory_index(&p.employee_id);
         }
         self.lock().set_pending_status(pending_id, if accept { "accepted" } else { "rejected" })?;
         self.emit(json!({ "kind": "memory", "employeeId": p.employee_id }));
@@ -399,40 +466,33 @@ impl CompanyService {
             Err(_) => return,
         };
         loop {
-            let next: Option<Turn> = {
+            // 一次取本房间全部回合（含 queued/running），在内存里算额度与出队，
+            // 不再每轮打 2 遍全量查询 + 逐条 get（那是 O(n²)）。
+            let (next, running_here) = {
                 let store = self.lock();
-                let queued = match store.list_turns_by_room(&room_id, 100) {
+                let all = match store.list_turns_by_room(&room_id, 200) {
                     Ok(v) => v,
                     Err(_) => return,
                 };
-                let mut queue: Vec<Turn> = queued
-                    .into_iter()
-                    .filter(|t| t.status == TurnStatus::Queued)
-                    .collect();
-                queue.sort_by_key(|t| t.created_at);
-
-                let running_here: Vec<Turn> = store
-                    .list_turns_by_room(&room_id, 100)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|t| t.status == TurnStatus::Running)
-                    .collect();
+                let mut queue: Vec<Turn> = all.iter().filter(|t| t.status == TurnStatus::Queued).cloned().collect();
+                let running: Vec<Turn> = all.iter().filter(|t| t.status == TurnStatus::Running).cloned().collect();
                 let global_running = store.count_running_global().unwrap_or(0);
-
-                let slots = available_slots(room.parallel_limit, running_here.len() as u32, global_running, self.global_cap);
+                let slots = available_slots(room.parallel_limit, running.len() as u32, global_running, self.global_cap);
                 if slots == 0 || queue.is_empty() {
                     return;
                 }
-                let busy: HashSet<String> = running_here.iter().map(|t| t.employee_id.clone()).collect();
+                queue.sort_by_key(|t| t.created_at);
+                let busy: HashSet<String> = running.iter().map(|t| t.employee_id.clone()).collect();
                 let qv: Vec<QueuedTurn> = queue
                     .iter()
                     .map(|t| QueuedTurn { turn_id: t.id.clone(), employee_id: t.employee_id.clone(), depth: t.depth, sequence: t.created_at })
                     .collect();
                 match pick_next(&qv, &busy) {
-                    Some(idx) => queue.get(idx).cloned(),
-                    None => None,
+                    Some(idx) => (queue.get(idx).cloned(), running.len()),
+                    None => return,
                 }
             };
+            let _ = running_here;
 
             let Some(mut turn) = next else { return };
             // 同步落「运行中」——下一轮循环靠它算并发额度，避免超发
@@ -444,11 +504,7 @@ impl CompanyService {
                 .map(|mut m| {
                     m.insert(
                         turn.id.clone(),
-                        RunningTurn {
-                            session_id: String::new(),
-                            employee_id: turn.employee_id.clone(),
-                            started: Instant::now(),
-                        },
+                        RunningTurn { session_id: String::new(), employee_id: turn.employee_id.clone(), started: Instant::now() },
                     )
                 })
                 .ok();

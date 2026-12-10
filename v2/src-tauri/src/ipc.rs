@@ -221,6 +221,10 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         boundary,
     );
 
+    // 记忆索引补齐 + 空闲会话回收（都是「开机一次、后台常驻」的维护任务）
+    company.backfill_memory_index();
+    company.start_idle_reaper();
+
     let state = Arc::new(AppState {
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
         projects: Mutex::new(projects),
@@ -1244,6 +1248,13 @@ pub async fn company_stop(state: State<'_, Arc<AppState>>, room_id: String, turn
 #[tauri::command]
 pub async fn company_mark_read(state: State<'_, Arc<AppState>>, room_id: String) -> Result<(), String> {
     state.company.mark_read(&room_id)
+}
+
+#[tauri::command]
+pub async fn company_memory_counts(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let pairs = state.company.memory_counts()?;
+    let map: std::collections::HashMap<String, u32> = pairs.into_iter().collect();
+    serde_json::to_value(map).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

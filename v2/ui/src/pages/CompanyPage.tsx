@@ -108,11 +108,8 @@ export function CompanyPage() {
 			const list = await companyApi.listEmployees();
 			setEmployees(list);
 			setSelected((cur) => cur ?? list[0]?.id ?? null);
-			const snaps = await Promise.all(list.map((e) => companyApi.memory(e.id).catch(() => null)));
-			const counts: Record<string, number> = {};
-			list.forEach((e, i) => {
-				counts[e.id] = snaps[i]?.facts.length ?? 0;
-			});
+			// 一次 IPC 拿全部计数（原先每位员工一次 memory()：7 人 = 7 个 IPC + 7 次读盘，每次事件都重来）
+			const counts = await companyApi.memoryCounts().catch(() => ({}) as Record<string, number>);
 			setMemCounts(counts);
 		} catch (err) {
 			setToast(`读取员工失败：${String(err)}`);

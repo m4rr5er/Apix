@@ -364,6 +364,7 @@ pub fn run() {
             ipc::company_send,
             ipc::company_stop,
             ipc::company_mark_read,
+            ipc::company_memory_counts,
             ipc::company_memory,
             ipc::company_memory_write,
             ipc::company_memory_delete,

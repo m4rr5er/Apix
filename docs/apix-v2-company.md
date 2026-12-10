@@ -708,7 +708,8 @@ powershell -ExecutionPolicy Bypass -File pipe8.ps1
 #    ⚠️ UI 编译失败时 tauri 仍会打包装旧 dist 并返回 0 —— 必须单独确认 UI-BUILD-EXIT
 
 # 2) 安装（会覆盖 %LOCALAPPDATA%\Apix2）
-Start-Process .\src-tauri	argeteleaseundle
+Start-Process .\src-tauri	arget
+eleaseundle
 sis\Apix_0.1.0_x64-setup.exe -ArgumentList '/S' -Wait
 
 # 3) 启动
@@ -737,3 +738,37 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 | `pipe8.ps1` | UI-BUILD-EXIT=0，BUILD-EXIT=0 |
 | 安装 + 启动 | 进程存活，`company.db` 自动建库 + 7 员工 1 群聊迁移到位 |
 | 真回合 | `@逆向分析师` → done（2s），回复内容符合岗位人格 |
+
+---
+
+## 20. 性能专项（2026-12-11 04:05）
+
+> 原则：先量再改，只改可复现的热点；每项都给出「改前 → 改后」或结构性证据。
+
+### 20.1 前端
+
+| 项 | 改前 | 改后 | 手段 |
+|---|---|---|---|
+| **首包体积** | `index.js` **1725 KB**（所有页面 + 会话详情 + streamdown/shiki 全静态引入） | **401 KB（-77%）** | 所有页面改 `React.lazy` + `Suspense`，路由表抽成 `RoutePage`；进哪页拉哪页 |
+| **头像引擎抢主线程** | 侧栏房间头像一渲染就拉 2 MB dicebear 脚本（每次开机） | idle 后加载（`requestIdleCallback`，1.5s 兜底），期间显示首字母 | `loadAvatarEngine()` 前置 `whenIdle()` |
+
+实测（CDP，同一台机器）：侧栏首屏 **207 ms**；数字员工页 **445 ms**（含按需 chunk）；房间页 **420 ms**。
+
+### 20.2 后端
+
+| 项 | 问题 | 改法 |
+|---|---|---|
+| **store N+1** | `list_employees` / `list_rooms` / `list_turns_by_room` / `list_chain` / `running_turns` 都是「查出 id 再逐条 get」 | 单条 SQL + 行映射（`map_employee` / `map_room` / `map_turn` + 列常量），`get_*` 复用同一映射 |
+| **pump 的 O(n²)** | 每次迭代打 2 遍「房间全部回合」并逐条 get → 排队越多越慢 | 一次查询 + 内存算额度/出队；全局运行数走 `COUNT` |
+| **记忆计数** | 公司页为每位员工单独 `memory()`：7 人 = 7 IPC + 7 次读盘，且**每次数据变更重来一遍** | 新增 `company_memory_counts`：1 次 IPC 读 `memory_index`（该表此前是死表 A4，现在真正在用），写/删/采纳时维护索引，启动补齐 |
+| **会话头扫描** | `scan_head` 无字节上限，遇到超长单行（贴图/粘贴）会把整行读进内存；本机有 94 MB 的会话文件，303 个会话扫一遍可能瞬时几百 MB | 读头上限 **64 KB**（`BufReader::take`） |
+| **公司会话常驻** | 每个「房间 × 员工」一个 pi 进程，永不回收（B12） | 空闲 **30 分钟**回收，每 5 分钟扫一次；正在跑的会话跳过 |
+
+### 20.3 仍然知道的性能债（未改，记录在案）
+
+| 项 | 说明 | 建议 |
+|---|---|---|
+| 侧栏会话树无虚拟化 | 本机 303 个会话 → 303 个 DOM 行，每次 rescan 全量重建 | 引入窗口化（或按项目默认折叠 + 「还有 N 个」） |
+| 流式思考/工具行 150ms tick | 每行独立 state，只重渲染该行；成本可控但可降频 | 250–300ms 视觉无差 |
+| `sessions_scan` 多 root 串行 | 每个工作区根目录顺序扫 | 有需要时改 `std::thread::scope` 并行 |
+| `RosterPage` 8s 轮询 | 既有实现 | 改事件驱动 |

@@ -125,6 +125,8 @@ export const companyApi = {
 	stop: (roomId: string, turnId?: string | null) => invoke<void>("company_stop", { roomId, turnId: turnId ?? null }),
 	markRead: (roomId: string) => invoke<void>("company_mark_read", { roomId }),
 
+	/** 一次拿全部员工的记忆条数（列表用；不要逐员工调 memory） */
+	memoryCounts: () => invoke<Record<string, number>>("company_memory_counts"),
 	memory: (employeeId: string) => invoke<MemorySnapshot>("company_memory", { employeeId }),
 	memoryWrite: (employeeId: string, text: string) => invoke<MemorySnapshot>("company_memory_write", { employeeId, text }),
 	memoryDelete: (employeeId: string, index: number) => invoke<MemorySnapshot>("company_memory_delete", { employeeId, index }),
@@ -150,18 +152,31 @@ declare global {
 
 let enginePromise: Promise<DiceBearGlobal | null> | null = null;
 
-/** 懒加载：不进首包，只有真的要画头像时才拉。 */
+/** 空闲后再拉引擎：2MB 脚本不该跟首屏抢主线程（侧栏房间头像会第一时间请求）。 */
+function whenIdle(): Promise<void> {
+	return new Promise((resolve) => {
+		const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+			.requestIdleCallback;
+		if (typeof ric === "function") ric(() => resolve(), { timeout: 1500 });
+		else setTimeout(resolve, 800);
+	});
+}
+
+/** 懒加载：不进首包；首次请求先让出主线程，头像晚一拍出现（此前显示首字母）。 */
 export function loadAvatarEngine(): Promise<DiceBearGlobal | null> {
 	if (window.DiceBear) return Promise.resolve(window.DiceBear);
 	if (enginePromise) return enginePromise;
-	enginePromise = new Promise((resolve) => {
-		const s = document.createElement("script");
-		s.src = "/dicebear.bundle.js";
-		s.async = true;
-		s.onload = () => resolve(window.DiceBear ?? null);
-		s.onerror = () => resolve(null);
-		document.head.appendChild(s);
-	});
+	enginePromise = whenIdle().then(
+		() =>
+			new Promise<DiceBearGlobal | null>((resolve) => {
+				const s = document.createElement("script");
+				s.src = "/dicebear.bundle.js";
+				s.async = true;
+				s.onload = () => resolve(window.DiceBear ?? null);
+				s.onerror = () => resolve(null);
+				document.head.appendChild(s);
+			}),
+	);
 	return enginePromise;
 }
 

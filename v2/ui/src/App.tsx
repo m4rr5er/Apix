@@ -1,6 +1,6 @@
 import { useEffect , useRef} from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom } from "./atoms";
+import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
 import { bridge, onFleetChanged } from "./bridge";
 import { Sidebar } from "./components/Sidebar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
@@ -13,17 +13,20 @@ import { TitleBar } from "./components/TitleBar";
 import { SessionTabs } from "./components/SessionTabs";
 import { SecurityApprovalLayer } from "./components/SecurityApprovalLayer";
 import { TooltipLayer } from "./components/TooltipLayer";
-import { SessionsPage } from "./pages/SessionsPage";
-import { ArsenalPage } from "./pages/ArsenalPage";
-import { UsagePage } from "./pages/UsagePage";
-import { DocsPage } from "./pages/DocsPage";
+import { lazy, Suspense } from "react";
 import { StubPage } from "./pages/StubPage";
-import { FleetPage } from "./pages/FleetPage";
-import { TerminalPage } from "./pages/TerminalPage";
-import { GitPage } from "./pages/GitPage";
-import { RosterPage } from "./pages/RosterPage";
-import { CompanyPage } from "./pages/CompanyPage";
-import { RoomPage } from "./pages/RoomPage";
+// 页面按需加载：首包只留壳（侧栏/标题栏/atoms），进哪页才拉哪页的代码。
+// 会话详情（含 streamdown + shiki）单独成块，不再压在主包里。
+const SessionsPage = lazy(() => import("./pages/SessionsPage").then((m) => ({ default: m.SessionsPage })));
+const ArsenalPage = lazy(() => import("./pages/ArsenalPage").then((m) => ({ default: m.ArsenalPage })));
+const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
+const DocsPage = lazy(() => import("./pages/DocsPage").then((m) => ({ default: m.DocsPage })));
+const FleetPage = lazy(() => import("./pages/FleetPage").then((m) => ({ default: m.FleetPage })));
+const TerminalPage = lazy(() => import("./pages/TerminalPage").then((m) => ({ default: m.TerminalPage })));
+const GitPage = lazy(() => import("./pages/GitPage").then((m) => ({ default: m.GitPage })));
+const RosterPage = lazy(() => import("./pages/RosterPage").then((m) => ({ default: m.RosterPage })));
+const CompanyPage = lazy(() => import("./pages/CompanyPage").then((m) => ({ default: m.CompanyPage })));
+const RoomPage = lazy(() => import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })));
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
@@ -43,6 +46,23 @@ const PAGE_META: Record<string, { title: string; note: string }> = {
   docs: { title: "文档", note: "内置文档与指南。" },
   settings: { title: "设置", note: "应用设置与偏好。" },
 };
+
+/** 页面路由表——新增页面只动这里，App 保持装配层。 */
+function RoutePage({ page }: { page: PageId }) {
+  switch (page) {
+    case "company": return <CompanyPage />;
+    case "room": return <RoomPage />;
+    case "fleet": return <FleetPage />;
+    case "agents": return <RosterPage />;
+    case "terminal": return <TerminalPage />;
+    case "git": return <GitPage />;
+    case "settings": return <SettingsPage />;
+    case "extensions": return <ArsenalPage />;
+    case "usage": return <UsagePage />;
+    case "docs": return <DocsPage />;
+    default: return <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />;
+  }
+}
 
 export function App() {
   const page = useAtomValue(pageAtom);
@@ -146,8 +166,16 @@ export function App() {
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping
                 away and back flips visibility instead of teardown+rescan+rerender */}
-            <div className={`page-keepalive${page === "sessions" ? "" : " is-hidden"}`}><SessionsPage /></div>
-            {page !== "sessions" && (page === "company" ? <CompanyPage /> : page === "room" ? <RoomPage /> : page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />)}
+            <div className={`page-keepalive${page === "sessions" ? "" : " is-hidden"}`}>
+              <Suspense fallback={<div className="page-suspense" />}>
+                <SessionsPage />
+              </Suspense>
+            </div>
+            {page !== "sessions" && (
+              <Suspense fallback={<div className="page-suspense" />}>
+                <RoutePage page={page} />
+              </Suspense>
+            )}
             <SettingsModal />
             <ToastHost />
           </main>
