@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
+import { needsExpand } from "./userBubbleClamp";
 
 /// User bubble actions — copy / edit-resend / fork / delete. file-level
 /// rewind was deliberately rejected: git+AI covers it better (arbitrary
@@ -92,6 +93,14 @@ function AttachmentZone({ attachments }: { attachments: import("../atoms").Bubbl
 
 export function UserBubble({ text, ts, actions, attachments }: { text: string; ts?: string; actions?: UserBubbleActions; attachments?: import("../atoms").BubbleAttachment[] }) {
   const [expanded, setExpanded] = useState(false);
+  // affordance verdict comes from LAYOUT, never from the source string: the
+  // clamp counts rendered lines (8), so a short-looking prompt with few
+  // newlines but wide CJK wrapping is still cut — and that is exactly the case
+  // where the expand pill used to be missing (operator-reported: "发长提示词后
+  // 展开按钮消失，最后一行逐渐模糊也没有").
+  const [overflowing, setOverflowing] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const measuredWidth = useRef<number | null>(null);
   // collapse scroll-restoration: expanding a long bubble then scrolling deep
   // into it and collapsing must return the viewport where the operator was —
   // without this the shrink yanks the ground away (operator-reported defect)
@@ -104,18 +113,76 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
       scrollBeforeExpand.current = null;
     }
   }, [expanded]);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    // text changed → the old verdict is worthless
+    measuredWidth.current = null;
+    // open bubbles are unclamped: keep the verdict that justified opening (the
+    // "收起" handle must not disappear just because there is nothing to clamp)
+    if (expanded) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      // width is the only external input; re-measuring on every resize event of
+      // a clamp toggle would fight the ResizeObserver below
+      if (measuredWidth.current === width) return;
+      measuredWidth.current = width;
+      // the pill's own reserve (`is-long` adds bottom padding) must not be
+      // counted as visible content — otherwise collapsing re-measures against
+      // a taller box and can retract the affordance it just exercised
+      const wasLong = el.classList.contains("is-long");
+      el.classList.remove("is-long");
+      // release the clamp for one synchronous read — layout truth for the FULL
+      // content, then restore before paint (no flash, no visible reflow).
+      // display:block rides along because legacy -webkit-box may report a
+      // clamped scrollHeight in some Chromium builds.
+      const priorClamp = el.style.getPropertyValue("-webkit-line-clamp");
+      const priorDisplay = el.style.getPropertyValue("display");
+      let fullHeight = 0;
+      let clampedHeight = 0;
+      try {
+        el.style.setProperty("-webkit-line-clamp", "unset");
+        el.style.setProperty("display", "block");
+        fullHeight = el.scrollHeight;
+        if (priorClamp) el.style.setProperty("-webkit-line-clamp", priorClamp);
+        else el.style.removeProperty("-webkit-line-clamp");
+        if (priorDisplay) el.style.setProperty("display", priorDisplay);
+        else el.style.removeProperty("display");
+        clampedHeight = el.clientHeight;
+      } finally {
+        if (priorClamp) el.style.setProperty("-webkit-line-clamp", priorClamp);
+        else el.style.removeProperty("-webkit-line-clamp");
+        if (priorDisplay) el.style.setProperty("display", priorDisplay);
+        else el.style.removeProperty("display");
+        if (wasLong) el.classList.add("is-long");
+      }
+      const next = needsExpand({ fullHeight, clampedHeight, expanded: false });
+      setOverflowing((current) => (current === next ? current : next));
+    };
+    measure();
+    let raf = 0;
+    const observer = new ResizeObserver(() => {
+      // window drags fire per frame — coalesce before forcing a reflow
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [text, expanded, attachments]);
   const [copied, setCopied] = useState(false);
-  const lines = text.split("\n").length;
-  const long = lines > 8 || text.length > 400;
+  const showExpand = overflowing || expanded;
   const time = formatBubbleTime(ts);
   return (
     <div className="tl-user-wrap">
       <div className="tl-user-anchor" ref={anchorRef}>
-        <div className={`tl-user-bubble${expanded ? " is-expanded" : ""}${long ? " is-long" : ""}`}>
+        <div className={`tl-user-bubble${expanded ? " is-expanded" : ""}${showExpand ? " is-long" : ""}`} ref={bodyRef}>
 
         {text}
         {attachments && attachments.length > 0 && <AttachmentZone attachments={attachments} />}
-        {long && (
+        {showExpand && (
           <button className="tl-user-expand" onClick={() => {
             if (!expanded) {
               const scroller = anchorRef.current?.closest(".timeline");
