@@ -24,6 +24,7 @@ import { GitPage } from "./pages/GitPage";
 import { RosterPage } from "./pages/RosterPage";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
+import { startQueuePump } from "./components/queuePump";
 
 const PAGE_META: Record<string, { title: string; note: string }> = {
   fleet: { title: "多智能体任务", note: "多 agent 编排控制台——任务卡 / DAG / 验收流水。" },
@@ -50,6 +51,12 @@ export function App() {
     void loadSessions();
     void loadSettings();
   }, [loadProjects, loadSessions, loadSettings]);
+
+  // The mid-turn queue must drain even when its session is not on screen — the
+  // pump listens at module scope (idempotent; StrictMode-safe by that guard).
+  useEffect(() => {
+    startQueuePump();
+  }, []);
 
   // theme lives on <html data-theme> — every token override and the brand
   // crossfade key off it; settings.theme is the persisted source of truth.

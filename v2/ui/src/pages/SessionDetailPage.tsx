@@ -26,6 +26,9 @@ import { DiagramBlock } from "../components/DiagramBlock";
 import { MarkdownCodeBlock } from "../components/MarkdownCodeBlock";
 import { codeLanguageFromClass, isCopyableTextBlock } from "../components/markdownCodeRule";
 import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, maySettle, reopenRun, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
+import { composeQueueWire } from "../components/queueWire";
+import { readModelPref, readThinkingPref } from "../components/modelPref";
+import { kickQueue, pump, registerQueueSender } from "../components/queuePump";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
 import { toolIcon, skillIcon } from "./toolIcons";
@@ -36,6 +39,7 @@ import apixBluePng from "../assets/apix-blue.png";
 import type { RailTurn } from "../components/SessionRail";
 import { SessionDial } from "../components/SessionDial";
 import { QueueStrip } from "../components/QueueStrip";
+import { moveQueueItem } from "../components/queueOrder";
 
 let keyCounter = 0;
 const nextKey = () => ++keyCounter;
@@ -52,24 +56,10 @@ type LiveRun = {
 // restores on mount and persists on unmount/session-change.
 const sessionDrafts = new Map<string, string>();
 
+// model/thinking preferences are shared with the background queue pump —
+// a runtime spawned outside the composer must inherit the same model
 const MODEL_STORAGE_KEY = "apix.model";
 const THINKING_STORAGE_KEY = "apix.thinking";
-
-function readModelPref(): string {
-  try {
-    return localStorage.getItem(MODEL_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function readThinkingPref(): string {
-  try {
-    return localStorage.getItem(THINKING_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 interface PoolEntry {
   /** full reference `provider/model-id` — what pi resolves */
@@ -761,6 +751,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             // composer into stop with no event left to settle it
             if (!cancelled && live && (live.isStreaming === true || live.isCompacting === true)) beginRun();
           }
+          // A queue can be stranded here from an earlier foreign turn end (the
+          // old page-bound drain) or from a failed send. Coming back to the
+          // session is the operator's signal that it should go out now.
+          if (!cancelled) void kickQueue(sessionId);
         } catch {
           /* read-only degrade */
         }
@@ -909,7 +903,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         return marker ? [...finalized, marker] : finalized;
       });
       void rescanSessions();
-      if (last && !isAbort && !failed) drainQueueRef.current();
+      // release the head of the queue through the pump — the single owner of the
+      // pop. this page runs it only after the timeline has settled this turn, so
+      // the release (echo + fresh run) can never race the settle; sessions that
+      // are not on screen are released by the pump's own boundary probe.
+      if (last && !isAbort && !failed) void pump(sessionId);
     };
     // Settlement is a CLAIM about the future ("nothing more is coming"), so it
     // needs proof, never a countdown. Evidence available between events:
@@ -1201,20 +1199,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   };
   // dispatchNow — the wire path for exactly one message: optimistic echo,
   // working latch, retry-clad prompt. Shared by the composer send and the
-  // queue auto-drain; both mean "this text goes NOW".
+  // queue release; both mean "this text goes NOW".
   // wire/display split for paste transcription: the wire carries the full
   // composed truth (draft + transcribed content), the echo stays compact —
   // draft text + annotation lines, same family as the [N 张图片] note.
-  const INLINE_CAP = 100 * 1024;
-  const composeWire = (text: string, pastes: PasteChipData[]): string => {
-    if (pastes.length === 0) return text;
-    const parts = [text];
-    for (const p of pastes) {
-      if (p.bytes <= INLINE_CAP) parts.push(p.content);
-      else parts.push(`[用户粘贴的长文本已存为文件：${p.path} — 请先用 read 工具读取完整内容再回应]`);
-    }
-    return parts.filter(Boolean).join("\n");
-  };
+  const composeWire = (text: string, pastes: PasteChipData[]): string => composeQueueWire(text, pastes);
   const pasteNoteLines = (pastes: PasteChipData[]): string =>
     pastes.map((p) => `[📄 粘贴文本 · ${p.chars.toLocaleString()} 字]`).join("\n");
 
@@ -1339,24 +1328,24 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     void dispatchNow(wire, outgoing, text, atts);
   };
 
-  // queue auto-drain: a CLEAN turn end releases the head of the queue through
-  // the normal send path. aborts and model errors deliberately do NOT drain —
-  // after either, whatever was queued no longer means what it meant when
-  // written; the strip stays put until the user's next deliberate action.
-  // the ref indirection follows this file's event-closure discipline: the
-  // listener registered once per session reads only refs, never stale state.
-  const queueMirrorRef = useRef(queue);
-  queueMirrorRef.current = queue;
-  const drainQueueRef = useRef<() => void>(() => {});
-  drainQueueRef.current = () => {
-    const q = queueMirrorRef.current;
-    if (q.length === 0) return;
-    const [head, ...rest] = q;
-    setQueue(rest);
-    const pastes = (head.pastes ?? []) as PasteChipData[];
-    const wire = composeWire(head.text, pastes);
-    void dispatchNow(wire, head.images, head.text, buildAttachments(head.images, pastes));
+  // queue release: the mid-turn queue drains through the module-level pump, not
+  // from this page's settle handler — a turn that ends while another session is
+  // open still has to release its queue, and only a listener that outlives the
+  // page can do that. this page only CLAIMS releases for the session it shows,
+  // so the operator sees the optimistic echo and the working latch; anything
+  // else is sent by the pump directly. aborts and model errors still do not
+  // drain — after either, the queued words no longer mean what they meant.
+  // the ref indirection follows this file's event-closure discipline.
+  const queueSenderRef = useRef<(item: QueuedMessage) => void>(() => {});
+  queueSenderRef.current = (item) => {
+    const pastes = (item.pastes ?? []) as PasteChipData[];
+    const wire = composeWire(item.text, pastes);
+    void dispatchNow(wire, item.images, item.text, buildAttachments(item.images, pastes));
   };
+  useEffect(() => {
+    if (!sessionId) return;
+    return registerQueueSender(sessionId, (item) => queueSenderRef.current(item));
+  }, [sessionId]);
 
   // direct insert — pi steer(): delivered after the current tool execution,
   // before the next LLM call. the host degrades atomically to a plain prompt
@@ -1392,6 +1381,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
 
   const queueRemove = (item: QueuedMessage) => {
     setQueue((prev) => prev.filter((q) => q.id !== item.id));
+  };
+
+  // send order is the operator's to choose: the head goes out first
+  const queueReorder = (from: number, to: number) => {
+    setQueue((prev) => moveQueueItem(prev, from, to));
   };
 
   // ---- bubble mutations: revert / fork / delete (v1 action bar parity) ----
@@ -2353,7 +2347,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           {/* the poker hand rides the card's own top-left — tight against the
               input in every mode. the picker strip can't hit-block it anymore:
               that container is hit-transparent now, only its real controls click */}
-          <QueueStrip items={queue} working={working} onInsert={(item) => void queueInsert(item)} onEdit={queueEdit} onRemove={queueRemove} />
+          <QueueStrip items={queue} working={working} onInsert={(item) => void queueInsert(item)} onEdit={queueEdit} onRemove={queueRemove} onReorder={queueReorder} />
           <ComposerImageDeck images={images} onRemove={(id) => setImages((prev) => prev.filter((img) => img.id !== id))} />
           <PasteChips
             chips={pasteChips}

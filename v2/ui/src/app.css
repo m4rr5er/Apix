@@ -9072,6 +9072,59 @@ html[data-theme="light"] .md-code {
   gap: 8px;
   height: 28px;
 }
+
+/* drag grip — the queue's order IS the send order, so reordering is an edit the
+   operator performs directly on the strip. The grip is the only draggable
+   surface: the row itself must keep its click-to-expand and text selection. */
+.queue-grip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 20px;
+  margin-left: -4px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--fg-30);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.queue-grip svg {
+  fill: currentColor;
+}
+.queue-item:hover .queue-grip,
+.queue-grip:focus-visible {
+  opacity: 1;
+}
+.queue-grip:hover {
+  color: var(--fg-100);
+}
+.queue-grip:active {
+  cursor: grabbing;
+}
+/* the dragged row rides above its neighbours while the list reorders under it */
+.queue-item.is-dragging {
+  position: relative;
+  z-index: 1;
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--fg-100) 4%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.queue-item.is-dragging .queue-grip {
+  opacity: 1;
+  color: var(--fg-100);
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-grip {
+    transition: none;
+  }
+}
 .queue-item-main {
   flex: 1;
   min-width: 0;
