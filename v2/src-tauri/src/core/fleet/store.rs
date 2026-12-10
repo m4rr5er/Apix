@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS subtasks (
 	status TEXT NOT NULL,
 	session_id TEXT,
 	session_file TEXT,
+	dispatch_id TEXT,
 	base_sha TEXT,
 	result_summary TEXT,
 	retry_count INTEGER NOT NULL DEFAULT 0,
@@ -240,11 +241,30 @@ impl FleetStore {
         if !self.has_column("subtasks", "timeout_minutes")? {
             self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN timeout_minutes INTEGER").map_err(|e| e.to_string())?;
         }
+        self.conn()
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS decisions (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    subtask_id TEXT,
+                    kind TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    detail TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    answer TEXT,
+                    created_at INTEGER NOT NULL,
+                    resolved_at INTEGER
+                )",
+            )
+            .map_err(|e| e.to_string())?;
         if !self.has_column("tasks", "archived")? {
             self.conn().execute_batch("ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
         }
         if !self.has_column("teams", "model_chain")? {
             self.conn().execute_batch("ALTER TABLE teams ADD COLUMN model_chain TEXT").map_err(|e| e.to_string())?;
+        }
+        if !self.has_column("subtasks", "dispatch_id")? {
+            self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN dispatch_id TEXT").map_err(|e| e.to_string())?;
         }
         if !self.has_column("subtasks", "session_file")? {
             self.conn().execute_batch("ALTER TABLE subtasks ADD COLUMN session_file TEXT").map_err(|e| e.to_string())?;
@@ -382,8 +402,8 @@ impl FleetStore {
         let status = serde_json::to_string(&st.status).map_err(|e| e.to_string())?.trim_matches('"').to_string();
         self.conn()
             .execute(
-                "INSERT INTO subtasks (id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+                "INSERT INTO subtasks (id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha, dispatch_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)",
                 params![
                     st.id,
                     st.task_id,
@@ -410,6 +430,7 @@ impl FleetStore {
                     st.updated_at as i64,
                     st.session_file,
                     st.base_sha,
+                    st.dispatch_id,
                 ],
             )
             .map_err(|e| format!("insert subtask failed: {e}"))?;
@@ -445,11 +466,12 @@ impl FleetStore {
             updated_at: row.get::<_, i64>(22)? as u64,
             session_file: row.get::<_, Option<String>>(23)?,
             base_sha: row.get::<_, Option<String>>(24)?,
+            dispatch_id: row.get::<_, Option<String>>(25)?,
         })
     }
 
     const SUBTASK_COLS: &'static str =
-        "id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha";
+        "id, task_id, node_id, seq, kind, role, agent_entity_id, title, brief, deps, expected_artifacts, check_command, model_chain, timeout_minutes, started_at, status, session_id, result_summary, retry_count, rework_count, failover_count, created_at, updated_at, session_file, base_sha, dispatch_id";
 
     pub fn list_subtasks(&self, task_id: &str) -> Result<Vec<FleetSubtask>, String> {
         let sql = format!("SELECT {} FROM subtasks WHERE task_id = ?1 ORDER BY seq", Self::SUBTASK_COLS);
@@ -676,6 +698,79 @@ impl FleetStore {
             Ok((i, o)) => Ok((i as u64, o as u64)),
             Err(e) => Err(format!("budget totals failed: {e}")),
         }
+    }
+
+    // ---- decision gates (Orca doctrine: a question that blocks until answered) ----
+
+    pub fn insert_decision(&self, task_id: &str, subtask_id: Option<&str>, kind: &str, question: &str, detail: Option<&str>) -> Result<String, String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn()
+            .execute(
+                "INSERT INTO decisions (id, task_id, subtask_id, kind, question, detail, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7)",
+                params![id, task_id, subtask_id, kind, question, detail, now_ms() as i64],
+            )
+            .map_err(|e| format!("insert decision failed: {e}"))?;
+        Ok(id)
+    }
+
+    pub fn list_decisions(&self, task_id: &str) -> Result<Vec<serde_json::Value>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT id, task_id, subtask_id, kind, question, detail, status, answer, created_at, resolved_at FROM decisions WHERE task_id = ?1 ORDER BY created_at")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![task_id], |row| {
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "taskId": row.get::<_, String>(1)?,
+                    "subtaskId": row.get::<_, Option<String>>(2)?,
+                    "kind": row.get::<_, String>(3)?,
+                    "question": row.get::<_, String>(4)?,
+                    "detail": row.get::<_, Option<String>>(5)?,
+                    "status": row.get::<_, String>(6)?,
+                    "answer": row.get::<_, Option<String>>(7)?,
+                    "createdAt": row.get::<_, i64>(8)? as u64,
+                    "resolvedAt": row.get::<_, Option<i64>>(9)?.map(|v| v as u64),
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn resolve_decision(&self, id: &str, answer: &str) -> Result<Option<String>, String> {
+        let kind: Option<String> = self
+            .conn()
+            .query_row("SELECT kind FROM decisions WHERE id = ?1 AND status = 'pending'", params![id], |row| row.get(0))
+            .ok();
+        self.conn()
+            .execute(
+                "UPDATE decisions SET status = 'resolved', answer = ?2, resolved_at = ?3 WHERE id = ?1",
+                params![id, answer, now_ms() as i64],
+            )
+            .map_err(|e| format!("resolve decision failed: {e}"))?;
+        Ok(kind)
+    }
+
+    /// (kind, detail) for one decision — the answer path needs the ask id.
+    pub fn decision_detail(&self, id: &str) -> Result<Option<(String, Option<String>)>, String> {
+        let row = self.conn().query_row(
+            "SELECT kind, detail FROM decisions WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        );
+        match row {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn pending_decision_count(&self) -> Result<u32, String> {
+        let n: i64 = self
+            .conn()
+            .query_row("SELECT COUNT(*) FROM decisions WHERE status = 'pending'", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(n as u32)
     }
 
     // ---- failures & lessons (self-learning substrate) ----
@@ -1088,6 +1183,7 @@ impl FleetStore {
                 status: if n.deps.is_empty() { FleetSubtaskStatus::Queued } else { FleetSubtaskStatus::Blocked },
                 session_id: None,
                 session_file: None,
+                dispatch_id: None,
                 base_sha: None,
                 result_summary: None,
                 retry_count: 0,
@@ -1120,7 +1216,7 @@ impl FleetStore {
         let status = serde_json::to_string(&st.status).map_err(|e| e.to_string())?.trim_matches('"').to_string();
         self.conn()
             .execute(
-                "UPDATE subtasks SET task_id=?2, node_id=?3, seq=?4, kind=?5, role=?6, agent_entity_id=?7, title=?8, brief=?9, deps=?10, expected_artifacts=?11, check_command=?12, model_chain=?13, timeout_minutes=?14, started_at=?15, status=?16, session_id=?17, result_summary=?18, retry_count=?19, rework_count=?20, failover_count=?21, updated_at=?22, session_file=?23, base_sha=?24 WHERE id=?1",
+                "UPDATE subtasks SET task_id=?2, node_id=?3, seq=?4, kind=?5, role=?6, agent_entity_id=?7, title=?8, brief=?9, deps=?10, expected_artifacts=?11, check_command=?12, model_chain=?13, timeout_minutes=?14, started_at=?15, status=?16, session_id=?17, result_summary=?18, retry_count=?19, rework_count=?20, failover_count=?21, updated_at=?22, session_file=?23, base_sha=?24, dispatch_id=?25 WHERE id=?1",
                 params![
                     st.id,
                     st.task_id,
@@ -1146,6 +1242,7 @@ impl FleetStore {
                     now_ms() as i64,
                     st.session_file,
                     st.base_sha,
+                    st.dispatch_id,
                 ],
             )
             .map_err(|e| format!("update subtask failed: {e}"))?;
@@ -1341,6 +1438,7 @@ mod tests {
             status: FleetSubtaskStatus::Queued,
             session_id: None,
             session_file: None,
+            dispatch_id: None,
             base_sha: None,
             result_summary: None,
             retry_count: 0,

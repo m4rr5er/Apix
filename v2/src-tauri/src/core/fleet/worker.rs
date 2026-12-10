@@ -304,6 +304,7 @@ mod tests {
                 status: FleetSubtaskStatus::Running,
                 session_id: None,
                 session_file: None,
+                dispatch_id: None,
                 base_sha: None,
                 result_summary: None,
                 retry_count: 0,

@@ -261,6 +261,9 @@ pub struct FleetSubtask {
     pub session_id: Option<String>,
     /// pi session transcript on disk (spawn returns it) — the door to "watch this worker".
     pub session_file: Option<String>,
+    /// One attempt of this node. Completion authority is scoped to it: a settle
+    /// from an older dispatch can never close the current one (Orca doctrine).
+    pub dispatch_id: Option<String>,
     /// Workspace HEAD at spawn: the baseline a node's own diff is measured against.
     pub base_sha: Option<String>,
     /// Last time entering running (F2 duration observability): duration = updated_at - started_at.

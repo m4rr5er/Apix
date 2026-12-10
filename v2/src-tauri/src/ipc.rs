@@ -953,6 +953,39 @@ pub async fn fleet_set_node_model(
     serde_json::to_value(&task.plan).map_err(|e| e.to_string())
 }
 
+/// Decision gates for a task (Orca doctrine: a question blocks until answered).
+#[tauri::command]
+pub async fn fleet_list_decisions(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
+    let rows = state.fleet.store.list_decisions(&task_id)?;
+    Ok(json!(rows))
+}
+
+/// Answer a decision. Security decisions forward allow/deny to the waiting host ask.
+#[tauri::command]
+pub async fn fleet_answer_decision(state: State<'_, Arc<AppState>>, decision_id: String, answer: String) -> Result<(), String> {
+    let detail = state.fleet.store.decision_detail(&decision_id)?;
+    let _ = state.fleet.store.resolve_decision(&decision_id, &answer)?;
+    if let Some((kind, detail)) = detail {
+        if kind == "security" {
+            if let (Some(host), Some(detail)) = (&state.pihost, detail) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&detail) {
+                    if let Some(ask_id) = parsed.get("askId").and_then(|v| v.as_str()) {
+                        let allow = answer.trim().to_lowercase().starts_with("allow") || answer.trim() == "允许";
+                        let _ = host.security_answer(ask_id, allow).await;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pending decision count across tasks — the sidebar "needs you" badge.
+#[tauri::command]
+pub async fn fleet_pending_decisions(state: State<'_, Arc<AppState>>) -> Result<u32, String> {
+    state.fleet.store.pending_decision_count()
+}
+
 /// Paged event feed: newest page, or everything after `after_id`.
 #[tauri::command]
 pub async fn fleet_list_events_paged(state: State<'_, Arc<AppState>>, task_id: String, after_id: Option<i64>, limit: Option<usize>) -> Result<Value, String> {
@@ -1572,6 +1605,15 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                         if auto_deny {
                             if let Some(host) = &state_bridge.pihost {
                                 let _ = host.security_answer(&ask_id, false).await;
+                                // Orca doctrine: a deny carries a reason so the worker can
+                                // find another way instead of stalling or retrying blindly.
+                                let _ = host
+                                    .steer(
+                                        &session_id,
+                                        "该动作被安全策略拒绝（无人值守模式）。请换一种不需要它的做法继续完成任务；如果必须使用，请在最终总结里说明原因。",
+                                        vec![],
+                                    )
+                                    .await;
                             }
                             if let Ok(Some(task_id)) = state_bridge.fleet.store.task_id_for_session(&session_id) {
                                 let _ = state_bridge.fleet.store.append_event(
@@ -1597,10 +1639,22 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                                 let _ = writeln!(f, "[bridge] SECURITY-ASK tool={} sid={}", tool, session_id);
                             }
                         }
+                        // Decision gate (Orca doctrine): the ask blocks until a human
+                        // answers, and the answer path forwards allow/deny to the host.
+                        if let Ok(Some(task_id)) = state_bridge.fleet.store.task_id_for_session(&session_id) {
+                            let _ = state_bridge.fleet.store.insert_decision(
+                                &task_id,
+                                None,
+                                "security",
+                                "工人请求执行高危动作，等待你的决定",
+                                Some(&json!({ "askId": ask_id, "tool": tool, "detail": detail, "level": level }).to_string()),
+                            );
+                        }
                         let _ = app_clone.emit(
                             "pihost://security-ask",
                             json!({"sessionId": session_id, "askId": ask_id, "tool": tool, "detail": detail, "level": level}),
                         );
+                        let _ = app_clone.emit("fleet://changed", ());
                     }
                     Ok(PiHostEvent::SecurityAskExpired { session_id, ask_id }) => {
                         let _ = app_clone.emit("pihost://security-ask-expired", json!({"sessionId": session_id, "askId": ask_id}));

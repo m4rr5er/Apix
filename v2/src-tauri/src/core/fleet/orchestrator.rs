@@ -285,6 +285,7 @@ impl<'a> FleetOrchestrator<'a> {
         if matches!(task.status, FleetTaskStatus::Dispatch | FleetTaskStatus::Monitor) {
             if let Some(reason) = self.budget_exceeded(&task)? {
                 self.store.append_event(task_id, FleetEventType::BudgetWarning, &serde_json::json!({ "reason": reason }))?;
+                let _ = self.store.insert_decision(task_id, None, "budget", "预算超限，任务已暂停", Some(&reason));
                 let mut paused = task.clone();
                 paused.status = FleetTaskStatus::Paused;
                 paused.reject_reason = Some(reason);
@@ -355,6 +356,8 @@ impl<'a> FleetOrchestrator<'a> {
             let mut started = st.clone();
             started.status = FleetSubtaskStatus::Running;
             started.started_at = Some(now_ms());
+            // One dispatch per attempt: completion authority is scoped to it.
+            started.dispatch_id = Some(uuid::Uuid::new_v4().to_string());
             self.store.update_subtask(&started)?;
             self.store.acquire_lease(&st.id, LEASE_TTL_MS)?;
             let upstream = self.upstream_artifacts_for(&task.id, &st)?;
@@ -371,8 +374,24 @@ impl<'a> FleetOrchestrator<'a> {
                 Some(dir) => super::workspace::FleetWorkspace::head_sha(std::path::Path::new(dir)).await.ok(),
                 None => None,
             };
+            let dispatch_id = started.dispatch_id.clone();
+            let chain_label = started
+                .model_chain
+                .as_ref()
+                .and_then(|c| c.first())
+                .map(|m| format!("{}/{}", m.provider, m.model_id))
+                .unwrap_or_default();
             match self.effects.spawn_worker(ctx).await {
                 Ok(Some(spawned)) => {
+                    let _ = self.store.append_event(
+                        &task.id,
+                        FleetEventType::WorkerSpawned,
+                        &serde_json::json!({
+                            "subtaskId": st.id,
+                            "dispatchId": dispatch_id,
+                            "model": chain_label,
+                        }),
+                    );
                     let mut with_session = started.clone();
                     with_session.session_id = Some(spawned.session_id);
                     with_session.session_file = spawned.session_file;

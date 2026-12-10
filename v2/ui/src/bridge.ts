@@ -111,6 +111,19 @@ export interface FleetModelRef {
   thinkingLevel?: string;
 }
 
+export interface FleetDecision {
+  id: string;
+  taskId: string;
+  subtaskId?: string | null;
+  kind: string;
+  question: string;
+  detail?: string | null;
+  status: "pending" | "resolved";
+  answer?: string | null;
+  createdAt: number;
+  resolvedAt?: number | null;
+}
+
 export interface FleetArtifact {
   id?: string;
   taskId?: string;
@@ -433,6 +446,9 @@ sessionsReadHistory: (path: string, max?: number) =>
   fleetListArtifacts: (taskId: string) => invoke<FleetArtifact[]>("fleet_list_artifacts", { taskId }),
   fleetSetNodeModel: (taskId: string, nodeId: string, model: string | null) =>
     invoke<unknown>("fleet_set_node_model", { taskId, nodeId, model }),
+  fleetListDecisions: (taskId: string) => invoke<FleetDecision[]>("fleet_list_decisions", { taskId }),
+  fleetAnswerDecision: (decisionId: string, answer: string) => invoke<void>("fleet_answer_decision", { decisionId, answer }),
+  fleetPendingDecisions: () => invoke<number>("fleet_pending_decisions"),
   fleetEventsPaged: (taskId: string, afterId?: number, limit?: number) =>
     invoke<FleetEvent[]>("fleet_list_events_paged", { taskId, afterId: afterId ?? null, limit: limit ?? 600 }),
   fleetArchiveTask: async (taskId: string, archived: boolean) => {

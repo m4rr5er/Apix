@@ -167,16 +167,16 @@ impl WorkerSurface for PihostWorkerSurface {
         // resolved chain (stamped by the service from the operator config) is an
         // ordered preference list, and a provider that refuses the session is a
         // failover trigger — the node keeps working instead of wedging.
-        let mut chain: Vec<(String, String)> = ctx
+        let mut chain: Vec<(String, String, Option<String>)> = ctx
             .subtask
             .model_chain
             .clone()
             .unwrap_or_default()
             .into_iter()
-            .map(|m| (m.provider, m.model_id))
+            .map(|m| (m.provider, m.model_id, m.thinking_level))
             .collect();
         if chain.is_empty() {
-            chain.push(("qoder".to_string(), "DeepSeek-Flash".to_string()));
+            chain.push(("qoder".to_string(), "DeepSeek-Flash".to_string(), None));
         }
         // Security level: an explicitly strict agent profile wins, otherwise the
         // operator's fleet level (default `fleet-worker`: workspace-only writes,
@@ -194,7 +194,7 @@ impl WorkerSurface for PihostWorkerSurface {
         let mut session_id = String::new();
         let mut session_file: Option<String> = None;
         let mut last_err = String::new();
-        for (index, (provider, model_id)) in chain.iter().enumerate() {
+        for (index, (provider, model_id, thinking_level)) in chain.iter().enumerate() {
             // fresh id per attempt: a half-spawned session must never collide with the retry
             let candidate_id = format!("fw-{}", uuid::Uuid::new_v4());
             let model = format!("{provider}/{model_id}");
@@ -203,7 +203,16 @@ impl WorkerSurface for PihostWorkerSurface {
             }
             match self
                 .host
-                .spawn_session_full(&candidate_id, &workspace, None, Some(agent_message), Some(model.as_str()), None, None, true)
+                .spawn_session_full(
+                    &candidate_id,
+                    &workspace,
+                    None,
+                    Some(agent_message),
+                    Some(model.as_str()),
+                    None,
+                    thinking_level.as_deref(),
+                    true,
+                )
                 .await
             {
                 Ok(response) => {
@@ -218,7 +227,7 @@ impl WorkerSurface for PihostWorkerSurface {
                     eprintln!("[fleet] worker spawn on {model} failed: {err}");
                     let _ = super::policy::clear_session_level(&self.user_data_dir, &candidate_id);
                     last_err = err;
-                    if let Some((next_provider, next_model)) = chain.get(index + 1) {
+                    if let Some((next_provider, next_model, _)) = chain.get(index + 1) {
                         eprintln!("[fleet] model failover: worker {model} → {next_provider}/{next_model}");
                         let _ = self.store.append_event(
                             &ctx.task.id,

@@ -1,6 +1,6 @@
 // WarRoom — 1:1 port of the demo's war-room layout, bound to the real fleet IPC.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { bridge, onFleetChanged, type FleetArtifact, type FleetEvent, type FleetSubtask, type FleetTask } from "../bridge";
+import { bridge, onFleetChanged, type FleetArtifact, type FleetDecision, type FleetEvent, type FleetSubtask, type FleetTask } from "../bridge";
 
 const TASK_STATUS: Record<string, { label: string; color: string; bg: string }> = {
   intake: { label: "接单", color: "var(--fd-info)", bg: "var(--fd-info-soft)" },
@@ -142,6 +142,8 @@ export function WarRoom({
   const [artifacts, setArtifacts] = useState<FleetArtifact[]>([]);
   const [budget, setBudget] = useState<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number } } | null>(null);
   const [diff, setDiff] = useState<{ files: string[]; stat: string; patch: string } | null>(null);
+  const [decisions, setDecisions] = useState<FleetDecision[]>([]);
+  const [decisionAnswer, setDecisionAnswer] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [patchOpen, setPatchOpen] = useState(false);
@@ -158,13 +160,14 @@ export function WarRoom({
 
   const load = useCallback(async () => {
     try {
-      const [t, subs, evs, arts, bud, df] = await Promise.all([
+      const [t, subs, evs, arts, bud, df, decs] = await Promise.all([
         bridge.fleetGetTask(taskId),
         bridge.fleetListSubtasks(taskId),
         bridge.fleetEventsPaged(taskId, undefined, 600),
         bridge.fleetListArtifacts(taskId).catch(() => []),
         bridge.fleetBudget(taskId).catch(() => null),
         bridge.fleetWorkspaceDiff(taskId).catch(() => null),
+        bridge.fleetListDecisions(taskId).catch(() => [] as FleetDecision[]),
       ]);
       if (!t) {
         onBack();
@@ -176,6 +179,7 @@ export function WarRoom({
       setArtifacts(arts);
       setBudget(bud);
       setDiff(df);
+      setDecisions(decs);
     } catch (e) {
       onToast(String(e));
     } finally {
@@ -328,6 +332,44 @@ export function WarRoom({
 
       {/* middle */}
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        {/* decision gates — a question blocks until answered (Orca doctrine) */}
+        {decisions.filter((d) => d.status === "pending").map((d) => {
+          const label = d.kind === "budget" ? "预算" : d.kind === "security" ? "安全审批" : "需要你";
+          return (
+            <div key={d.id} className="surf-card border rounded p-4 space-y-3" style={{ borderColor: "var(--fd-warn-line)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--fd-warn)" }} />
+                  <span className="fs-14 font-semibold text-[var(--fd-fg-100)]">{d.question}</span>
+                  <span className="px-1.5 py-0.5 rounded fs-11" style={{ color: "var(--fd-warn)", backgroundColor: "var(--fd-warn-soft)" }}>{label}</span>
+                </div>
+                <span className="fs-11 font-mono-code text-[var(--fd-fg-50)]">决策门 · 阻塞中</span>
+              </div>
+              {d.detail && <div className="fs-12 font-mono-code text-[var(--fd-fg-70)] p-2 bg-[var(--fd-bg-0)] border b-subtle rounded">{d.detail}</div>}
+              <div className="flex items-center gap-2">
+                <input
+                  className="apix-input flex-1 px-3 py-1.5 fs-13"
+                  placeholder="给出决定或补充说明，任务将据此继续…"
+                  value={decisionAnswer[d.id] ?? ""}
+                  onChange={(e) => setDecisionAnswer((prev) => ({ ...prev, [d.id]: e.target.value }))}
+                />
+                <button
+                  className="btn-primary px-3.5 py-1.5 fs-13 shrink-0"
+                  disabled={busy || !(decisionAnswer[d.id] ?? "").trim()}
+                  onClick={() =>
+                    void run(async () => {
+                      await bridge.fleetAnswerDecision(d.id, (decisionAnswer[d.id] ?? "").trim());
+                      setDecisionAnswer((prev) => ({ ...prev, [d.id]: "" }));
+                    }, "已提交决定")
+                  }
+                >
+                  提交决定
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
         {/* 5.2 action bar */}
         <div className="surf-card border b-strong rounded p-4">
           {(task.status === "intake" || task.status === "clarify") && (

@@ -57,6 +57,7 @@ export function FleetPage() {
   const [defaultChain, setDefaultChain] = useState<{ provider: string; modelId: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ id: number; text: string; ok?: boolean } | null>(null);
+  const [needsYou, setNeedsYou] = useState(0);
 
   const showToast = useCallback((text: string, ok = false) => setToast({ id: Date.now(), text, ok }), []);
 
@@ -77,6 +78,7 @@ export function FleetPage() {
     try {
       const list = await bridge.fleetListTasks(projectId);
       setTasks([...list].sort((a, b) => b.updatedAt - a.updatedAt));
+      bridge.fleetPendingDecisions().then(setNeedsYou).catch(() => setNeedsYou(0));
       setError(null);
     } catch (e) {
       setError(String(e));
@@ -173,6 +175,11 @@ export function FleetPage() {
               <span className="fs-12 text-[var(--fd-fg-50)] px-2 py-0.5 surf-card border b-subtle rounded">主控调度与 DAG 执行监控</span>
             </div>
             <div className="flex items-center gap-3">
+              {needsYou > 0 && (
+                <span className="fs-11 px-2 py-0.5 rounded border" style={{ color: "var(--fd-warn)", borderColor: "var(--fd-warn-line)", backgroundColor: "var(--fd-warn-soft)" }}>
+                  {needsYou} 条需要你
+                </span>
+              )}
               <span className="fs-12 text-[var(--fd-fg-50)]">{tasks.length} 个任务</span>
               <button className="btn-primary px-3 py-1.5 fs-13 flex items-center gap-1.5" onClick={() => setCreating((v) => !v)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
