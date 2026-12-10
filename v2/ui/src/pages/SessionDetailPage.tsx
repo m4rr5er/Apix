@@ -27,7 +27,7 @@ import { MarkdownCodeBlock } from "../components/MarkdownCodeBlock";
 import { codeLanguageFromClass, isCopyableTextBlock } from "../components/markdownCodeRule";
 import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, maySettle, reopenRun, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
 import { composeQueueWire } from "../components/queueWire";
-import { readModelPref, readThinkingPref } from "../components/modelPref";
+import { MODEL_STORAGE_KEY, THINKING_STORAGE_KEY, readModelPref, readThinkingPref } from "../components/modelPref";
 import { kickQueue, pump, registerQueueSender } from "../components/queuePump";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
@@ -60,10 +60,9 @@ type LiveRun = {
 // session id; restored on entry, stashed on departure.
 const sessionDrafts = new Map<string, ComposerStash<DeckImage, PasteChipData>>();
 
-// model/thinking preferences are shared with the background queue pump —
-// a runtime spawned outside the composer must inherit the same model
-const MODEL_STORAGE_KEY = "apix.model";
-const THINKING_STORAGE_KEY = "apix.thinking";
+// model/thinking preferences live in components/modelPref.ts — one copy of the
+// storage keys, shared with the background queue pump (a runtime spawned outside
+// the composer must inherit the same model)
 
 interface PoolEntry {
   /** full reference `provider/model-id` — what pi resolves */
@@ -741,6 +740,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             try {
               await bridge.piRekeySession(sessionId, piId);
               rekeySessionAgentBinding(sessionId, piId);
+              // The composer is keyed by session id, and adoption CHANGES the
+              // id: without carrying the stash the operator loses whatever they
+              // typed while pi was booting (the restore is unconditional now, so
+              // the new id starts empty). Same discipline as retargetWorkspace.
+              const carried = makeComposerStash(draftRef.current, imagesRef.current, pastesRef.current);
+              if (carried) sessionDrafts.set(piId, carried);
               if (!cancelled) patchOpenSession({ id: piId, path: piFile || sessionPath || "" });
               return;
             } catch {

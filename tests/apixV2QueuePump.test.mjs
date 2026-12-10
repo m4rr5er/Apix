@@ -101,6 +101,13 @@ test("the drain has exactly one owner: the pump, not the page's settle handler",
 	assert.match(page, /kickQueue\(sessionId\)/, "returning to a session must release a stranded queue");
 	const pumpSource = readFileSync(new URL("../v2/ui/src/components/queuePump.ts", import.meta.url), "utf8");
 	assert.match(pumpSource, /if \(senders\.has\(sessionId\)\) return;/, "the pump must not race the page it serves");
+	// self-review hardening: no queue → no runtime probe (every session, fleet
+	// workers included, hits agent_settled) …
+	assert.match(pumpSource, /messageQueueFamily\(sessionId\)\)\.length === 0\) return;/);
+	// … and the pop removes the released item by identity, so a reorder or delete
+	// that lands while the send is in flight is never undone by a stale slice
+	assert.match(pumpSource, /prev\.filter\(\(item\) => item\.id !== head\.id\)/);
+	assert.ok(!/store\.set\(queueAtom, rest\)/.test(pumpSource), "a snapshot write-back would drop concurrent reorders");
 	const app = readFileSync(new URL("../v2/ui/src/App.tsx", import.meta.url), "utf8");
 	assert.match(app, /startQueuePump\(\)/, "the pump must live at app scope, above any session page");
 	const strip = readFileSync(new URL("../v2/ui/src/components/QueueStrip.tsx", import.meta.url), "utf8");

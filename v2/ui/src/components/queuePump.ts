@@ -73,6 +73,10 @@ function armProbe(sessionId: string, delay: number): void {
 async function probe(sessionId: string, seqAtArm: number): Promise<void> {
 	// anything arrived after arming: the run is alive, that event re-arms
 	if (trackOf(sessionId).seq !== seqAtArm) return;
+	// nothing queued → nothing to verify. every session (fleet workers included)
+	// hits agent_settled, and an unconditional probe would spend one RPC per
+	// turn plus a recheck loop whenever a runtime looks busy for minutes.
+	if (getDefaultStore().get(messageQueueFamily(sessionId)).length === 0) return;
 	const state = await bridge.piGetState(sessionId).catch(() => null);
 	// re-read: reduceQueueTurn replaces the state object on every event, so a
 	// captured reference would keep reporting the pre-probe sequence forever
@@ -104,15 +108,19 @@ export async function pump(sessionId: string): Promise<void> {
 		const queueAtom = messageQueueFamily(sessionId);
 		const items = store.get(queueAtom);
 		if (items.length === 0) return;
-		const [head, ...rest] = items;
+		const head = items[0];
+		// remove by IDENTITY, not by writing back a snapshot: the operator may
+		// reorder or delete while the send is in flight, and a stale slice write
+		// would silently undo that edit
+		const pop = () => store.set(queueAtom, (prev) => prev.filter((item) => item.id !== head.id));
 		const sender = senders.get(sessionId);
 		let released = false;
 		if (sender) {
-			store.set(queueAtom, rest);
+			pop();
 			sender(head);
 			released = true;
 		} else if (await sendDirect(sessionId, head)) {
-			store.set(queueAtom, rest);
+			pop();
 			released = true;
 		}
 		if (released) {

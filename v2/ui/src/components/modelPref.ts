@@ -3,8 +3,8 @@
 // respawn) inherits the same model instead of letting pi resolve its own
 // default. Shared: the page and the queue pump must not disagree here.
 
-const MODEL_STORAGE_KEY = "apix.model";
-const THINKING_STORAGE_KEY = "apix.thinking";
+export const MODEL_STORAGE_KEY = "apix.model";
+export const THINKING_STORAGE_KEY = "apix.thinking";
 
 export function readModelPref(): string {
 	try {
