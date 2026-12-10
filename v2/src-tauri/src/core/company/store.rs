@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE INDEX IF NOT EXISTS idx_turns_room ON turns(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_turns_chain ON turns(chain_id);
 
+CREATE TABLE IF NOT EXISTS memory_index (
+	agent_id TEXT PRIMARY KEY,
+	facts INTEGER NOT NULL DEFAULT 0,
+	topics INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS memory_pending (
 	id TEXT PRIMARY KEY,
 	employee_id TEXT NOT NULL,
@@ -905,6 +912,17 @@ mod tests {
         assert_eq!(s.list_pending("e1").unwrap().len(), 1);
         s.set_pending_status("p1", "accepted").unwrap();
         assert!(s.list_pending("e1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn memory_index_roundtrip() {
+        let s = CompanyStore::open_memory().unwrap();
+        // 表必须存在（曾经只在文档里有，运行时 counts 恒为空）
+        s.set_memory_index("e1", 42, 3).unwrap();
+        let counts = s.memory_counts().unwrap();
+        assert_eq!(counts, vec![("e1".to_string(), 42u32)]);
+        s.set_memory_index("e1", 43, 3).unwrap();
+        assert_eq!(s.memory_counts().unwrap()[0].1, 43);
     }
 
     #[test]

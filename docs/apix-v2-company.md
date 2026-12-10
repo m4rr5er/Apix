@@ -752,7 +752,8 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 | **首包体积** | `index.js` **1725 KB**（所有页面 + 会话详情 + streamdown/shiki 全静态引入） | **401 KB（-77%）** | 所有页面改 `React.lazy` + `Suspense`，路由表抽成 `RoutePage`；进哪页拉哪页 |
 | **头像引擎抢主线程** | 侧栏房间头像一渲染就拉 2 MB dicebear 脚本（每次开机） | idle 后加载（`requestIdleCallback`，1.5s 兜底），期间显示首字母 | `loadAvatarEngine()` 前置 `whenIdle()` |
 
-实测（CDP，同一台机器）：侧栏首屏 **207 ms**；数字员工页 **445 ms**（含按需 chunk）；房间页 **420 ms**。
+实测（CDP，同一台机器，冷启动 + 首次进页）：侧栏首屏 **191–207 ms**；数字员工页 **177–445 ms**
+（首次含按需 chunk，热则 177 ms）；房间页 **380–420 ms**。记忆列数字正确（1 / 0 / …）。
 
 ### 20.2 后端
 
@@ -760,7 +761,7 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 |---|---|---|
 | **store N+1** | `list_employees` / `list_rooms` / `list_turns_by_room` / `list_chain` / `running_turns` 都是「查出 id 再逐条 get」 | 单条 SQL + 行映射（`map_employee` / `map_room` / `map_turn` + 列常量），`get_*` 复用同一映射 |
 | **pump 的 O(n²)** | 每次迭代打 2 遍「房间全部回合」并逐条 get → 排队越多越慢 | 一次查询 + 内存算额度/出队；全局运行数走 `COUNT` |
-| **记忆计数** | 公司页为每位员工单独 `memory()`：7 人 = 7 IPC + 7 次读盘，且**每次数据变更重来一遍** | 新增 `company_memory_counts`：1 次 IPC 读 `memory_index`（该表此前是死表 A4，现在真正在用），写/删/采纳时维护索引，启动补齐 |
+| **记忆计数** | 公司页为每位员工单独 `memory()`：7 人 = 7 IPC + 7 次读盘，且**每次数据变更重来一遍**。做这项优化时还发现：`memory_index` 表**此前只写在文档里、没进 Rust SCHEMA** —— 计数接口会静默失败、列表恒显示 0 | 新增 `company_memory_counts`：1 次 IPC 读 `memory_index`；补齐建表（`IF NOT EXISTS`，老库开机会自动补）、写/删/采纳维护索引、启动 `backfill_memory_index()` 补齐历史行；补一条 `memory_index_roundtrip` 单测防止再漏 |
 | **会话头扫描** | `scan_head` 无字节上限，遇到超长单行（贴图/粘贴）会把整行读进内存；本机有 94 MB 的会话文件，303 个会话扫一遍可能瞬时几百 MB | 读头上限 **64 KB**（`BufReader::take`） |
 | **公司会话常驻** | 每个「房间 × 员工」一个 pi 进程，永不回收（B12） | 空闲 **30 分钟**回收，每 5 分钟扫一次；正在跑的会话跳过 |
 
