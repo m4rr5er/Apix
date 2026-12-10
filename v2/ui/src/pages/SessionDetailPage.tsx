@@ -40,6 +40,7 @@ import type { RailTurn } from "../components/SessionRail";
 import { SessionDial } from "../components/SessionDial";
 import { QueueStrip } from "../components/QueueStrip";
 import { moveQueueItem } from "../components/queueOrder";
+import { composerFor, makeComposerStash, type ComposerStash } from "../components/composerStash";
 
 let keyCounter = 0;
 const nextKey = () => ++keyCounter;
@@ -51,10 +52,13 @@ type LiveRun = {
   lastAssistant?: Record<string, unknown>;
 };
 
-// Per-session composer drafts — switching tabs must not destroy half-written
-// thoughts (v1 law). Module-level map keyed by session id; the component
-// restores on mount and persists on unmount/session-change.
-const sessionDrafts = new Map<string, string>();
+// Per-session composer state — switching tabs must not destroy half-written
+// thoughts (v1 law), and must never show them in ANOTHER session's box. The
+// composer is per-session property, attachments included: an image deck or a
+// paste chip belongs to the message being written, so it travels with the text
+// instead of bleeding into whoever is opened next. Module-level map keyed by
+// session id; restored on entry, stashed on departure.
+const sessionDrafts = new Map<string, ComposerStash<DeckImage, PasteChipData>>();
 
 // model/thinking preferences are shared with the background queue pump —
 // a runtime spawned outside the composer must inherit the same model
@@ -368,12 +372,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       if (session.cwd === cwd) { setOpenMenu(null); return; }
       const newId = crypto.randomUUID();
       const text = draftRef.current;
+      const deck = imagesRef.current;
+      const pastes = pastesRef.current;
       try {
         await bridge.piDestroySession(session.id);
       } catch {
         /* never spawned or already gone — both fine for a virgin draft */
       }
-      if (text) sessionDrafts.set(newId, text);
+      // the same half-written message follows the draft to its new identity
+      const carried = makeComposerStash(text, deck, pastes);
+      if (carried) sessionDrafts.set(newId, carried);
       patchOpenSession({ id: newId, path: "", cwd, virgin: true });
       setOpenMenu(null);
     },
@@ -417,21 +425,42 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (historyIndex >= 0 && draft !== userHistory[historyIndex]) setHistoryIndex(-1);
   }, [draft, historyIndex, userHistory]);
 
-  // draft preservation: restore the draft this session was carrying when the
-  // operator last switched away; persist on departure. draftRef mirrors state
+  // composer preservation: restore what THIS session was carrying when the
+  // operator last switched away; stash it again on departure. refs mirror state
   // so the cleanup closure never writes a stale value.
+  //
+  // the restore is unconditional — the old code only restored non-empty drafts,
+  // so switching into a fresh session left the previous session's text sitting
+  // in the box (operator report: "每个会话好像共用一个输入框"). Clearing is part
+  // of the same contract as restoring.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const pastesRef = useRef(pasteChips);
+  pastesRef.current = pasteChips;
   useEffect(() => {
     if (!sessionId) return;
-    const saved = sessionDrafts.get(sessionId);
-    if (saved) setDraft(saved);
+    const restored = composerFor(sessionDrafts.get(sessionId));
+    setDraft(restored.text);
+    setImages(restored.images);
+    setPasteChips(restored.pastes);
+    setHistoryIndex(-1);
+    savedDraftRef.current = null;
+    // programmatic restore bypasses the textarea's onChange autogrow — measure
+    // once the restored value has been committed, or a long draft reappears in
+    // a one-line box
+    const frame = window.requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (!el) return;
+      el.style.height = "0px";
+      el.style.height = `${el.scrollHeight}px`;
+    });
     return () => {
-      if (draftRef.current) {
-        sessionDrafts.set(sessionId, draftRef.current);
-      } else {
-        sessionDrafts.delete(sessionId);
-      }
+      window.cancelAnimationFrame(frame);
+      const stash = makeComposerStash(draftRef.current, imagesRef.current, pastesRef.current);
+      if (stash) sessionDrafts.set(sessionId, stash);
+      else sessionDrafts.delete(sessionId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
