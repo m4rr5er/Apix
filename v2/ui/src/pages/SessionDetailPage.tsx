@@ -805,6 +805,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       });
       longtaskObs.observe({ entryTypes: ["longtask"] });
     } catch { /* probe optional — never break the timeline over telemetry */ }
+    // Coalesced rescan: several frames can announce the same prompt (steer,
+    // multi-message turns), and a full scan walks every session directory.
+    let rescanTimer: number | undefined;
+    const requestSessionRescan = () => {
+      if (rescanTimer !== undefined) return;
+      rescanTimer = window.setTimeout(() => {
+        rescanTimer = undefined;
+        void rescanSessions();
+      }, 200);
+    };
     const flushPendingAssistant = () => {
       if (assistantFrameFlush.current !== undefined) {
         window.clearTimeout(assistantFrameFlush.current);
@@ -1019,6 +1029,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         const message = type === "agent_end" ? terminalAssistant(p) : assistantMessage(p);
         if (!message) {
           telMark(type + ":skip-nonassistant");
+          // The session FILE is created by pi at the first persisted user
+          // message, not at spawn (SessionManager._persist waits for a
+          // conversation). That instant is this frame — and it is the earliest
+          // moment the workspace tree can list the session, because the tree is
+          // disk truth (sessionsAtom from a scan). Without this the row only
+          // appeared when the turn settled, i.e. "the new session shows up in
+          // the folder only after the AI answers".
+          if (type === "message_end" && (p.message as { role?: unknown } | undefined)?.role === "user") requestSessionRescan();
           // end frames without a message payload still mark the round-trip
           // boundary — streaming rows of this message are definitionally done,
           // payload or no payload.
@@ -1091,6 +1109,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       active = false;
       armSettleProbeRef.current = null;
       clearTimeout(idleTimer);
+      if (rescanTimer !== undefined) window.clearTimeout(rescanTimer);
       window.clearInterval(telTimer);
       window.clearInterval(domProbeTimer);
       telFlush();
