@@ -765,6 +765,71 @@ impl FleetStore {
         }
     }
 
+    /// (task_id, kind) for one decision — the answer path needs both.
+    pub fn decision_row(&self, id: &str) -> Result<Option<(String, String)>, String> {
+        let row = self.conn().query_row(
+            "SELECT task_id, kind FROM decisions WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        );
+        match row {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn has_pending_decision(&self, task_id: &str, kind: &str) -> Result<bool, String> {
+        let n: i64 = self
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM decisions WHERE task_id = ?1 AND kind = ?2 AND status = 'pending'",
+                params![task_id, kind],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(n > 0)
+    }
+
+    /// Resolve whichever pending security decision carries this host ask id —
+    /// the approval layer and the decision card are two doors to the same ask.
+    pub fn resolve_decision_by_ask(&self, ask_id: &str, answer: &str) -> Result<(), String> {
+        let rows = {
+            let conn = self.conn();
+            let mut stmt = conn
+                .prepare("SELECT id, detail FROM decisions WHERE kind = 'security' AND status = 'pending'")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+        for (id, detail) in rows {
+            let matches = detail
+                .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
+                .and_then(|v| v.get("askId").and_then(|a| a.as_str()).map(|a| a == ask_id))
+                .unwrap_or(false);
+            if matches {
+                let _ = self.resolve_decision(&id, answer);
+            }
+        }
+        Ok(())
+    }
+
+    /// Tasks with at least one pending decision — the inbox jump target.
+    pub fn pending_decision_tasks(&self) -> Result<Vec<String>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT task_id FROM decisions WHERE status = 'pending' ORDER BY created_at")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
     pub fn pending_decision_count(&self) -> Result<u32, String> {
         let n: i64 = self
             .conn()

@@ -63,7 +63,7 @@ interface PlanNode {
   role: string;
   title: string;
   deps?: string[];
-  modelChainOverride?: { provider: string; modelId: string }[];
+  modelChainOverride?: { provider: string; modelId: string; thinkingLevel?: string }[];
 }
 
 function parsePlan(plan: unknown): PlanNode[] {
@@ -461,8 +461,14 @@ export function WarRoom({
                         <input
                           type="text"
                           className="apix-input px-2 py-1 fs-11 font-mono-code w-52"
-                          placeholder="默认链 (qoder/DeepSeek-Flash)"
-                          defaultValue={n.modelChainOverride?.[0] ? `${n.modelChainOverride[0].provider}/${n.modelChainOverride[0].modelId}` : ""}
+                          placeholder="默认链 (provider/model@high)"
+                          defaultValue={
+                            n.modelChainOverride?.[0]
+                              ? `${n.modelChainOverride[0].provider}/${n.modelChainOverride[0].modelId}${
+                                  n.modelChainOverride[0].thinkingLevel ? `@${n.modelChainOverride[0].thinkingLevel}` : ""
+                                }`
+                              : ""
+                          }
                           onBlur={(e) => {
                             const value = e.target.value.trim();
                             void bridge.fleetSetNodeModel(task.id, n.id, value || null).then(() => void load());

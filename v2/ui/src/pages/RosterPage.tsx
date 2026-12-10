@@ -85,7 +85,11 @@ export function RosterPage() {
   const openAgent = (profile: AgentProfile) => {
     const chain = chains[profile.id] ?? defaultChain;
     setEditing(profile);
-    setEditChain((chain.length ? chain : CHAIN_FALLBACK).map((m) => `${m.provider}/${m.modelId}`));
+    setEditChain(
+      (chain.length ? chain : CHAIN_FALLBACK).map(
+        (m) => `${m.provider}/${m.modelId}${m.thinkingLevel ? `@${m.thinkingLevel}` : ""}`,
+      ),
+    );
     setEditDefault(false);
   };
 
@@ -115,10 +119,12 @@ export function RosterPage() {
         .map((row) => row.trim())
         .filter(Boolean)
         .map((row) => {
-          const cut = row.indexOf("/");
+          const [spec, level] = row.split("@");
+          const cut = spec.indexOf("/");
+          const thinkingLevel = level?.trim() || undefined;
           return cut === -1
-            ? { provider: row, modelId: "" }
-            : { provider: row.slice(0, cut).trim(), modelId: row.slice(cut + 1).trim() };
+            ? { provider: spec.trim(), modelId: "", thinkingLevel }
+            : { provider: spec.slice(0, cut).trim(), modelId: spec.slice(cut + 1).trim(), thinkingLevel };
         })
         .filter((m) => m.provider && m.modelId);
       if (!chain.length) {
@@ -337,7 +343,7 @@ export function RosterPage() {
 
             <div className="p-4 space-y-4">
               <div className="space-y-2">
-                <div className="fs-12 text-[var(--fd-fg-70)]">模型回退链（按优先级从上到下尝试）</div>
+                <div className="fs-12 text-[var(--fd-fg-70)]">模型回退链（按优先级从上到下尝试；可用 <span className="font-mono-code">provider/model@high</span> 指定思考等级）</div>
                 <div className="space-y-2">
                   {editChain.map((model, idx) => (
                     <div key={`${model}-${idx}`} className="flex items-center justify-between gap-2 p-2 bg-[var(--fd-bg-0)] border b-subtle rounded">

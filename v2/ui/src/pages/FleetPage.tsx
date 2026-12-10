@@ -176,9 +176,18 @@ export function FleetPage() {
             </div>
             <div className="flex items-center gap-3">
               {needsYou > 0 && (
-                <span className="fs-11 px-2 py-0.5 rounded border" style={{ color: "var(--fd-warn)", borderColor: "var(--fd-warn-line)", backgroundColor: "var(--fd-warn-soft)" }}>
+                <button
+                  className="fs-11 px-2 py-0.5 rounded border surf-hover"
+                  style={{ color: "var(--fd-warn)", borderColor: "var(--fd-warn-line)", backgroundColor: "var(--fd-warn-soft)" }}
+                  data-tip="跳到第一个等待你决定的任务"
+                  onClick={() => {
+                    void bridge.fleetPendingDecisionTasks().then((ids) => {
+                      if (ids[0]) setOpenTaskId(ids[0]);
+                    });
+                  }}
+                >
                   {needsYou} 条需要你
-                </span>
+                </button>
               )}
               <span className="fs-12 text-[var(--fd-fg-50)]">{tasks.length} 个任务</span>
               <button className="btn-primary px-3 py-1.5 fs-13 flex items-center gap-1.5" onClick={() => setCreating((v) => !v)}>

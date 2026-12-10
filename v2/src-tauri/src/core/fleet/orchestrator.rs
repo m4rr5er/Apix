@@ -285,7 +285,9 @@ impl<'a> FleetOrchestrator<'a> {
         if matches!(task.status, FleetTaskStatus::Dispatch | FleetTaskStatus::Monitor) {
             if let Some(reason) = self.budget_exceeded(&task)? {
                 self.store.append_event(task_id, FleetEventType::BudgetWarning, &serde_json::json!({ "reason": reason }))?;
-                let _ = self.store.insert_decision(task_id, None, "budget", "预算超限，任务已暂停", Some(&reason));
+                if !self.store.has_pending_decision(task_id, "budget").unwrap_or(false) {
+                    let _ = self.store.insert_decision(task_id, None, "budget", "预算超限，任务已暂停", Some(&reason));
+                }
                 let mut paused = task.clone();
                 paused.status = FleetTaskStatus::Paused;
                 paused.reject_reason = Some(reason);

@@ -23,6 +23,8 @@ use super::worker::{hard_cap_ms, WorkerOutcome, WorkerSpawnContext, WorkerTracke
 #[derive(Debug, Clone)]
 pub struct WorkerDoneEvent {
     pub subtask_id: String,
+    /// Which attempt produced this outcome — stale dispatches are ignored.
+    pub dispatch_id: Option<String>,
     pub ok: bool,
     pub summary: String,
     /// (tokens_in, tokens_out, provider) — cost accounting payload.
@@ -31,6 +33,7 @@ pub struct WorkerDoneEvent {
 
 struct SupervisedTracker {
     tracker: WorkerTracker,
+    dispatch_id: Option<String>,
     last_activity: Instant,
     started: Instant,
     hard_cap: Duration,
@@ -95,9 +98,10 @@ impl PihostWorkerSurface {
                 entry.last_activity = Instant::now();
                 if let Some(outcome) = entry.tracker.observe(&payload) {
                     let subtask_id = entry.tracker.subtask_id.clone();
+                    let dispatch = entry.dispatch_id.clone();
                     trackers.remove(&session_id);
                     drop(trackers);
-                    surface.settle(session_id.clone(), subtask_id, outcome).await;
+                    surface.settle(session_id.clone(), subtask_id, dispatch, outcome).await;
                 }
             }
         });
@@ -112,7 +116,7 @@ impl PihostWorkerSurface {
             loop {
                 interval.tick().await;
                 let now = Instant::now();
-                let mut expired: Vec<(String, String, bool, u64)> = vec![]; // (session_id, subtask_id, is_silence, silence_ms)
+                let mut expired: Vec<(String, String, Option<String>, bool, u64)> = vec![]; // (session_id, subtask_id, dispatch, is_silence, silence_ms)
                 {
                     let trackers = surface.trackers.lock().await;
                     for (session_id, entry) in trackers.iter() {
@@ -120,13 +124,13 @@ impl PihostWorkerSurface {
                             continue;
                         }
                         if now.duration_since(entry.last_activity) > Duration::from_millis(surface.silence_ms) {
-                            expired.push((session_id.clone(), entry.tracker.subtask_id.clone(), true, surface.silence_ms));
+                            expired.push((session_id.clone(), entry.tracker.subtask_id.clone(), entry.dispatch_id.clone(), true, surface.silence_ms));
                         } else if now.duration_since(entry.started) > entry.hard_cap {
-                            expired.push((session_id.clone(), entry.tracker.subtask_id.clone(), false, surface.silence_ms));
+                            expired.push((session_id.clone(), entry.tracker.subtask_id.clone(), entry.dispatch_id.clone(), false, surface.silence_ms));
                         }
                     }
                 }
-                for (session_id, _subtask_id, is_silence, silence) in expired {
+                for (session_id, _subtask_id, dispatch_id, is_silence, silence) in expired {
                     let outcome = {
                         let mut trackers = surface.trackers.lock().await;
                         let Some(entry) = trackers.get_mut(&session_id) else { continue };
@@ -138,7 +142,7 @@ impl PihostWorkerSurface {
                         let mut trackers = surface.trackers.lock().await;
                         trackers.remove(&session_id);
                         drop(trackers);
-                        surface.settle(session_id, subtask_id, outcome).await;
+                        surface.settle(session_id, subtask_id, dispatch_id, outcome).await;
                     }
                 }
             }
@@ -146,9 +150,9 @@ impl PihostWorkerSurface {
     }
 
     /// Settlement: emit the done event + destroy the session (memory self-discipline).
-    async fn settle(&self, session_id: String, subtask_id: String, outcome: WorkerOutcome) {
+    async fn settle(&self, session_id: String, subtask_id: String, dispatch_id: Option<String>, outcome: WorkerOutcome) {
         let usage = outcome.usage.as_ref().map(|u| (u.tokens_in.unwrap_or(0), u.tokens_out.unwrap_or(0), u.provider.clone()));
-        let _ = self.done_tx.send(WorkerDoneEvent { subtask_id, ok: outcome.ok, summary: outcome.summary.clone(), usage });
+        let _ = self.done_tx.send(WorkerDoneEvent { subtask_id, dispatch_id, ok: outcome.ok, summary: outcome.summary.clone(), usage });
         let _ = self.host.destroy_session(&session_id).await.ok();
         let _ = super::policy::clear_session_level(&self.user_data_dir, &session_id);
     }
@@ -254,6 +258,7 @@ impl WorkerSurface for PihostWorkerSurface {
                 session_id.clone(),
                 SupervisedTracker {
                     tracker: WorkerTracker::new(&session_id, &ctx.task.id, &ctx.subtask.id),
+                    dispatch_id: ctx.subtask.dispatch_id.clone(),
                     last_activity: Instant::now(),
                     started: Instant::now(),
                     hard_cap,
@@ -295,7 +300,7 @@ mod tests {
     #[test]
     fn done_event_carries_cost_payload() {
         // Structural pin: the settlement payload shape the service consumes.
-        let event = WorkerDoneEvent { subtask_id: "st1".into(), ok: true, summary: "done".into(), usage: Some((100, 50, Some("p".into()))) };
+        let event = WorkerDoneEvent { subtask_id: "st1".into(), dispatch_id: None, ok: true, summary: "done".into(), usage: Some((100, 50, Some("p".into()))) };
         let (i, o, _) = event.usage.unwrap();
         assert_eq!((i, o), (100, 50));
     }

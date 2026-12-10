@@ -507,7 +507,30 @@ impl FleetService {
     /// handleWorkerDone parity: cost accounting → success/failure branching →
     /// artifact collection → worklog observation → auto-review trigger.
     pub async fn handle_worker_done(&self, subtask_id: &str, outcome_ok: bool, outcome_summary: &str, usage: Option<(u64, u64, Option<String>)>) -> Result<(), String> {
+        self.handle_worker_done_for(subtask_id, None, outcome_ok, outcome_summary, usage).await
+    }
+
+    /// Dispatch-scoped settlement: a report from an older attempt can never close
+    /// the current one (Orca doctrine — completion authority is per dispatch).
+    pub async fn handle_worker_done_for(
+        &self,
+        subtask_id: &str,
+        dispatch_id: Option<&str>,
+        outcome_ok: bool,
+        outcome_summary: &str,
+        usage: Option<(u64, u64, Option<String>)>,
+    ) -> Result<(), String> {
         let Some(st) = self.store.get_subtask(subtask_id)? else { return Ok(()) };
+        if let (Some(reported), Some(current)) = (dispatch_id, st.dispatch_id.as_deref()) {
+            if reported != current {
+                let _ = self.store.append_event(
+                    &st.task_id,
+                    FleetEventType::SubtaskStatus,
+                    &serde_json::json!({ "subtaskId": subtask_id, "ignoredDispatch": reported, "currentDispatch": current }),
+                );
+                return Ok(());
+            }
+        }
         // Settlement must be idempotent: a host-exit sweep and the worker's own
         // terminal event can both arrive, and a second pass would burn a retry.
         if !matches!(st.status, FleetSubtaskStatus::Running | FleetSubtaskStatus::Consulting) {

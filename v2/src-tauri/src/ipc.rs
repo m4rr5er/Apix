@@ -256,7 +256,9 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 async fn worker_done_loop(fleet: Arc<FleetService>, mut rx: mpsc::UnboundedReceiver<WorkerDoneEvent>, app: AppHandle) {
     while let Some(done) = rx.recv().await {
         let usage = done.usage;
-        let _ = fleet.handle_worker_done(&done.subtask_id, done.ok, &done.summary, usage).await;
+        let _ = fleet
+            .handle_worker_done_for(&done.subtask_id, done.dispatch_id.as_deref(), done.ok, &done.summary, usage)
+            .await;
         let _ = fleet.drive_consults().await;
         // background settlements are the one fleet mutation the UI cannot see
         // through its own calls — push it so the 团队 list and war room follow
@@ -945,7 +947,11 @@ pub async fn fleet_set_node_model(
             if provider.is_empty() || model_id.is_empty() {
                 return Err("model must look like provider/modelId".into());
             }
-            Some(vec![AgentModelRef { provider, model_id, thinking_level: None }])
+            let (model_id, thinking_level) = match model_id.split_once('@') {
+                Some((m, level)) => (m.trim().to_string(), Some(level.trim().to_string())),
+                None => (model_id, None),
+            };
+            Some(vec![AgentModelRef { provider, model_id, thinking_level }])
         }
         None => None,
     };
@@ -963,9 +969,24 @@ pub async fn fleet_list_decisions(state: State<'_, Arc<AppState>>, task_id: Stri
 /// Answer a decision. Security decisions forward allow/deny to the waiting host ask.
 #[tauri::command]
 pub async fn fleet_answer_decision(state: State<'_, Arc<AppState>>, decision_id: String, answer: String) -> Result<(), String> {
+    let row = state.fleet.store.decision_row(&decision_id)?;
     let detail = state.fleet.store.decision_detail(&decision_id)?;
     let _ = state.fleet.store.resolve_decision(&decision_id, &answer)?;
     if let Some((kind, detail)) = detail {
+        if kind == "budget" {
+            if let Some((task_id, _)) = row {
+                if let Some(limit) = answer.trim().replace(',', "").parse::<u64>().ok().filter(|n| *n > 0) {
+                    if let Some(mut task) = state.fleet.get_task(&task_id)? {
+                        let mut budget = task.budget.clone().unwrap_or_default();
+                        budget.max_tokens = Some(limit);
+                        task.budget = Some(budget);
+                        task.reject_reason = None;
+                        let _ = state.fleet.store.update_task(&task);
+                        let _ = state.fleet.resume_task(&task_id);
+                    }
+                }
+            }
+        }
         if kind == "security" {
             if let (Some(host), Some(detail)) = (&state.pihost, detail) {
                 if let Ok(parsed) = serde_json::from_str::<Value>(&detail) {
@@ -978,6 +999,12 @@ pub async fn fleet_answer_decision(state: State<'_, Arc<AppState>>, decision_id:
         }
     }
     Ok(())
+}
+
+/// Tasks with pending decisions — the inbox jump target.
+#[tauri::command]
+pub async fn fleet_pending_decision_tasks(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    Ok(json!(state.fleet.store.pending_decision_tasks()?))
 }
 
 /// Pending decision count across tasks — the sidebar "needs you" badge.
@@ -1288,7 +1315,10 @@ pub async fn pi_rekey_session(state: State<'_, Arc<AppState>>, old_id: String, n
 /// Operator decision on a security ask — allow or deny the gated tool call.
 #[tauri::command]
 pub async fn pi_security_answer(state: State<'_, Arc<AppState>>, ask_id: String, allowed: bool) -> Result<Value, String> {
-    state.require_host()?.security_answer(&ask_id, allowed).await
+    let out = state.require_host()?.security_answer(&ask_id, allowed).await;
+    // The approval layer and the decision card are two doors to the same ask.
+    let _ = state.fleet.store.resolve_decision_by_ask(&ask_id, if allowed { "允许" } else { "拒绝" });
+    out
 }
 
 /// Export a live session to a standalone HTML file. Returns the written path.
@@ -1650,10 +1680,14 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                                 Some(&json!({ "askId": ask_id, "tool": tool, "detail": detail, "level": level }).to_string()),
                             );
                         }
-                        let _ = app_clone.emit(
-                            "pihost://security-ask",
-                            json!({"sessionId": session_id, "askId": ask_id, "tool": tool, "detail": detail, "level": level}),
-                        );
+                        // Fleet workers surface the ask as a decision card only —
+                        // showing both the global approval layer and the card is noise.
+                        if !session_id.starts_with("fw-") {
+                            let _ = app_clone.emit(
+                                "pihost://security-ask",
+                                json!({"sessionId": session_id, "askId": ask_id, "tool": tool, "detail": detail, "level": level}),
+                            );
+                        }
                         let _ = app_clone.emit("fleet://changed", ());
                     }
                     Ok(PiHostEvent::SecurityAskExpired { session_id, ask_id }) => {

@@ -327,6 +327,7 @@ pub fn run() {
         ipc::fleet_list_decisions,
         ipc::fleet_answer_decision,
         ipc::fleet_pending_decisions,
+        ipc::fleet_pending_decision_tasks,
         ipc::fleet_set_node_model,
         ipc::fleet_archive_task,
         ipc::fleet_retry_subtask,

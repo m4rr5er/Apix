@@ -449,6 +449,7 @@ sessionsReadHistory: (path: string, max?: number) =>
   fleetListDecisions: (taskId: string) => invoke<FleetDecision[]>("fleet_list_decisions", { taskId }),
   fleetAnswerDecision: (decisionId: string, answer: string) => invoke<void>("fleet_answer_decision", { decisionId, answer }),
   fleetPendingDecisions: () => invoke<number>("fleet_pending_decisions"),
+  fleetPendingDecisionTasks: () => invoke<string[]>("fleet_pending_decision_tasks"),
   fleetEventsPaged: (taskId: string, afterId?: number, limit?: number) =>
     invoke<FleetEvent[]>("fleet_list_events_paged", { taskId, afterId: afterId ?? null, limit: limit ?? 600 }),
   fleetArchiveTask: async (taskId: string, archived: boolean) => {
