@@ -23,6 +23,8 @@ import { FileDrawer } from "./FileDrawer";
 import { FileChip, linkAsFilePath, textAsFilePath, fileBaseName, fileChipMenuItems } from "../components/FileChip";
 import { MermaidBlock, MermaidStreamingContext } from "../components/MermaidBlock";
 import { DiagramBlock } from "../components/DiagramBlock";
+import { MarkdownCodeBlock } from "../components/MarkdownCodeBlock";
+import { codeLanguageFromClass, isCopyableTextBlock } from "../components/markdownCodeRule";
 import { applyAssistantFrame, applyToolFrame, assistantMessage, finalizeStreamingRows, maySettle, reopenRun, settleTimelineRun, terminalAssistant, type AssistantRows, type SessionEvent } from "./sessionDetailEvents";
 import { getToolPhrase } from "./toolPhrase";
 import { toolDiffTarget } from "./toolDiff";
@@ -1966,26 +1968,35 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           </a>
         );
       },
-      code: ({ className, children }: { className?: string; children?: React.ReactNode }) => {
-        // mermaid fences render as real diagrams — intercept before any
+      code: ({ className, children, ...rest }: { className?: string; children?: React.ReactNode } & Record<string, unknown>) => {
+        // mermaid/diagram fences render as real drawings — intercept before any
         // highlighting or chip logic. children can nest when the highlighter
         // pre-tokenized, so flatten recursively rather than trusting a string
-        if (className?.includes("language-diagram")) {
-          const flatten = (n: React.ReactNode): string =>
-            typeof n === "string" ? n : typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(flatten).join("") : n && typeof n === "object" && "props" in n ? flatten((n.props as { children?: React.ReactNode }).children) : "";
-          return <DiagramBlock source={flatten(children).replace(/\n$/, "")} />;
+        const flatten = (n: React.ReactNode): string =>
+          typeof n === "string" ? n : typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(flatten).join("") : n && typeof n === "object" && "props" in n ? flatten((n.props as { children?: React.ReactNode }).children) : "";
+        const language = codeLanguageFromClass(className);
+        if (language === "diagram") return <DiagramBlock source={flatten(children).replace(/\n$/, "")} />;
+        if (language === "mermaid") return <MermaidBlock source={flatten(children).replace(/\n$/, "")} />;
+        const text = flatten(children);
+        // streamdown marks a fenced/indented block by cloning this element with
+        // data-block; a language class is the same answer when that marker is
+        // absent. inline code never carries either.
+        // the previous rule ("block code carries a language class — never touch
+        // it") rendered blocks bare: no frame, no colours, no copy — which is
+        // what the operator reported for both prompts and shell commands.
+        if ("data-block" in rest || language) {
+          return <MarkdownCodeBlock code={text} language={language} variant="code" />;
         }
-        if (className?.includes("language-mermaid")) {
-          const flatten = (n: React.ReactNode): string =>
-            typeof n === "string" ? n : typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(flatten).join("") : n && typeof n === "object" && "props" in n ? flatten((n.props as { children?: React.ReactNode }).children) : "";
-          return <MermaidBlock source={flatten(children).replace(/\n$/, "")} />;
-        }
-        // block code carries a language class — never touch it; bare inline
-        // code only becomes a chip when the whole text is strictly path-shaped
-        const text = typeof children === "string" ? children : "";
+        // bare inline code only becomes a chip when the whole text is strictly
+        // path-shaped
         const fp = !className ? textAsFilePath(text) : null;
         if (fp) {
           return <FileChip path={fp} label={fileBaseName(fp)} onMenu={(e, path) => openTlMenu(e, fileChipMenuItems(path))} />;
+        }
+        // a prompt the model hands over verbatim: inline boxes are unreadable at
+        // this length and cannot be grabbed in one gesture
+        if (isCopyableTextBlock(text)) {
+          return <MarkdownCodeBlock code={text} language="" variant="text" />;
         }
         return <code className={className}>{children}</code>;
       },

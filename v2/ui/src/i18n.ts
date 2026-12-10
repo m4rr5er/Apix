@@ -27,6 +27,13 @@ const en: Record<string, string> = {
   "读取归档失败：{err}": "Failed to read the archive: {err}",
   "没有已归档的内容": "Nothing archived yet",
   "关于": "About",
+  // markdown code card
+  "复制": "Copy",
+  "已复制": "Copied",
+  "复制全文": "Copy all",
+  "点击复制这一行": "Click to copy this line",
+  "文本": "Text",
+  "代码": "Code",
   "关闭": "Close",
   "已保存": "Saved",
   "正在读取设置…": "Loading settings…",

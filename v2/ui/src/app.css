@@ -8628,6 +8628,136 @@ html[data-theme="light"] .working-mark-orbit {
   line-height: 1.55;
 }
 
+/* ---- markdown code card ----
+   One surface for two things the timeline used to render badly: fenced blocks
+   (which the code override used to emit bare — no colours, no copy) and long
+   inline code that is really a prompt to hand over. Shell blocks add a per-line
+   copy target, because the runnable unit there is the line, not the block. */
+.md-code {
+  margin: 10px 0;
+  background: var(--bg-1);
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+}
+html[data-theme="light"] .md-code {
+  background: color-mix(in srgb, var(--bg-1) 60%, var(--bg-2));
+  border-color: rgba(13, 13, 13, 0.1);
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  height: 28px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--fg-50);
+  font-family: var(--font-code);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.md-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: lowercase;
+}
+.md-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--fg-50);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.md-code-copy:hover {
+  color: var(--fg-100);
+  background: color-mix(in srgb, var(--fg-100) 8%, transparent);
+}
+.md-code-copy.is-copied {
+  color: var(--ok);
+}
+.md-code-body {
+  padding: 10px 12px;
+  overflow-x: auto;
+  color: var(--fg-100);
+  font-family: var(--font-code);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+}
+/* prose handed over for copying must wrap — a horizontal scrollbar would hide
+   the exact text the operator is about to paste somewhere else */
+.md-code.is-text .md-code-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-code-line {
+  min-height: 1.6em;
+}
+.md-code-body.is-command {
+  padding: 6px;
+}
+/* a command line is the runnable unit: click copies just that line */
+.md-code-line.is-copyable {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  margin: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  /* text stays selectable: a div-with-role, not a button — dragging out a
+     multi-line command must keep working, the click just copies one line */
+  user-select: text;
+  cursor: copy;
+  transition: background var(--dur-fast) var(--ease);
+}
+.md-code-line.is-copyable:hover,
+.md-code-line.is-copyable:focus-visible {
+  background: color-mix(in srgb, var(--fg-100) 7%, transparent);
+  outline: none;
+}
+.md-code-line.is-copyable.is-copied {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+.md-code-line-text {
+  min-width: 0;
+}
+.md-code-line-copy {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--fg-30);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.md-code-line.is-copyable:hover .md-code-line-copy,
+.md-code-line.is-copyable:focus-visible .md-code-line-copy,
+.md-code-line.is-copyable.is-copied .md-code-line-copy {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-code-copy,
+  .md-code-line.is-copyable,
+  .md-code-line-copy {
+    transition: none;
+  }
+}
+
 /* the wrap only exists to anchor overlays — it must inherit the flex
    contract the timeline used to hold directly, or the composer gets pushed
    off-stage by content height (this exact regression once shipped) */
