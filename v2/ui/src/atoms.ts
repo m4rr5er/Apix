@@ -3,7 +3,7 @@ import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
 
-export type PageId = "sessions" | "fleet" | "agents" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
+export type PageId = "sessions" | "company" | "room" | "fleet" | "agents" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
 
 export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
@@ -490,7 +490,7 @@ export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter"
 // active = living sessions + history below a divider; teams = fleet missions
 // grouped by expert team; chats = the workspace folder tree.
 
-export const sidebarTabAtom = atom<"active" | "teams" | "chats">("active");
+export const sidebarTabAtom = atom<"active" | "messages" | "projects">("messages");
 
 /// Roster page sub-tabs — 智能体 list / 团队 teams.
 export const rosterTabAtom = atom<"agents" | "teams">("agents");
@@ -609,3 +609,8 @@ export function messageQueueFamily(sessionId: string) {
   }
   return a;
 }
+
+/** 数字员工数据版本号：主进程 company://changed 事件到达即自增，页面据此重取 */
+export const companyRevisionAtom = atom(0);
+/** 当前打开的房间（null = 没进房间） */
+export const currentRoomIdAtom = atom<string | null>(null);

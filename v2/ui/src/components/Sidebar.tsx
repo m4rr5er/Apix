@@ -34,15 +34,17 @@ import {
   toastAtom,
   type PageId,
   propagateSessionRenameAtom,
+  currentRoomIdAtom,
+  companyRevisionAtom,
 } from "../atoms";
 import { bridge, onFleetChanged, type FleetTask, type Project, type ScannedSession } from "../bridge";
+import { buildAvatarUri, companyApi, relativeTime, type Employee, type Room } from "../company";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
-  { id: "agents", label: "智能体", icon: <MIcon name="token" size={18} /> },
-  { id: "fleet", label: "多智能体任务", icon: <MIcon name="automation" size={18} /> },
+  { id: "company", label: "数字员工", icon: <MIcon name="hub" size={18} /> },
   { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
   { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
 ];
@@ -136,12 +138,138 @@ export function Sidebar() {
   );
 }
 
+
+// ---- 消息段：群聊 + 私聊（company 域）----
+
+function MessagesList() {
+	const [rooms, setRooms] = useState<Room[]>([]);
+	const [people, setPeople] = useState<Array<{ id: string; name: string; avatar: Employee["avatar"] }>>([]);
+	const [loaded, setLoaded] = useState(false);
+	const setRoomId = useSetAtom(currentRoomIdAtom);
+	const setPage = useSetAtom(pageAtom);
+	const revision = useAtomValue(companyRevisionAtom);
+
+	useEffect(() => {
+		let live = true;
+		void Promise.all([companyApi.listRooms(), companyApi.listEmployees()])
+			.then(([list, emps]) => {
+				if (live) {
+					setRooms(list);
+					// 员工只取一次：房间行不再各自打一遍 IPC（消息到达会推 revision）
+					setPeople(emps.map((e) => ({ id: e.id, name: e.name, avatar: e.avatar })));
+					setLoaded(true);
+				}
+			})
+			.catch(() => {
+				if (live) {
+					setRooms([]);
+					setLoaded(true);
+				}
+			});
+		return () => {
+			live = false;
+		};
+	}, [revision]);
+
+	const open = (id: string) => {
+		setRoomId(id);
+		setPage("room");
+	};
+
+	const groups = rooms.filter((r) => r.kind === "group");
+	const dms = rooms.filter((r) => r.kind === "dm");
+
+	if (loaded && rooms.length === 0) {
+		return (
+			<div className="sidebar-empty" style={{ lineHeight: 1.6 }}>
+				还没有会话 —— 到「数字员工」里发起群聊或私聊。
+			</div>
+		);
+	}
+
+	const row = (r: Room) => <RoomRow key={r.id} room={r} people={people} onOpen={() => open(r.id)} />;
+
+	return (
+		<>
+			<div className="co-group-head">
+				<span>群聊</span>
+				<span className="n">{groups.length}</span>
+			</div>
+			{groups.map(row)}
+			<div className="co-group-head">
+				<span>私聊</span>
+				<span className="n">{dms.length}</span>
+			</div>
+			{dms.map(row)}
+		</>
+	);
+}
+
+function RoomRow({
+	room,
+	people,
+	onOpen,
+}: {
+	room: Room;
+	people: Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
+	onOpen: () => void;
+}) {
+	const [avatars, setAvatars] = useState<string[]>([]);
+	const members = room.employee_ids
+		.map((id) => people.find((p) => p.id === id))
+		.filter(Boolean) as Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
+	const first = members[0] ?? null;
+
+	useEffect(() => {
+		let live = true;
+		void Promise.all(
+			members.slice(0, 4).map((m) => buildAvatarUri(m.avatar ?? { style: "personas", seed: m.id, options: {} })),
+		).then((uris) => {
+			if (live) setAvatars(uris.filter(Boolean) as string[]);
+		});
+		return () => {
+			live = false;
+		};
+		// members 由 people 派生，依赖 id 列表 + 头像引用即可
+	}, [room.employee_ids.join("|"), people]);
+
+	const working = room.last_preview?.includes("正在") ?? false;
+	return (
+		<button className="co-room-row" onClick={onOpen}>
+			{room.kind === "dm" ? (
+				<span className="co-av s32">
+					{avatars[0] ? <img src={avatars[0]} alt="" /> : (first?.name ?? "?").slice(0, 1)}
+				</span>
+			) : (
+				<span className={`co-cluster${avatars.length <= 1 ? " solo" : avatars.length === 2 ? " pair" : ""}`}>
+					{avatars.slice(0, 4).map((u, i) => (
+						<i key={i}>
+							<img src={u} alt="" />
+						</i>
+					))}
+				</span>
+			)}
+			<span className="row-main">
+				<span className="row-top">
+					<span className="row-name">{room.title}</span>
+					{working && <span className="co-dot is-work" />}
+					<span className="row-time">{relativeTime(room.last_message_at)}</span>
+				</span>
+				<span className="row-sub">
+					<span className="txt">{room.last_preview ?? (first ? `和 ${first.name}` : "还没有消息")}</span>
+					{room.unread > 0 && <span className="unread-pill">{room.unread}</span>}
+				</span>
+			</span>
+		</button>
+	);
+}
+
 // ---------- workspace section: three switchable lists ----------
 
-const TAB_LABELS: Array<{ id: "active" | "teams" | "chats"; label: string; title: string }> = [
+const TAB_LABELS: Array<{ id: "active" | "messages" | "projects"; label: string; title: string }> = [
   { id: "active", label: "活跃", title: "正在进行的会话与历史" },
-  { id: "teams", label: "团队", title: "多智能体任务（按团队分组）" },
-  { id: "chats", label: "聊天", title: "工作区文件夹与会话" },
+  { id: "messages", label: "消息", title: "群聊与私聊" },
+  { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
 
 function WorkspaceSection() {
@@ -165,8 +293,8 @@ function WorkspaceSection() {
       </div>
       <div className="sidebar-list">
         {tab === "active" && <ActiveList />}
-        {tab === "teams" && <TeamsList />}
-        {tab === "chats" && <ChatTree />}
+        {tab === "messages" && <MessagesList />}
+        {tab === "projects" && <ChatTree />}
       </div>
     </div>
   );

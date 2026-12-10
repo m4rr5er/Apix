@@ -1,4 +1,5 @@
 pub mod arsenal;
+pub mod company;
 pub mod files;
 pub mod fleet;
 pub mod git;

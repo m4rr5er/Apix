@@ -43,6 +43,8 @@ pub struct AppState {
     pub fleet_models: Arc<std::sync::Mutex<crate::core::fleet::models::FleetModels>>,
     /// Live fleet guardrails (concurrency caps, worker security level, gates).
     pub fleet_runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
+    /// 数字员工：房间 / 回合 / 记忆。通讯与 fleet 的任务台账是两条线。
+    pub company: Arc<crate::core::company::CompanyService>,
 }
 
 impl AppState {
@@ -197,6 +199,28 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     fleet_service.set_leader_config(None, None, None);
     let fleet = Arc::new(fleet_service);
 
+    // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
+    let company_store = crate::core::company::CompanyStore::open(&user_data_dir.join("company").join("company.db"))?;
+    let memory_root = crate::core::company::experience_root();
+    let boundary = SettingsStore::load(user_data_dir.clone()).settings.boundary_constraint;
+    // 首启迁移：把旧 fleet 的员工/团队接进「公司」（幂等，公司里有人就跳过）
+    {
+        let seed_store = crate::core::company::CompanyStore::open(&user_data_dir.join("company").join("company.db"))?;
+        match crate::core::company::seed::seed_if_empty(&seed_store, &user_data_dir) {
+            Ok((e, r)) if e > 0 || r > 0 => eprintln!("[company] seeded {e} employee(s), {r} room(s) from legacy data"),
+            Ok(_) => {}
+            Err(err) => eprintln!("[company] seed failed: {err}"),
+        }
+    }
+    let company = crate::core::company::CompanyService::new(
+        company_store,
+        memory_root,
+        user_data_dir.join("company").join("workspaces"),
+        pihost.clone(),
+        Some(app.clone()),
+        boundary,
+    );
+
     let state = Arc::new(AppState {
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
         projects: Mutex::new(projects),
@@ -206,6 +230,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         session_cwds: Mutex::new(std::collections::HashSet::new()),
         fleet_models,
         fleet_runtime,
+        company,
         user_data_dir,
     });
 
@@ -1126,6 +1151,119 @@ pub async fn fleet_resume_task(state: State<'_, Arc<AppState>>, task_id: String)
 #[tauri::command]
 pub async fn fleet_skip_subtask(state: State<'_, Arc<AppState>>, task_id: String, subtask_id: String) -> Result<(), String> {
     state.fleet.skip_subtask(&task_id, &subtask_id).await
+}
+
+
+// ---- 数字员工（company）----
+
+#[tauri::command]
+pub async fn company_list_employees(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let list = state.company.list_employees()?;
+    serde_json::to_value(list).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_upsert_employee(state: State<'_, Arc<AppState>>, employee: Value) -> Result<Value, String> {
+    let e: crate::core::company::types::Employee =
+        serde_json::from_value(employee).map_err(|e| format!("employee 参数非法：{e}"))?;
+    if e.name.trim().is_empty() {
+        return Err("员工必须有名字".into());
+    }
+    serde_json::to_value(state.company.upsert_employee(e)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_delete_employee(state: State<'_, Arc<AppState>>, employee_id: String) -> Result<(), String> {
+    state.company.delete_employee(&employee_id)
+}
+
+#[tauri::command]
+pub async fn company_set_avatar(state: State<'_, Arc<AppState>>, employee_id: String, avatar: Value) -> Result<Value, String> {
+    let a: crate::core::company::types::AgentAvatar =
+        serde_json::from_value(avatar).map_err(|e| format!("avatar 参数非法：{e}"))?;
+    serde_json::to_value(state.company.set_avatar(&employee_id, a)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_list_rooms(state: State<'_, Arc<AppState>>, include_archived: Option<bool>) -> Result<Value, String> {
+    let rooms = state.company.list_rooms(include_archived.unwrap_or(false))?;
+    serde_json::to_value(rooms).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) -> Result<Value, String> {
+    let parsed: crate::core::company::service::CreateRoomInput =
+        serde_json::from_value(input).map_err(|e| format!("room 参数非法：{e}"))?;
+    serde_json::to_value(state.company.create_room(parsed)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_update_room(state: State<'_, Arc<AppState>>, room_id: String, patch: Value) -> Result<Value, String> {
+    let parsed: crate::core::company::service::RoomPatch =
+        serde_json::from_value(patch).map_err(|e| format!("patch 参数非法：{e}"))?;
+    serde_json::to_value(state.company.update_room(&room_id, parsed)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_archive_room(state: State<'_, Arc<AppState>>, room_id: String, archived: bool) -> Result<(), String> {
+    state.company.archive_room(&room_id, archived)
+}
+
+#[tauri::command]
+pub async fn company_list_messages(state: State<'_, Arc<AppState>>, room_id: String, before_seq: Option<i64>, limit: Option<i64>) -> Result<Value, String> {
+    let msgs = state.company.list_messages(&room_id, before_seq, limit.unwrap_or(50))?;
+    serde_json::to_value(msgs).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_list_turns(state: State<'_, Arc<AppState>>, room_id: String) -> Result<Value, String> {
+    serde_json::to_value(state.company.list_turns(&room_id)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_send(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    text: String,
+    mentions: Option<Vec<Value>>,
+) -> Result<Value, String> {
+    let parsed: Vec<crate::core::company::types::Mention> = mentions
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect();
+    let outcome = state.company.clone().send(&room_id, &text, Some(parsed)).await?;
+    serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_stop(state: State<'_, Arc<AppState>>, room_id: String, turn_id: Option<String>) -> Result<(), String> {
+    state.company.clone().stop(&room_id, turn_id).await
+}
+
+#[tauri::command]
+pub async fn company_mark_read(state: State<'_, Arc<AppState>>, room_id: String) -> Result<(), String> {
+    state.company.mark_read(&room_id)
+}
+
+#[tauri::command]
+pub async fn company_memory(state: State<'_, Arc<AppState>>, employee_id: String) -> Result<Value, String> {
+    serde_json::to_value(state.company.memory_snapshot(&employee_id)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_memory_write(state: State<'_, Arc<AppState>>, employee_id: String, text: String) -> Result<Value, String> {
+    serde_json::to_value(state.company.memory_write(&employee_id, &text)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_memory_delete(state: State<'_, Arc<AppState>>, employee_id: String, index: usize) -> Result<Value, String> {
+    serde_json::to_value(state.company.memory_delete(&employee_id, index)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_memory_accept(state: State<'_, Arc<AppState>>, pending_id: String, accept: bool) -> Result<(), String> {
+    state.company.memory_accept(&pending_id, accept)
 }
 
 // ---- pi session interaction commands ----

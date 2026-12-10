@@ -22,11 +22,18 @@ import { FleetPage } from "./pages/FleetPage";
 import { TerminalPage } from "./pages/TerminalPage";
 import { GitPage } from "./pages/GitPage";
 import { RosterPage } from "./pages/RosterPage";
+import { CompanyPage } from "./pages/CompanyPage";
+import { RoomPage } from "./pages/RoomPage";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
+import { listen } from "@tauri-apps/api/event";
+import { companyRevisionAtom } from "./atoms";
+import "./company.css";
 
 const PAGE_META: Record<string, { title: string; note: string }> = {
+  company: { title: "数字员工", note: "员工名册 / 招纳 / 全局记忆。" },
+  room: { title: "会话", note: "群聊与私聊。" },
   fleet: { title: "多智能体任务", note: "多 agent 编排控制台——任务卡 / DAG / 验收流水。" },
   agents: { title: "智能体", note: "智能体配置：角色 / 提示词 / 模型链。" },
   extensions: { title: "扩展中心", note: "skills / MCP / 扩展 / 提示词统一管理。" },
@@ -46,6 +53,28 @@ export function App() {
 
   // Sessions load at shell level — the sidebar tree is the session browser and
   // needs them regardless of which page is active (TTL-cached, cheap on repeat).
+
+  // 数字员工：主进程任何变更都推进版本号，列表/房间/记忆据此重取。
+  // 旧页面入口已从导航移除；localStorage 里残留的 agents/fleet 会把用户丢进没有入口的死页面
+  const setPage = useSetAtom(pageAtom);
+  useEffect(() => {
+    if (page === "agents" || page === "fleet") setPage("company");
+  }, [page, setPage]);
+
+  const bumpCompany = useSetAtom(companyRevisionAtom);
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    void listen<{ kind?: string }>("company://changed", (ev) => {
+      const kind = ev.payload?.kind ?? "";
+      // 流式/工具事件只服务于房间内的展示，不需要全局重取
+      if (kind === "turn-text" || kind === "turn-tool") return;
+      bumpCompany((v) => v + 1);
+    }).then((fn) => {
+      un = fn;
+    });
+    return () => un?.();
+  }, [bumpCompany]);
+
   useEffect(() => {
     void loadProjects();
     void loadSessions();
@@ -113,12 +142,12 @@ export function App() {
       <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`}>
         <Sidebar />
         <div className="app-col">
-          <TitleBar><SessionTabs /></TitleBar>
+          <TitleBar>{page === "sessions" || page === "fleet" || page === "agents" ? <SessionTabs /> : null}</TitleBar>
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping
                 away and back flips visibility instead of teardown+rescan+rerender */}
             <div className={`page-keepalive${page === "sessions" ? "" : " is-hidden"}`}><SessionsPage /></div>
-            {page !== "sessions" && (page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />)}
+            {page !== "sessions" && (page === "company" ? <CompanyPage /> : page === "room" ? <RoomPage /> : page === "fleet" ? <FleetPage /> : page === "terminal" ? <TerminalPage /> : page === "git" ? <GitPage /> : page === "agents" ? <RosterPage /> : page === "settings" ? <SettingsPage /> : page === "extensions" ? <ArsenalPage /> : page === "usage" ? <UsagePage /> : page === "docs" ? <DocsPage /> : <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />)}
             <SettingsModal />
             <ToastHost />
           </main>
