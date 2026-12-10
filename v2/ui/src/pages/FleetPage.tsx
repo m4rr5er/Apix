@@ -201,31 +201,48 @@ export function FleetPage() {
           </div>
 
           {creating && (
-            <div className="surf-card border b-strong rounded p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="fs-13 font-medium text-[var(--fd-fg-100)]">新建任务</span>
-                <span className="fs-11 text-[var(--fd-fg-50)]">启动后主控智能体将先评估需求清晰度并拆解执行 DAG</span>
+            <div className="surf-card border b-strong rounded overflow-hidden">
+              <div className="px-5 py-4 border-b b-subtle flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="fs-14 font-semibold text-[var(--fd-fg-100)]">新建任务</div>
+                  <div className="fs-12 text-[var(--fd-fg-50)] mt-0.5">主控智能体先评估需求清晰度，再拆解执行 DAG</div>
+                </div>
+                <button className="fs-11 text-[var(--fd-fg-50)] hover:text-[var(--fd-fg-100)] shrink-0" onClick={() => setCreating(false)}>
+                  关闭
+                </button>
               </div>
 
-              <div className="space-y-3">
-                <input
-                  className="apix-input w-full px-3 py-2 fs-13"
-                  placeholder="任务标题——一句话说清目标"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-                <textarea
-                  className="apix-input w-full px-3 py-2 fs-13 resize-none"
-                  rows={4}
-                  placeholder="需求详述：背景、约束、验收标准。描述越具体，执行结果越准确。"
-                  value={desc}
-                  onChange={(e) => setDesc(e.target.value)}
-                />
+              <div className="p-5 space-y-5">
+                <div className="space-y-1.5">
+                  <label className="block fs-11 tracking-[0.08em] text-[var(--fd-fg-50)]">任务标题</label>
+                  <input
+                    className="apix-input w-full px-3 py-2.5 fs-14"
+                    placeholder="一句话说清目标，例如：把扩展中心拆成三个 tab"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                </div>
 
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-2 flex-1">
-                    <label className="fs-12 text-[var(--fd-fg-70)] shrink-0">指派范围</label>
-                    <select className="apix-input px-2.5 py-1.5 fs-12 flex-1 max-w-sm" value={scope} onChange={(e) => setScope(e.target.value)}>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="fs-11 tracking-[0.08em] text-[var(--fd-fg-50)]">需求详述</label>
+                    <span className="fs-11 font-mono-code text-[var(--fd-fg-50)]">{desc.length}/2000</span>
+                  </div>
+                  <textarea
+                    className="apix-input w-full px-3 py-2.5 fs-13 leading-relaxed resize-y"
+                    rows={6}
+                    maxLength={2000}
+                    placeholder={"背景、约束、验收标准。\n例如：只改 v2/ui/src/pages/ArsenalPage.tsx 与 app.css；验收要求 npx tsc --noEmit 零错误。"}
+                    value={desc}
+                    onChange={(e) => setDesc(e.target.value)}
+                  />
+                  <div className="fs-11 text-[var(--fd-fg-50)]">写清「做什么、不做什么、怎么算完成」——描述越具体，返工越少。</div>
+                </div>
+
+                <div className="pt-4 border-t b-subtle grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block fs-11 tracking-[0.08em] text-[var(--fd-fg-50)]">指派范围</label>
+                    <select className="apix-input w-full px-3 py-2 fs-13" value={scope} onChange={(e) => setScope(e.target.value)}>
                       <option value="default">不指定智能体——用任务默认链</option>
                       {teams.length > 0 && (
                         <optgroup label="按团队指派">
@@ -243,18 +260,33 @@ export function FleetPage() {
                       )}
                     </select>
                   </div>
-                  <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[var(--fd-bg-0)] border b-subtle rounded">
-                    <span className="fs-11 text-[var(--fd-fg-50)]">解析链</span>
-                    <span className="fs-12 font-mono-code text-[var(--fd-fg-100)] truncate">{resolvedChain}</span>
+
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block fs-11 tracking-[0.08em] text-[var(--fd-fg-50)]">解析链</label>
+                    <div className="px-3 py-2 min-h-[38px] bg-[var(--fd-bg-0)] border b-subtle rounded flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--fd-ok)]" />
+                      <span className="fs-12 font-mono-code text-[var(--fd-fg-70)] truncate">{resolvedChain}</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t b-subtle">
-                <button className="btn-secondary px-3 py-1.5 fs-12" onClick={() => setCreating(false)}>取消</button>
-                <button className="btn-primary px-3 py-1.5 fs-12" disabled={!title.trim() || busy} onClick={() => void createTask()}>
-                  {busy ? "创建中…" : "启动任务"}
-                </button>
+              <div className="px-5 py-3 bg-[var(--fd-bg-1)] border-t b-subtle flex items-center justify-between gap-3">
+                <span className="fs-11 text-[var(--fd-fg-50)]">启动后自动进入澄清阶段，可随时暂停或取消</span>
+                <div className="flex items-center gap-2">
+                  <button className="btn-secondary px-3.5 py-2 fs-12" onClick={() => setCreating(false)}>取消</button>
+                  <button
+                    className="btn-primary px-4 py-2 fs-13 flex items-center gap-1.5"
+                    disabled={!title.trim() || busy}
+                    onClick={() => void createTask()}
+                  >
+                    <span>{busy ? "创建中…" : "启动任务"}</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
           )}

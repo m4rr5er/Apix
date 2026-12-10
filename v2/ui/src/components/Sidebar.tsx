@@ -379,6 +379,7 @@ function TeamsList() {
   const [agents, setAgents] = useState<{ id: string; role: string }[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; task: FleetTask } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; body: string; label: string; run: () => void } | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -476,8 +477,12 @@ function TeamsList() {
       icon: "delete",
       danger: true,
       action: () => {
-        if (!window.confirm(`删除任务「${t.title}」的台账？工作区目录会保留。`)) return;
-        void bridge.fleetDeleteTask(t.id).then(() => void reload());
+        setConfirm({
+          title: `删除任务「${t.title}」？`,
+          body: "只删除任务台账，工作区目录会保留在项目 .fleet 下，可手动取回产物。",
+          label: "删除任务",
+          run: () => void bridge.fleetDeleteTask(t.id).then(() => void reload()),
+        });
       },
     },
   ];
@@ -485,6 +490,19 @@ function TeamsList() {
   return (
     <div className="sidebar-flat-list">
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.task)} onClose={() => setMenu(null)} />}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          body={confirm.body}
+          confirmLabel={confirm.label}
+          danger
+          onConfirm={() => {
+            confirm.run();
+            setConfirm(null);
+          }}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
       {teams.map((tm) => {
         const list = groups.byTeam.get(tm.id);
         if (!list || list.length === 0) return null;
