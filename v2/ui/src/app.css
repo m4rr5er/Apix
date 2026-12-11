@@ -5967,14 +5967,16 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 }
 .model-trigger .composer-text-ctl { gap: var(--model-icon-gap); }
 .model-trigger .composer-ctl-label { max-width: none; }
-/* 思考强度前的分隔：一颗小圆点（原来的形态，操作者点名要它） */
+/* 思考强度前的分隔：一颗小圆点。
+   颜色跟旁边文字一致（--fg-70，和 .composer-text-ctl 同色），
+   左右用负外边距吃掉 flex gap，贴得更近（6px gap - 3px = 3px）。 */
 .composer-dot {
   flex: none;
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--fg-30);
-  margin: 0 2px;
+  background: var(--fg-70);
+  margin: 0 -3px;
   font-size: 0;
   line-height: 0;
   user-select: none;
