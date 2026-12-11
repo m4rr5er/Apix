@@ -2098,11 +2098,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           <h1 className="page-title detail-title" data-tip={label}>
             {label}
           </h1>
-          {sessionEmployeeBindings.get(session.id) && (
-            <span className="employee-binding-chip" data-tip="数字员工身份：本会话以该员工的人格层启动">
-              {sessionEmployeeBindings.get(session.id)?.name}
-            </span>
-          )}
         </div>
         {(stats?.tokens || working) && (
           <div className="detail-hud">
@@ -2541,11 +2536,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             placeholder={
               working
                 ? "pi 正在工作…"
-                : sessionEmployeeBindings.get(session?.id ?? "")
-                  ? `以「${sessionEmployeeBindings.get(session?.id ?? "")?.name}」的身份回答…`
-                  : shiftSends
-                    ? "输入消息，Shift+Enter 发送，Enter 换行"
-                    : "输入消息，Enter 发送，Shift+Enter 换行"
+                : shiftSends
+                  ? "输入消息，Shift+Enter 发送，Enter 换行"
+                  : "输入消息，Enter 发送，Shift+Enter 换行"
             }
             value={draft}
             onChange={(e) => {

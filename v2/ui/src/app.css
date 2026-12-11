@@ -4837,7 +4837,8 @@ html.theme-vt .sidebar-brand-logo {
    左列允许压缩，右列不压缩，所以再长的模型名也顶不出发送按钮。 */
 .composer-controls {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* 两侧用 minmax(0,1fr)：列宽永不超出份额，内容再长也顶不动中列 */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   min-height: 26px;
@@ -4851,7 +4852,9 @@ html.theme-vt .sidebar-brand-logo {
 }
 .composer-zone.is-left {
   justify-content: flex-start;
-  overflow: hidden;
+  /* 不能 overflow:hidden —— +/安全/常用语 的弹出菜单就在这个区域内，
+     裁掉后菜单会被编辑器挡住点不到。列宽已由 minmax(0,1fr) 兜住，不需要裁剪。 */
+  overflow: visible;
 }
 .composer-zone.is-center {
   justify-content: center;
