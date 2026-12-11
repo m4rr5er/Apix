@@ -5931,7 +5931,6 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
    centered in a taller controls row — the slack made the dropdown offset math
    land inside the card. Bottom-aligning the row pins every button's bottom to
    the row bottom, so button-bottom → card-bottom is exactly padding(5)+border(1). */
-.composer-controls { align-items: flex-end; }
 .session-detail.is-draft .composer-menu { top: calc(100% + 8px); }
 
 /* the hidden 8px: controls row padding-bottom was the phantom slack making the
@@ -5958,7 +5957,8 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 .composer-model-tools {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  /* 与 .composer-zone 一致（原来 var(--s2)=8px，让中间的圆点两边空出 5px） */
+  gap: 6px;
 }
 .composer-model-tools .composer-text-ctl {
   display: flex;
