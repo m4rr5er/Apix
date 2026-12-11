@@ -32,6 +32,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
 import { listen } from "@tauri-apps/api/event";
 import { companyRevisionAtom } from "./atoms";
+import { setCompanyLang } from "./companyCopy";
 import "./company.css";
 
 const PAGE_META: Record<string, { title: string; note: string }> = {
@@ -80,6 +81,12 @@ export function App() {
   useEffect(() => {
     if (page === "agents" || page === "fleet") setPage("company");
   }, [page, setPage]);
+
+  // 公司域用非 hook 翻译器（页面里 ct("文案")），语言变化从这里推一次
+  const langSetting = useAtomValue(settingsAtom)?.language;
+  useEffect(() => {
+    setCompanyLang(langSetting);
+  }, [langSetting]);
 
   const bumpCompany = useSetAtom(companyRevisionAtom);
   useEffect(() => {

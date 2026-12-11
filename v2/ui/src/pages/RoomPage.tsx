@@ -4,6 +4,7 @@ import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
 import { MIcon } from "../components/MIcon";
+import { ct } from "../companyCopy";
 import { Avatar } from "./CompanyPage";
 import { currentRoomIdAtom, pageAtom, toastAtom } from "../atoms";
 import {
@@ -40,12 +41,16 @@ export function RoomPage() {
 	const [draft, setDraft] = useState("");
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
 	const [drawer, setDrawer] = useState<null | "members" | "memory">(null);
+	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const readRef = useRef<string | null>(null);
 	/** 正在看这个房间时新消息进来 → 也要清未读，但别每条都打 IPC */
 	const lastClearRef = useRef(0);
 	/** 正在流式的回合文本：turnId → 快照（message_update 推的是全量，直接替换） */
 	const [stream, setStream] = useState<Record<string, string>>({});
+	/** 已加载的最早一条 seq（用于「加载更早」） */
+	const [earliest, setEarliest] = useState<number | null>(null);
+	const [loadingMore, setLoadingMore] = useState(false);
 	const taRef = useRef<HTMLTextAreaElement | null>(null);
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -67,6 +72,7 @@ export function RoomPage() {
 			setRoom(rooms.find((r) => r.id === roomId) ?? null);
 			setEmployees(emps);
 			setMessages(msgs);
+			setEarliest(msgs.length ? msgs[0].seq : null);
 			setTurns(tns);
 			// 每次进入房间只清一次未读；load 会被事件反复触发，不能每次清
 			if (readRef.current !== roomId) {
@@ -183,8 +189,8 @@ export function RoomPage() {
 		return (
 			<div className="co-root">
 				<div className="co-empty" style={{ flex: 1 }}>
-					<div className="t">没有打开的会话</div>
-					<div className="s">从左侧「消息」里选一个群聊或私聊，或者在「数字员工」里发起。</div>
+					<div className="t">{ct("没有打开的会话")}</div>
+					<div className="s">{ct("从左侧「消息」里选一个群聊或私聊，或者在「数字员工」里发起。")}</div>
 				</div>
 			</div>
 		);
@@ -219,16 +225,19 @@ export function RoomPage() {
 					</div>
 				</div>
 				<div className="co-room-actions">
+					<button className="co-btn is-ghost is-sm" title={ct("房间设置")} onClick={() => setSettingsOpen((v) => !v)}>
+						<MIcon name="more_vert" size={13} />
+					</button>
 					<button
 						className={`co-btn is-ghost is-sm${drawer === "members" ? " is-on" : ""}`}
-						title="成员"
+						title={ct("成员")}
 						onClick={() => setDrawer((d) => (d === "members" ? null : "members"))}
 					>
 						<MIcon name="group" size={13} />
 					</button>
 					<button
 						className={`co-btn is-ghost is-sm${drawer === "memory" ? " is-on" : ""}`}
-						title="全局记忆"
+						title={ct("全局记忆")}
 						onClick={() => setDrawer((d) => (d === "memory" ? null : "memory"))}
 					>
 						<MIcon name="psychology" size={13} />
@@ -238,7 +247,7 @@ export function RoomPage() {
 							className="co-btn is-sm"
 							onClick={() => {
 								void companyApi.stop(room.id).then(() => {
-									setToast("已停止");
+									setToast(ct("已停止"));
 									void load();
 								});
 							}}
@@ -250,13 +259,99 @@ export function RoomPage() {
 				</div>
 			</div>
 
+			{settingsOpen && (
+				<div className="co-room-settings">
+					<div className="co-pop-head">{ct("房间设置")}</div>
+					<label className="co-opt" style={{ padding: "4px 8px" }}>
+						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>{ct("回复方式")}</span>
+						<select
+							value={room.reply_mode}
+							onChange={async (e) => {
+								await companyApi.updateRoom(room.id, { replyMode: e.target.value }).catch(() => undefined);
+								void load();
+							}}
+						>
+							<option value="duty">{ct("值班人")}</option>
+							<option value="mentions">{ct("仅被 @ 的人")}</option>
+							<option value="all">{ct("所有人")}</option>
+						</select>
+					</label>
+					<label className="co-opt" style={{ padding: "4px 8px" }}>
+						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>
+							{ct("接力上限")} {room.relay_depth_limit}
+						</span>
+						<input
+							type="range"
+							min={1}
+							max={5}
+							value={room.relay_depth_limit}
+							onChange={async (e) => {
+								await companyApi.updateRoom(room.id, { relayDepthLimit: Number(e.target.value) }).catch(() => undefined);
+								void load();
+							}}
+						/>
+					</label>
+					<label className="co-opt" style={{ padding: "4px 8px" }}>
+						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>
+							{ct("并发上限")} {room.parallel_limit}
+						</span>
+						<input
+							type="range"
+							min={1}
+							max={6}
+							value={room.parallel_limit}
+							onChange={async (e) => {
+								await companyApi.updateRoom(room.id, { parallelLimit: Number(e.target.value) }).catch(() => undefined);
+								void load();
+							}}
+						/>
+					</label>
+					<button
+						className="co-btn is-ghost is-sm"
+						style={{ marginTop: 4 }}
+						onClick={async () => {
+							await companyApi.archiveRoom(room.id, true).catch(() => undefined);
+							setSettingsOpen(false);
+							setRoomId(null);
+							setPage("company");
+						}}
+					>
+						{ct("归档会话")}
+					</button>
+				</div>
+			)}
 			<div className="co-chat-body">
 				<div className="co-transcript" ref={scrollRef} onScroll={onScroll}>
 					<div className={`co-tcol${messages.length === 0 && pendingTurns.length === 0 ? " is-empty" : ""}`}>
+						{earliest !== null && earliest > 1 && (
+							<div style={{ display: "flex", justifyContent: "center" }}>
+								<button
+									className="co-btn is-sm"
+									disabled={loadingMore}
+									onClick={async () => {
+										if (!roomId || earliest === null) return;
+										setLoadingMore(true);
+										try {
+											const older = await companyApi.listMessages(roomId, earliest, 60);
+											if (older.length) {
+												setMessages((prev) => [...older, ...prev]);
+												setEarliest(older[0].seq);
+											} else {
+												setEarliest(1);
+											}
+										} finally {
+											setLoadingMore(false);
+										}
+									}}
+								>
+									{loadingMore ? "…" : ct("加载更早的消息")}
+								</button>
+							</div>
+						)}
 						{messages.length === 0 && pendingTurns.length === 0 && (
 							<>
-								<div style={{ fontSize: 13, fontWeight: 550, color: "var(--fg-70)" }}>这个房间还没有消息</div>
-								<div style={{ fontSize: 12, color: "var(--fg-50)" }}>说点什么，或者 @ 某位员工</div>
+								<div style={{ fontSize: 13, fontWeight: 550, color: "var(--fg-70)" }}>{ct("这个房间还没有消息")}</div>
+								<div style={{ fontSize: 12, color: "var(--fg-50)" }}>{ct("说点什么，或者 @ 某位员工")}</div>
 							</>
 						)}
 						{messages.map((m) => (
@@ -320,7 +415,7 @@ export function RoomPage() {
 				<div className="co-composer">
 					{picker.open && (
 						<div className="co-pop">
-							<div className="co-pop-head">选择员工</div>
+							<div className="co-pop-head">{ct("选择员工")}</div>
 							{candidates.map((e, i) => (
 								<button
 									key={e.id}
@@ -379,7 +474,7 @@ export function RoomPage() {
 						}}
 					/>
 					<div className="co-cbar">
-						<button className="co-cchip" title="附件">
+						<button className="co-cchip" title={ct("附件")}>
 							<MIcon name="attach_file" size={13} />
 						</button>
 						<button className="co-cchip">
@@ -389,12 +484,12 @@ export function RoomPage() {
 							<MIcon name="expand_more" size={11} />
 						</button>
 						<span className="grow" />
-						<button className="co-send" disabled={!draft.trim()} onClick={() => void send()} title="发送">
+						<button className="co-send" disabled={!draft.trim()} onClick={() => void send()} title={ct("发送")}>
 							<MIcon name="arrow_upward" size={14} />
 						</button>
 					</div>
 				</div>
-				<div className="co-hintline">Enter 发送 · Shift + Enter 换行 · @ 唤起员工</div>
+				<div className="co-hintline">{ct("Enter 发送 · Shift + Enter 换行 · @ 唤起员工")}</div>
 			</div>
 		</div>
 	);
@@ -484,7 +579,7 @@ function MessageRow({
 				{expanded && (
 					<div className="co-process">
 						<div className="co-tool-row">
-							<span>工具过程随 P1 接「回合事件」后展开（本回合已落库，字段在 turns.tool_count）</span>
+							<span>{ct("工具过程随 P1 接「回合事件」后展开（本回合已落库，字段在 turns.tool_count）")}</span>
 						</div>
 					</div>
 				)}

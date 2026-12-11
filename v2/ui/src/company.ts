@@ -67,6 +67,8 @@ export type Message = {
 	created_at: number;
 };
 
+export type TurnTool = { name: string; summary: string; duration_ms: number };
+
 export type Turn = {
 	id: string;
 	room_id: string;
@@ -80,6 +82,7 @@ export type Turn = {
 	output: string | null;
 	error: string | null;
 	tool_count: number;
+	tools: TurnTool[];
 	duration_ms: number | null;
 	started_at: number | null;
 	ended_at: number | null;
@@ -120,6 +123,8 @@ export const companyApi = {
 	listMessages: (roomId: string, beforeSeq?: number | null, limit = 60) =>
 		invoke<Message[]>("company_list_messages", { roomId, beforeSeq: beforeSeq ?? null, limit }),
 	listTurns: (roomId: string) => invoke<Turn[]>("company_list_turns", { roomId }),
+	listEmployeeTurns: (employeeId: string) => invoke<Turn[]>("company_list_employee_turns", { employeeId }),
+	retryTurn: (turnId: string) => invoke<string>("company_retry_turn", { turnId }),
 	send: (roomId: string, text: string, mentions: Mention[] = []) =>
 		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions }),
 	stop: (roomId: string, turnId?: string | null) => invoke<void>("company_stop", { roomId, turnId: turnId ?? null }),

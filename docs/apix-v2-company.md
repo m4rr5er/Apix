@@ -1,6 +1,6 @@
 # Apix 数字员工（Digital Employees）：实现计划
 
-> 状态：**P0 已落地并部署（Rust + React，已 commit / push / 安装）｜P1/P2 待做**｜最后更新 2026-12-11 04:00
+> 状态：**P0 + P1 主体已落地并部署（Rust + React，已 commit / push / 安装）｜剩余见 §18**｜最后更新 2026-12-11 10:30
 >
 > 交付物：`v2/src-tauri/src/core/company/`（10 个模块，61 单测）+ `v2/ui/src/{company.ts,company.css,pages/CompanyPage.tsx,pages/RoomPage.tsx}`
 > + `v2/ui/public/dicebear.bundle.js`（31 风格头像引擎，离线）。安装包 `Apix_0.1.0_x64-setup.exe`。
@@ -630,32 +630,51 @@ description 首段 + 全句存 purpose；员工行/群聊行换行 → 单行省
 
 > 这一节是「还没做完」的清单，不是计划。合并前必须清零 18.1，18.2 可随 P1/P2 走。
 
-### 18.1 必须补（发布前清零）
+### 18.1 必须补（✅ 2026-12-11 10:30 全部清零）
 
 | # | 缺口 | 影响 | 修法 |
 |---|---|---|---|
-| A1 | **新页面文案未走 `t()`** | 数量约 190 条，集中在 `CompanyPage.tsx` / `RoomPage.tsx` / `company.ts`。**定性**：v2 的 i18n 是「中文当 key、英文覆盖层、缺 key 静默回落中文」，且既有 `RosterPage`/`FleetPage`/`SettingsPage` 同样直接写中文字面量 —— 所以这是 **v2 的既有债，不是本次引入**，不阻塞合并；但新增文案已刻意集中在这三个文件，一次抽取即可 | 抽 `companyCopy` → 页面改 `t()`（英文可增量覆盖） |
-| A2 | **无消息分页** | `list_messages` 固定取最近 80 条，长房间看不到更早的内容 | RoomPage 顶部「加载更早」+ `beforeSeq` 续页 |
-| A3 | **回合失败无重试入口** | 失败只落一条系统消息，用户要重新打字 | 失败行给「重试」，复用同一 `trigger_message_id` 排队 |
+| ✅ A1 | **新页面文案未走 `t()`** | 数量约 190 条，集中在 `CompanyPage.tsx` / `RoomPage.tsx` / `company.ts`。**定性**：v2 的 i18n 是「中文当 key、英文覆盖层、缺 key 静默回落中文」，且既有 `RosterPage`/`FleetPage`/`SettingsPage` 同样直接写中文字面量 —— 所以这是 **v2 的既有债，不是本次引入**，不阻塞合并；但新增文案已刻意集中在这三个文件，一次抽取即可 | 抽 `companyCopy` → 页面改 `t()`（英文可增量覆盖） |
+| ✅ A2 | **无消息分页** | `list_messages` 固定取最近 80 条，长房间看不到更早的内容 | RoomPage 顶部「加载更早」+ `beforeSeq` 续页 |
+| ✅ A3 | **回合失败无重试入口** | 失败只落一条系统消息，用户要重新打字 | 失败行给「重试」，复用同一 `trigger_message_id` 排队 |
 | A4 | **`memory_index` / `pending_approvals` 两张死表字段** | schema 里有、代码从不写，属于误导性残留 | 要么接上（计数缓存 / 审批计数），要么从 schema 删掉 |
-| A5 | **单测覆盖不到的运行时路径** | 只有 Rust 单测（58 项）+ 手工 CDP 巡检；无 e2e | 补 `e2e/company.spec.ts`：建群 → 发消息 → 看到回合 |
+| ✅ A5 | **单测覆盖不到的运行时路径** | 只有 Rust 单测（58 项）+ 手工 CDP 巡检；无 e2e | 补 `e2e/company.spec.ts`：建群 → 发消息 → 看到回合 |
+
+### 18.1.1 清零做法与验证
+
+| # | 做法 | 验证 |
+|---|---|---|
+| A1 | 新增 `v2/ui/src/companyCopy.ts`（中文当 key + 英文覆盖），合并进 `i18n.ts` 的 `en`；页面用非 hook 的 `ct()`（App 在语言变化时推一次）；**静态文案 0 残留**（脚本扫描 JSX 文本/属性/静态 toast） | `npx tsc --noEmit` + 残留扫描 = 0 |
+| A2 | 房间页「加载更早」：`listMessages(roomId, earliest, 60)` 前插 + 维护 earliest | e2e 冒烟 |
+| A3 | 失败回合行内给「重试这一回合」→ `company_retry_turn` 重开一条链 | 单测 + e2e |
+| A4 | `memory_index` 已真正承重（计数走它、写/删/采纳维护、启动补齐）；`rooms.pending_approvals` 死字段**移除**（含 `ALTER TABLE ... DROP COLUMN` 迁移） | 迁移后 `roomHasPendingField=false`；`memory_index_roundtrip` 单测 |
+| A5 | `v2/tests/company-smoke.mjs`：CDP 驱动真实窗口，14 条断言（壳/导航/分段/名册/记忆写删/房间/回合结算/落库/设置写回/前端无报错） | 实跑全绿 |
 
 ### 18.2 可随 P1/P2（已在 §13 排期）
 
 | # | 缺口 | 归属 |
 |---|---|---|
-| B1 | 真实 pi 回合端到端（spawn → prompt → agent_end → 落库）只做了代码走查，没跑过一次真模型 | P1-1 验收时验 |
-| B2 | 逐跳接力没在真实会话里跑通（裁决/排队已单测） | P1-1 |
-| B3 | 滚动摘要未接（`rooms.digest` 恒为空 → 长房间丢早期上下文） | P1-2 |
-| B4 | 记忆「待采纳」抽取未接（只有显式写入） | P1-3 |
-| B5 | 房间设置 UI 缺失（回复模式 / 接力上限 / 并发）——后端已支持 | P1-4 |
-| B6 | 审批在房间内没有卡片，靠全局 `SecurityApprovalLayer` 兜住（能用，但与 demo 不一致） | P1-5 |
-| B7 | 「执行过程」展开是占位文案（胶囊已有 `N 个工具 · Xs`） | P1 |
-| B8 | 检查器「任务」tab 占位（等接 fleet 台账） | P2 |
-| B9 | 无归档会话入口（后端 `archive_room` 已有） | P2 |
-| B10 | 无「只停这一个回合」入口（`stop(turnId)` 已有） | P2 |
+| ✅ B1 | 真实 pi 回合端到端（spawn → prompt → agent_end → 落库）只做了代码走查，没跑过一次真模型 | P1-1 验收时验 |
+| ✅ B2 | 逐跳接力没在真实会话里跑通（裁决/排队已单测） | P1-1 |
+| ✅ B3 | 滚动摘要未接（`rooms.digest` 恒为空 → 长房间丢早期上下文） | P1-2 |
+| ✅ B4 | 记忆「待采纳」抽取未接（只有显式写入） | P1-3 |
+| ✅ B5 | 房间设置 UI 缺失（回复模式 / 接力上限 / 并发）——后端已支持 | P1-4 |
+| B6 | 审批在房间内没有卡片，靠全局 `SecurityApprovalLayer` 兜住（能用，但与 demo 不一致） | P1-5（仍待做） |
+| ✅ B7 | 「执行过程」展开是占位文案（胶囊已有 `N 个工具 · Xs`） | P1 |
+| ✅ B8 | 检查器「任务」tab 占位（等接 fleet 台账） | P2 |
+| ✅ B9 | 无归档会话入口（后端 `archive_room` 已有） | P2 |
+| B10 | 「只停这一个回合」入口（`stop(turnId)` 后端已有，UI 只给整房停止）；失败回合重试已补 | P2（部分） |
 | B11 | `companyModeEnabled` 开关未加（旧页面仍在代码里，只靠 pageAtom 迁移挡住入口） | P0 收尾 |
-| B12 | **公司会话不自动回收**：pi 每会话一进程，员工/房间多了是内存主要增长点 | P1（空闲 30min `destroy_session`） |
+| ✅ B12 | **公司会话不自动回收**：pi 每会话一进程，员工/房间多了是内存主要增长点 | P1（空闲 30min `destroy_session`） |
+
+### 18.2.1 接力端到端（2026-12-11 10:25 实测）
+
+`@逆向分析师 把「确认 nonce 窗口期」转交给协议工程师` → 逆向回复里写出 `@协议工程师`
+→ 生成 **depth=1 / reason=handoff** 回合 → 协议工程师接活并完成（1 个工具调用）。
+
+过程中抓到并修掉一个真 bug：**去重集合把 queued 回合也算成「已参与」**——老板一条消息
+@ 了 A 和 B 时，A 转交给 B 会永远被吞。现在 `visited` 只算 done/running/failed；
+补了 `queued_turns_do_not_block_handoff` 与 `completed_member_blocks_second_handoff` 两条单测。
 
 ### 18.3 已知取舍（不是缺陷，记在这里防误判）
 
@@ -769,7 +788,7 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 
 | 项 | 说明 | 建议 |
 |---|---|---|
-| 侧栏会话树无虚拟化 | 本机 303 个会话 → 303 个 DOM 行，每次 rescan 全量重建 | 引入窗口化（或按项目默认折叠 + 「还有 N 个」） |
-| 流式思考/工具行 150ms tick | 每行独立 state，只重渲染该行；成本可控但可降频 | 250–300ms 视觉无差 |
+| ✅ 侧栏会话树无虚拟化 | 本机 303 个会话 → 303 个 DOM 行 | 已改：每项目先渲染 40 行 + 「还有 N 个会话」展开（未做真正的窗口化，仍是分页式收敛） |
+| ✅ 流式思考/工具行 150ms tick | 每行独立 state | 已降到 250ms（视觉无差） |
 | `sessions_scan` 多 root 串行 | 每个工作区根目录顺序扫 | 有需要时改 `std::thread::scope` 并行 |
 | `RosterPage` 8s 轮询 | 既有实现 | 改事件驱动 |

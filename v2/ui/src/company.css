@@ -109,7 +109,7 @@
 .co-emp-sub .mono { font-family: var(--font-mono); font-size: 10.5px; }
 .co-emp-right { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
 .co-chain { display: flex; align-items: center; gap: 3px; width: 126px; justify-content: flex-end; font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-70); }
-.co-chain .m { padding: 1px 5px; border-radius: 4px; background: var(--bg-3); white-space: nowrap; }
+.co-chain .m { padding: 1px 5px; border-radius: 4px; background: var(--bg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .co-chain .ar { color: var(--fg-30); }
 .co-mem { width: 78px; text-align: right; font-size: 11.5px; color: var(--fg-50); font-variant-numeric: tabular-nums; }
 .co-mem b { color: var(--fg-100); font-weight: 600; }
@@ -233,7 +233,7 @@
 .co-hint { font-size: 11px; color: var(--fg-50); }
 
 /* ---- 会话 ---- */
-.co-room { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.co-room { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .co-room-head { display: flex; align-items: center; gap: 11px; padding: 10px 20px; border-bottom: 1px solid var(--line-subtle); flex: 0 0 auto; }
 .co-room-name { font-size: 17px; font-weight: 640; letter-spacing: -0.015em; line-height: 1.2; }
 .co-room-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11.5px; color: var(--fg-50); flex-wrap: wrap; }
@@ -282,6 +282,7 @@
 .co-capsule:hover { color: var(--fg-100); }
 .co-process { width: 100%; max-width: 600px; padding: 6px 2px; border-radius: var(--radius); background: var(--bg-3); margin-top: 2px; }
 .co-tool-row { display: flex; align-items: center; gap: 8px; padding: 3px 11px; font-family: var(--font-mono); font-size: 11px; color: var(--fg-70); }
+.co-tool-row .t-name { color: var(--fg-70); }
 .co-tool-row .t-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .co-typing { display: inline-flex; align-items: center; gap: 4px; padding: 9px 11px; border-radius: 18px 18px 18px 7px; background: var(--bg-3); }
@@ -418,3 +419,22 @@
 	font-size: 11px; font-weight: 600; line-height: 17px; text-align: center;
 	font-variant-numeric: tabular-nums; margin-left: auto;
 }
+
+/* 房间设置弹层（⋯ 菜单）：贴着头部右侧展开 */
+.co-room-settings {
+	position: absolute;
+	top: 56px;
+	right: 16px;
+	z-index: 40;
+	width: 236px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px;
+	border-radius: var(--radius-lg);
+	background: var(--bg-2);
+	border: 1px solid var(--line-strong);
+	box-shadow: var(--shadow-popover);
+}
+.co-room-settings .co-opt > span { display: block; }
+.co-sys-line { display: flex; justify-content: center; }

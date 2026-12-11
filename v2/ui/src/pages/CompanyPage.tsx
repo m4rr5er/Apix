@@ -3,6 +3,7 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { MIcon } from "../components/MIcon";
+import { ct } from "../companyCopy";
 import { toastAtom, currentRoomIdAtom, pageAtom } from "../atoms";
 import {
 	AgentAvatar,
@@ -19,6 +20,7 @@ import {
 	randomAvatar,
 	statusDotClass,
 	type StyleProp,
+	type Turn,
 } from "../company";
 
 const STATUS_TEXT: Record<Employee["status"], string> = {
@@ -156,7 +158,7 @@ export function CompanyPage() {
 
 	const hire = async () => {
 		if (!draft.name.trim()) {
-			setToast("先给他起个名字");
+			setToast(ct("先给他起个名字"));
 			return;
 		}
 		const editingId = editingEmployee?.id;
@@ -210,7 +212,7 @@ export function CompanyPage() {
 		<div className="co-root">
 			<div className="co-head">
 				<div className="co-head-main">
-					<div className="co-title">数字员工</div>
+					<div className="co-title">{ct("数字员工")}</div>
 					<div className="co-sub">
 						你是这家公司的老板 —— {employees.length} 名员工在岗，{working} 名正在工作，{asks} 项等你确认
 					</div>
@@ -218,7 +220,7 @@ export function CompanyPage() {
 				<div className="co-actions">
 					<label className="co-search">
 						<MIcon name="search" size={13} />
-						<input placeholder="搜索员工" value={query} onChange={(e) => setQuery(e.target.value)} />
+						<input placeholder={ct("搜索员工")} value={query} onChange={(e) => setQuery(e.target.value)} />
 					</label>
 					<button className="co-btn" onClick={() => setNewGroup({ picked: employees.slice(0, 2).map((e) => e.id) })}>
 						<MIcon name="group" size={13} />
@@ -253,10 +255,10 @@ export function CompanyPage() {
 							<>
 								<div className="co-stats">
 									<div className="co-stat">
-										<div className="co-stat-k">在岗员工</div>
+										<div className="co-stat-k">{ct("在岗员工")}</div>
 										<div className="co-stat-v">
 											{employees.length}
-											<small>名</small>
+											<small>{ct("名")}</small>
 										</div>
 									</div>
 									<div className="co-stat">
@@ -266,7 +268,7 @@ export function CompanyPage() {
 										</div>
 										<div className="co-stat-v">
 											{working}
-											<small>名</small>
+											<small>{ct("名")}</small>
 										</div>
 									</div>
 									<div className="co-stat">
@@ -276,14 +278,14 @@ export function CompanyPage() {
 										</div>
 										<div className="co-stat-v" style={asks > 0 ? { color: "var(--warn)" } : undefined}>
 											{asks}
-											<small style={asks > 0 ? { color: "var(--warn)", opacity: 0.7 } : undefined}>项</small>
+											<small style={asks > 0 ? { color: "var(--warn)", opacity: 0.7 } : undefined}>{ct("项")}</small>
 										</div>
 									</div>
 									<div className="co-stat">
-										<div className="co-stat-k">进行中的群聊</div>
+										<div className="co-stat-k">{ct("进行中的群聊")}</div>
 										<div className="co-stat-v">
 											<RoomCount />
-											<small>个</small>
+											<small>{ct("个")}</small>
 										</div>
 									</div>
 								</div>
@@ -291,8 +293,8 @@ export function CompanyPage() {
 								<div className="co-roster">
 									{employees.length === 0 && (
 										<div className="co-empty">
-											<div className="t">还没有员工</div>
-											<div className="s">从「招纳新员工」开始 —— 选个岗位模板，或自己写职责。</div>
+											<div className="t">{ct("还没有员工")}</div>
+											<div className="s">{ct("从「招纳新员工」开始 —— 选个岗位模板，或自己写职责。")}</div>
 										</div>
 									)}
 									{employees
@@ -338,7 +340,7 @@ export function CompanyPage() {
 												<span className="co-row-actions">
 													<button
 														className="co-btn is-ghost is-sm"
-														title="私聊"
+														title={ct("私聊")}
 														onClick={(ev) => {
 															ev.stopPropagation();
 															void openDm(e.id);
@@ -348,7 +350,7 @@ export function CompanyPage() {
 													</button>
 													<button
 														className="co-btn is-ghost is-sm"
-														title="编辑员工"
+														title={ct("编辑员工")}
 														onClick={(ev) => {
 															ev.stopPropagation();
 															setEditingEmployee(e);
@@ -366,7 +368,7 @@ export function CompanyPage() {
 													</button>
 													<button
 														className="co-btn is-ghost is-sm"
-														title="移除员工"
+														title={ct("移除员工")}
 														onClick={async (ev) => {
 															ev.stopPropagation();
 															if (!window.confirm(`把「${e.name}」从公司移除？记忆文件会保留在磁盘上。`)) return;
@@ -424,7 +426,7 @@ export function CompanyPage() {
 									<div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
 										<button
 											className="co-av-btn"
-											title="编辑头像"
+											title={ct("编辑头像")}
 											onClick={() => setEditing({ employeeId: null })}
 										>
 											<Avatar avatar={draft.avatar} name={draft.name || "新"} size="s56" />
@@ -433,7 +435,7 @@ export function CompanyPage() {
 											</span>
 										</button>
 										<div style={{ flex: 1, minWidth: 0 }}>
-											<div style={{ fontSize: 12.5, fontWeight: 600 }}>头像</div>
+											<div style={{ fontSize: 12.5, fontWeight: 600 }}>{ct("头像")}</div>
 											<div className="co-hint" style={{ marginTop: 2 }}>
 												入职时随机生成，之后随时可改
 											</div>
@@ -457,25 +459,25 @@ export function CompanyPage() {
 										</div>
 									)}
 									<div className="co-field">
-										<label>姓名</label>
-										<input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder="例如：日志分析师" />
+										<label>{ct("姓名")}</label>
+										<input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder={ct("例如：日志分析师")} />
 									</div>
 									<div className="co-field">
-										<label>岗位</label>
-										<input value={draft.role} onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))} placeholder="例如：逆向 · 日志分析" />
+										<label>{ct("岗位")}</label>
+										<input value={draft.role} onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))} placeholder={ct("例如：逆向 · 日志分析")} />
 									</div>
 									<div className="co-field">
-										<label>职责</label>
+										<label>{ct("职责")}</label>
 										<textarea value={draft.purpose} onChange={(e) => setDraft((d) => ({ ...d, purpose: e.target.value }))} />
 									</div>
 									<div className="co-field">
-										<label>模型链</label>
+										<label>{ct("模型链")}</label>
 										<input
 											value={draft.models}
-											placeholder="留空 = 用默认模型，可填 provider/model"
+											placeholder={ct("留空 = 用默认模型，可填 provider/model")}
 											onChange={(e) => setDraft((d) => ({ ...d, models: e.target.value }))}
 										/>
-										<div className="co-hint">主模型失败时自动降级到下一个；留空表示跟随 pi 的默认模型</div>
+										<div className="co-hint">{ct("主模型失败时自动降级到下一个；留空表示跟随 pi 的默认模型")}</div>
 									</div>
 									<button className="co-btn is-primary" style={{ height: 30 }} onClick={() => void hire()}>
 										<MIcon name={editingEmployee ? "check" : "person_add"} size={13} />
@@ -503,7 +505,7 @@ export function CompanyPage() {
 				{tab === "roster" && current && (
 					<aside className="co-inspector">
 						<div className="co-insp-head">
-							<button className="co-av-btn" title="编辑头像" onClick={() => setEditing({ employeeId: current.id })}>
+							<button className="co-av-btn" title={ct("编辑头像")} onClick={() => setEditing({ employeeId: current.id })}>
 								<Avatar avatar={current.avatar} name={current.name} size="s72" />
 								<span className="co-av-pen">
 									<MIcon name="edit" size={11} />
@@ -536,7 +538,7 @@ export function CompanyPage() {
 							{inspectorTab === "overview" && (
 								<>
 									<div className="co-kv">
-										<div className="co-kv-k">状态</div>
+										<div className="co-kv-k">{ct("状态")}</div>
 										<div className="co-kv-v">
 											<span className={`co-status ${current.status === "ask" ? "is-ask" : ""}`} style={{ width: "auto" }}>
 												<span className={`co-dot ${statusDotClass(current.status)}`} />
@@ -546,7 +548,7 @@ export function CompanyPage() {
 										</div>
 									</div>
 									<div className="co-kv">
-										<div className="co-kv-k">模型链</div>
+										<div className="co-kv-k">{ct("模型链")}</div>
 										<div className="co-kv-v">
 											<span className="co-chain" style={{ width: "auto", justifyContent: "flex-start" }}>
 												{current.model_chain.map((m, i) => (
@@ -559,13 +561,13 @@ export function CompanyPage() {
 										</div>
 									</div>
 									<div className="co-kv">
-										<div className="co-kv-k">职责</div>
+										<div className="co-kv-k">{ct("职责")}</div>
 										<div className="co-kv-v" style={{ display: "block", lineHeight: 1.55, color: "var(--fg-70)", fontSize: 12 }}>
 											{current.purpose || "尚未填写"}
 										</div>
 									</div>
 									<div className="co-sub-head">
-										<span className="grow">全局记忆</span>
+										<span className="grow">{ct("全局记忆")}</span>
 										<button className="co-btn is-ghost is-sm" onClick={() => setInspectorTab("memory")}>
 											查看
 										</button>
@@ -582,16 +584,16 @@ export function CompanyPage() {
 										<div className="co-fact" key={f + i}>
 											<span style={{ color: "var(--fg-30)" }}>·</span>
 											<span className="txt">{f.replace(/^- /, "")}</span>
-											<button className="co-btn is-ghost is-sm del" title="删除" onClick={() => void removeMemory(i)}>
+											<button className="co-btn is-ghost is-sm del" title={ct("删除")} onClick={() => void removeMemory(i)}>
 												<MIcon name="close" size={11} />
 											</button>
 										</div>
 									))}
-									{memory && memory.facts.length === 0 && <div className="co-hint">还没有记忆，边做边学。</div>}
+									{memory && memory.facts.length === 0 && <div className="co-hint">{ct("还没有记忆，边做边学。")}</div>}
 									<div className="co-mem-add">
 										<input
 											value={memDraft}
-											placeholder="让他记住一件事…"
+											placeholder={ct("让他记住一件事…")}
 											onChange={(e) => setMemDraft(e.target.value)}
 											onKeyDown={(e) => {
 												if (e.key === "Enter") void addMemory();
@@ -603,7 +605,7 @@ export function CompanyPage() {
 									</div>
 									{memory && memory.topics.length > 0 && (
 										<>
-											<div className="co-sub-head">主题文件</div>
+											<div className="co-sub-head">{ct("主题文件")}</div>
 											{memory.topics.map((t) => (
 												<div className="co-fact" key={t}>
 													<span style={{ color: "var(--fg-30)" }}>·</span>
@@ -621,7 +623,7 @@ export function CompanyPage() {
 							)}
 
 							{inspectorTab === "runs" && (
-								<div className="co-hint">任务视图随 P2 接入 fleet 台账。</div>
+								<div className="co-hint">{ct("任务视图随 P2 接入 fleet 台账。")}</div>
 							)}
 						</div>
 					</aside>
@@ -632,8 +634,8 @@ export function CompanyPage() {
 				<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && setNewGroup(null)}>
 					<div className="co-sheet narrow">
 						<div className="co-sheet-head">
-							<div className="co-sheet-title">发起群聊</div>
-							<div className="co-sheet-sub">勾选要拉进来的员工。群里 @ 到谁，谁就用自己的全局记忆作答。</div>
+							<div className="co-sheet-title">{ct("发起群聊")}</div>
+							<div className="co-sheet-sub">{ct("勾选要拉进来的员工。群里 @ 到谁，谁就用自己的全局记忆作答。")}</div>
 						</div>
 						<div className="co-sheet-body" style={{ overflowY: "auto", padding: "0 12px 10px" }}>
 							{employees.map((e) => {
@@ -681,7 +683,7 @@ export function CompanyPage() {
 										setNewGroup(null);
 										setRoomId(room.id);
 										setPage("room");
-										setToast("群聊已创建");
+										setToast(ct("群聊已创建"));
 									} catch (err) {
 										setToast(`创建失败：${String(err)}`);
 									}
@@ -701,7 +703,7 @@ export function CompanyPage() {
 					onSave={async (avatar) => {
 						if (editing.employeeId) {
 							await companyApi.setAvatar(editing.employeeId, avatar);
-							setToast("头像已更新");
+							setToast(ct("头像已更新"));
 							void load();
 						} else {
 							setDraft((d) => ({ ...d, avatar }));
@@ -711,6 +713,42 @@ export function CompanyPage() {
 				/>
 			)}
 		</div>
+	);
+}
+
+/** 任务 tab：这个员工最近的回合（跨房间）。 */
+function EmployeeRuns({ employeeId }: { employeeId: string }) {
+	const revision = useAtomValue(companyRevisionAtom);
+	const [turns, setTurns] = useState<Turn[]>([]);
+	useEffect(() => {
+		let live = true;
+		void companyApi
+			.listEmployeeTurns(employeeId)
+			.then((list) => live && setTurns(list))
+			.catch(() => live && setTurns([]));
+		return () => {
+			live = false;
+		};
+	}, [employeeId, revision]);
+
+	if (turns.length === 0) return <div className="co-hint">{ct("还没跑过回合")}</div>;
+	const tone = (st: Turn["status"]) =>
+		st === "done" ? "var(--ok)" : st === "failed" ? "var(--err)" : st === "running" ? "var(--info)" : "var(--fg-50)";
+	return (
+		<>
+			{turns.map((t) => (
+				<div className="co-fact" key={t.id} style={{ alignItems: "center" }}>
+					<span className="co-dot" style={{ background: tone(t.status), boxShadow: "none" }} />
+					<span className="txt" style={{ lineHeight: 1.45 }}>
+						{(t.output || t.error || t.status).slice(0, 60)}
+					</span>
+					<span style={{ fontSize: 11, color: "var(--fg-50)", whiteSpace: "nowrap" }}>
+						{t.tool_count > 0 ? `${t.tool_count} ${ct("个工具")} · ` : ""}
+						{t.duration_ms ? `${Math.round(t.duration_ms / 1000)}s` : t.status}
+					</span>
+				</div>
+			))}
+		</>
 	);
 }
 
@@ -786,13 +824,13 @@ function AvatarSheet({
 		<div className="co-scrim" onClick={(e) => e.target === e.currentTarget && onCancel()}>
 			<div className="co-sheet">
 				<div className="co-sheet-head">
-					<div className="co-sheet-title">员工头像</div>
-					<div className="co-sheet-sub">31 种风格 · 随机生成，也可以逐项调</div>
+					<div className="co-sheet-title">{ct("员工头像")}</div>
+					<div className="co-sheet-sub">{ct("31 种风格 · 随机生成，也可以逐项调")}</div>
 				</div>
 				<div className="co-av-editor">
 					<div className="co-av-styles">
 						<div className="co-av-styles-head">
-							<span>风格</span>
+							<span>{ct("风格")}</span>
 							<span>{AVATAR_STYLES.length}</span>
 						</div>
 						<div className="co-av-styles-list">
@@ -828,12 +866,12 @@ function AvatarSheet({
 										换一个
 									</button>
 								</div>
-								<div className="co-hint">种子决定随机结果 —— 同一颗种子永远是同一张脸</div>
+								<div className="co-hint">{ct("种子决定随机结果 —— 同一颗种子永远是同一张脸")}</div>
 							</div>
 						</div>
 						<div className="co-av-controls">
 							<div className="co-opt" style={{ gridColumn: "1 / -1" }}>
-								<label>背景色</label>
+								<label>{ct("背景色")}</label>
 								<div className="co-swatches">
 									{AVATAR_BG.map((c) => (
 										<button
@@ -848,7 +886,7 @@ function AvatarSheet({
 								</div>
 							</div>
 							<div className="co-opt">
-								<label>圆角</label>
+								<label>{ct("圆角")}</label>
 								<input
 									type="range"
 									min={0}
@@ -858,7 +896,7 @@ function AvatarSheet({
 								/>
 							</div>
 							<div className="co-opt">
-								<label>缩放</label>
+								<label>{ct("缩放")}</label>
 								<input
 									type="range"
 									min={60}
@@ -873,7 +911,7 @@ function AvatarSheet({
 										<div className="co-opt" key={it.prop}>
 											<label>{propLabel(it.prop)}</label>
 											<select value={it.cur ?? ""} onChange={(e) => setOpt(it.prop, e.target.value ? [e.target.value] : undefined)}>
-												<option value="">随机</option>
+												<option value="">{ct("随机")}</option>
 												{it.values.map((v) => (
 													<option key={v} value={v}>
 														{propValueLabel(v)}
@@ -915,8 +953,8 @@ function AvatarSheet({
 									<div className="co-opt" key={it.prop}>
 										<label>{propLabel(it.prop)}</label>
 										<select value={(draft.options ?? {})[it.prop] === true ? "1" : ""} onChange={(e) => setOpt(it.prop, e.target.value === "1" ? true : undefined)}>
-											<option value="">否</option>
-											<option value="1">是</option>
+											<option value="">{ct("否")}</option>
+											<option value="1">{ct("是")}</option>
 										</select>
 									</div>
 								);

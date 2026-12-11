@@ -221,7 +221,6 @@ impl CompanyService {
             last_preview: None,
             archived: false,
             unread: 0,
-            pending_approvals: 0,
             created_at: now,
             updated_at: now,
         };
@@ -278,6 +277,10 @@ impl CompanyService {
 
     pub fn list_messages(&self, room_id: &str, before_seq: Option<i64>, limit: i64) -> Result<Vec<Message>, String> {
         self.lock().list_messages(room_id, before_seq, limit)
+    }
+
+    pub fn list_turns_by_employee(&self, employee_id: &str) -> Result<Vec<Turn>, String> {
+        self.lock().list_turns_by_employee(employee_id, 20)
     }
 
     pub fn list_turns(&self, room_id: &str) -> Result<Vec<Turn>, String> {
@@ -402,6 +405,7 @@ impl CompanyService {
                     output: None,
                     error: None,
                     tool_count: 0,
+                    tools: vec![],
                     duration_ms: None,
                     started_at: None,
                     ended_at: None,
@@ -637,7 +641,7 @@ impl CompanyService {
                 }
             }
             if let Err(e) = spawned {
-                self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("spawn 失败：{e}")), 0).await;
+                self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("spawn 失败：{e}")), 0, vec![]).await;
                 return;
             }
             self.sessions.lock().map(|mut s| s.insert(session_id.clone())).ok();
@@ -649,7 +653,7 @@ impl CompanyService {
 【本轮】
 {}", ctx, trigger.body);
         if let Err(e) = host.prompt(&session_id, &turn_prompt).await {
-            self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("prompt 被拒绝：{e}")), 0).await;
+            self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("prompt 被拒绝：{e}")), 0, vec![]).await;
             return;
         }
 
@@ -657,6 +661,8 @@ impl CompanyService {
         let deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
         let mut text = String::new();
         let mut tools = 0u32;
+        let mut tool_trace: Vec<TurnTool> = Vec::new();
+        let mut pending_tool: Option<(String, String, Instant)> = None;
         let mut failure: Option<String> = None;
 
         loop {
@@ -685,9 +691,24 @@ impl CompanyService {
             }
             let ty = payload.get("type").and_then(|t| t.as_str()).unwrap_or("");
             match ty {
-                "tool_start" | "tool_execution_start" => {
+                "tool_execution_start" => {
+                    let (name, summary) = tool_brief(&payload);
+                    pending_tool = Some((name, summary, Instant::now()));
                     tools += 1;
                     self.emit(json!({ "kind": "turn-tool", "roomId": turn.room_id, "turnId": turn.id, "toolCount": tools }));
+                }
+                "tool_execution_end" => {
+                    if let Some((name, summary, started)) = pending_tool.take() {
+                        tool_trace.push(TurnTool {
+                            name,
+                            summary,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                        });
+                        // 有界：只留最近 50 条，避免长任务把回合行撑爆
+                        if tool_trace.len() > 50 {
+                            tool_trace.remove(0);
+                        }
+                    }
                 }
                 "message_update" => {
                     // message_update 携带的是「到目前为止的完整 assistant message」，
@@ -728,7 +749,7 @@ impl CompanyService {
             None if text.trim().is_empty() => Err("回合结束但没有产出".into()),
             None => Ok(text),
         };
-        self.finish_turn(&mut turn, &employee.id, &employee.name, outcome, tools).await;
+        self.finish_turn(&mut turn, &employee.id, &employee.name, outcome, tools, tool_trace).await;
     }
 
     /// 结算：写员工消息 → 状态回空闲 → 接力 → 继续 pump。
@@ -739,6 +760,7 @@ impl CompanyService {
         employee_name: &str,
         outcome: Result<String, String>,
         tools: u32,
+        tool_trace: Vec<TurnTool>,
     ) {
         // 老板已经点过「停止」→ 这个回合在 DB 里是 aborted，迟到的 agent_end 不许翻案
         if let Ok(Some(latest)) = self.lock().get_turn(&turn.id) {
@@ -753,6 +775,7 @@ impl CompanyService {
         let now = now_ms();
         turn.ended_at = Some(now);
         turn.tool_count = tools;
+        turn.tools = tool_trace;
         turn.duration_ms = turn.started_at.map(|s| now.saturating_sub(s));
 
         match &outcome {
@@ -799,14 +822,23 @@ impl CompanyService {
             }
             self.emit(json!({ "kind": "messages", "roomId": turn.room_id }));
 
+            // 滚动摘要：累计够 40 条就把更早的压成有界文本（无模型参与，确定性、零成本）
+            let _ = self.compact_room(&turn.room_id);
+            // 记忆候选：员工明确说「记住…」时进待采纳队列（不自动落盘）
+            self.collect_memory_candidates(employee_id, &turn.room_id, &turn.id, text);
+
             // 接力
             if let Some(room) = room {
+                // 「已参与」= 已经真跑过（done/running/failed）的人。
+                // 不能把 queued 也算进去：老板一条消息 @ 了 A 和 B 时，B 的回合虽然已排队，
+                // 但 A 在收尾时把活转交给 B 是合法且常见的——把 queued 当已参与会让转交永远被吞。
                 let visited: HashSet<String> = {
                     let store = self.lock();
                     store
                         .list_chain(&turn.chain_id)
                         .unwrap_or_default()
                         .into_iter()
+                        .filter(|t| t.status != TurnStatus::Queued)
                         .map(|t| t.employee_id)
                         .collect()
                 };
@@ -828,6 +860,7 @@ impl CompanyService {
                                 output: None,
                                 error: None,
                                 tool_count: 0,
+                                tools: vec![],
                                 duration_ms: None,
                                 started_at: None,
                                 ended_at: None,
@@ -853,6 +886,122 @@ impl CompanyService {
         self.pump(turn.room_id.clone());
     }
 
+    /// 房间摘要：把「上一次摘要之后、最近 20 条之前」的消息压成一行一条，
+    /// 总量硬顶 800 字。不调模型——确定性、零成本，够用且不会突然失败。
+    fn compact_room(&self, room_id: &str) -> Result<(), String> {
+        const KEEP_RECENT: i64 = 20;
+        const MAX_DIGEST_CHARS: usize = 800;
+        let (dict, total) = {
+            let store = self.lock();
+            let room = store.get_room(room_id)?.ok_or_else(|| "room not found".to_string())?;
+            let all = store.list_messages(room_id, None, 200)?;
+            (room.digest_upto_seq, all)
+        };
+        let max_seq = total.last().map(|m| m.seq).unwrap_or(0);
+        if max_seq - dict < 40 {
+            return Ok(()); // 还没攒够
+        }
+        let upto = max_seq - KEEP_RECENT;
+        let slice: Vec<&Message> = total.iter().filter(|m| m.seq > dict && m.seq <= upto).collect();
+        if slice.is_empty() {
+            return Ok(());
+        }
+        let names: HashMap<String, String> = self
+            .list_employees()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.id, e.name))
+            .collect();
+        let mut lines: Vec<String> = slice
+            .iter()
+            .filter(|m| m.author_kind != AuthorKind::System)
+            .map(|m| {
+                let who = match m.author_kind {
+                    AuthorKind::Owner => "老板".to_string(),
+                    AuthorKind::Employee => names.get(m.author_id.as_deref().unwrap_or("")).cloned().unwrap_or_else(|| "员工".into()),
+                    AuthorKind::System => "系统".into(),
+                };
+                let body: String = m.body.replace('\n', " ").chars().take(60).collect();
+                format!("{who}：{body}")
+            })
+            .collect();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let mut digest = lines.join("\n");
+        if digest.chars().count() > MAX_DIGEST_CHARS {
+            let tail: String = digest.chars().rev().take(MAX_DIGEST_CHARS).collect();
+            digest = tail.chars().rev().collect();
+            digest.insert_str(0, "…");
+        }
+        self.lock().set_room_digest(room_id, &digest, upto)?;
+        let _ = lines.drain(..);
+        Ok(())
+    }
+
+    /// 从员工输出里捞「明确要求记住」的句子，进待采纳队列（老板点了才落盘）。
+    fn collect_memory_candidates(&self, employee_id: &str, room_id: &str, turn_id: &str, text: &str) {
+        const MARKERS: [&str; 5] = ["记住", "记下", "以后都", "以后要", "下次要"];
+        let mut added = 0;
+        for raw in text.lines() {
+            if added >= 3 {
+                break;
+            }
+            let line = raw.trim().trim_start_matches(['-', '*', '·', ' ']).trim();
+            if line.chars().count() < 8 || line.chars().count() > 200 {
+                continue;
+            }
+            if !MARKERS.iter().any(|m| line.contains(m)) {
+                continue;
+            }
+            let p = PendingMemory {
+                id: uuid::Uuid::new_v4().to_string(),
+                employee_id: employee_id.to_string(),
+                text: line.to_string(),
+                room_id: Some(room_id.to_string()),
+                turn_id: Some(turn_id.to_string()),
+                created_at: now_ms(),
+            };
+            if self.lock().insert_pending(&p).is_ok() {
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.emit(json!({ "kind": "memory", "employeeId": employee_id }));
+        }
+    }
+
+    /// 重试一个失败/被中止的回合：同一条触发消息、同一个员工，重开一条新链。
+    pub fn retry_turn(self: &Arc<Self>, turn_id: &str) -> Result<String, String> {
+        let src = self.lock().get_turn(turn_id)?.ok_or_else(|| format!("turn not found: {turn_id}"))?;
+        if !matches!(src.status, TurnStatus::Failed | TurnStatus::Aborted) {
+            return Err("只有失败/已中止的回合可以重试".into());
+        }
+        let t = Turn {
+            id: uuid::Uuid::new_v4().to_string(),
+            room_id: src.room_id.clone(),
+            chain_id: src.trigger_message_id.clone(),
+            trigger_message_id: src.trigger_message_id.clone(),
+            employee_id: src.employee_id.clone(),
+            reason: src.reason.clone(),
+            depth: 0,
+            status: TurnStatus::Queued,
+            session_id: None,
+            output: None,
+            error: None,
+            tool_count: 0,
+            tools: vec![],
+            duration_ms: None,
+            started_at: None,
+            ended_at: None,
+            created_at: now_ms(),
+        };
+        self.lock().insert_turn(&t)?;
+        self.emit(json!({ "kind": "turns", "roomId": t.room_id }));
+        self.pump(t.room_id.clone());
+        Ok(t.id)
+    }
+
     fn system_message(&self, room_id: &str, text: &str) {
         let store = self.lock();
         if let Ok(seq) = store.next_seq(room_id) {
@@ -862,6 +1011,29 @@ impl CompanyService {
             let _ = store.touch_room(room_id, &preview, false);
         }
     }
+}
+
+/// 工具事件的「名字 + 一句话摘要」，给「执行过程」展开用。
+fn tool_brief(payload: &serde_json::Value) -> (String, String) {
+    let name = payload
+        .get("toolName")
+        .or_else(|| payload.get("name"))
+        .or_else(|| payload.get("tool"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("tool")
+        .to_string();
+    let args = payload.get("args").or_else(|| payload.get("input"));
+    let summary = args
+        .and_then(|a| {
+            for k in ["command", "path", "file", "pattern", "query", "url"] {
+                if let Some(v) = a.get(k).and_then(|v| v.as_str()) {
+                    return Some(v.to_string());
+                }
+            }
+            a.as_str().map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+    (name, summary.chars().take(80).collect())
 }
 
 /// 把 provider / 运行时错误翻成一句能直接指导动作的话。
@@ -1014,5 +1186,59 @@ mod error_copy_tests {
         let msg = friendly_turn_error(&raw);
         assert!(msg.chars().count() <= 122);
         assert!(!msg.contains("json junk"));
+    }
+}
+
+#[cfg(test)]
+mod relay_chain_tests {
+    //! 接力去重的语义钉子：queued 不算「已参与」。
+    use crate::core::company::scheduler::{decide_handoff, HandoffDecision};
+    use crate::core::company::types::{Turn, TurnReason, TurnStatus};
+    use std::collections::HashSet;
+
+    fn visited_of(turns: &[Turn]) -> HashSet<String> {
+        turns
+            .iter()
+            .filter(|t| t.status != TurnStatus::Queued)
+            .map(|t| t.employee_id.clone())
+            .collect()
+    }
+
+    fn turn(emp: &str, status: TurnStatus) -> Turn {
+        Turn {
+            id: format!("t-{emp}-{:?}", status),
+            room_id: "r".into(),
+            chain_id: "c".into(),
+            trigger_message_id: "m".into(),
+            employee_id: emp.into(),
+            reason: TurnReason::Mention,
+            depth: 0,
+            status,
+            session_id: None,
+            output: None,
+            error: None,
+            tool_count: 0,
+            tools: vec![],
+            duration_ms: None,
+            started_at: None,
+            ended_at: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn queued_turns_do_not_block_handoff() {
+        // A 已跑完、B 还排队 —— A 转交给 B 必须放行
+        let chain = vec![turn("a", TurnStatus::Done), turn("b", TurnStatus::Queued)];
+        let visited = visited_of(&chain);
+        assert_eq!(visited.len(), 1);
+        assert_eq!(decide_handoff(0, 3, &visited, "b"), HandoffDecision::Allow { depth: 1 });
+    }
+
+    #[test]
+    fn completed_member_blocks_second_handoff() {
+        let chain = vec![turn("a", TurnStatus::Done), turn("b", TurnStatus::Done)];
+        let visited = visited_of(&chain);
+        assert_eq!(decide_handoff(1, 3, &visited, "a"), HandoffDecision::AlreadyInChain);
     }
 }

@@ -1225,6 +1225,11 @@ pub async fn company_list_turns(state: State<'_, Arc<AppState>>, room_id: String
 }
 
 #[tauri::command]
+pub async fn company_list_employee_turns(state: State<'_, Arc<AppState>>, employee_id: String) -> Result<Value, String> {
+    serde_json::to_value(state.company.list_turns_by_employee(&employee_id)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn company_send(
     state: State<'_, Arc<AppState>>,
     room_id: String,
@@ -1238,6 +1243,11 @@ pub async fn company_send(
         .collect();
     let outcome = state.company.clone().send(&room_id, &text, Some(parsed)).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_retry_turn(state: State<'_, Arc<AppState>>, turn_id: String) -> Result<String, String> {
+    state.company.clone().retry_turn(&turn_id)
 }
 
 #[tauri::command]

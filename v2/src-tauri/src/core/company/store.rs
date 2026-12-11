@@ -50,7 +50,6 @@ CREATE TABLE IF NOT EXISTS rooms (
 	last_preview TEXT,
 	archived INTEGER NOT NULL DEFAULT 0,
 	unread INTEGER NOT NULL DEFAULT 0,
-	pending_approvals INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
@@ -83,6 +82,7 @@ CREATE TABLE IF NOT EXISTS turns (
 	output TEXT,
 	error TEXT,
 	tool_count INTEGER NOT NULL DEFAULT 0,
+	tools TEXT NOT NULL DEFAULT '[]',
 	duration_ms INTEGER,
 	started_at INTEGER,
 	ended_at INTEGER,
@@ -269,15 +269,14 @@ impl CompanyStore {
             last_preview: r.get(13)?,
             archived: r.get::<_, i64>(14)? != 0,
             unread: r.get::<_, i64>(15)? as u32,
-            pending_approvals: r.get::<_, i64>(16)? as u32,
-            created_at: r.get::<_, i64>(17)? as u64,
-            updated_at: r.get::<_, i64>(18)? as u64,
+            created_at: r.get::<_, i64>(16)? as u64,
+            updated_at: r.get::<_, i64>(17)? as u64,
         })
     }
 
     const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at";
-    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,pending_approvals,created_at,updated_at";
-    const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,duration_ms,started_at,ended_at,created_at";
+    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at";
+    const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,tools,duration_ms,started_at,ended_at,created_at";
 
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
@@ -295,6 +294,21 @@ impl CompanyStore {
 
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch(SCHEMA).map_err(|e| format!("company schema: {e}"))?;
+        // 轻量迁移：老库补 turns.tools；去掉死字段 rooms.pending_approvals
+        let _ = conn.execute("ALTER TABLE turns ADD COLUMN tools TEXT NOT NULL DEFAULT '[]'", []);
+        let has_dead: bool = conn
+            .prepare("PRAGMA table_info(rooms)")
+            .and_then(|mut st| {
+                let names: Vec<String> = st
+                    .query_map([], |r| r.get::<_, String>(1))?
+                    .filter_map(|x| x.ok())
+                    .collect();
+                Ok(names.iter().any(|n| n == "pending_approvals"))
+            })
+            .unwrap_or(false);
+        if has_dead {
+            let _ = conn.execute("ALTER TABLE rooms DROP COLUMN pending_approvals", []);
+        }
         Ok(Self { conn })
     }
 
@@ -368,8 +382,8 @@ impl CompanyStore {
             .execute(
                 "INSERT INTO rooms (id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,
                    relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,
-                   unread,pending_approvals,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                   unread,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![
                     r.id,
                     room_kind_str(&r.kind),
@@ -387,7 +401,6 @@ impl CompanyStore {
                     r.last_preview,
                     r.archived as i64,
                     r.unread as i64,
-                    r.pending_approvals as i64,
                     r.created_at as i64,
                     r.updated_at as i64,
                 ],
@@ -553,8 +566,8 @@ impl CompanyStore {
         self.conn
             .execute(
                 "INSERT INTO turns (id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,
-                   session_id,output,error,tool_count,duration_ms,started_at,ended_at,created_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                   session_id,output,error,tool_count,tools,duration_ms,started_at,ended_at,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
                 params![
                     t.id,
                     t.room_id,
@@ -568,6 +581,7 @@ impl CompanyStore {
                     t.output,
                     t.error,
                     t.tool_count as i64,
+                    json_vec(&t.tools),
                     t.duration_ms.map(|v| v as i64),
                     t.started_at.map(|v| v as i64),
                     t.ended_at.map(|v| v as i64),
@@ -582,7 +596,7 @@ impl CompanyStore {
         self.conn
             .execute(
                 "UPDATE turns SET status=?2, session_id=?3, output=?4, error=?5, tool_count=?6,
-                   duration_ms=?7, started_at=?8, ended_at=?9 WHERE id=?1",
+                   tools=?7, duration_ms=?8, started_at=?9, ended_at=?10 WHERE id=?1",
                 params![
                     t.id,
                     turn_status_str(&t.status),
@@ -590,6 +604,7 @@ impl CompanyStore {
                     t.output,
                     t.error,
                     t.tool_count as i64,
+                    json_vec(&t.tools),
                     t.duration_ms.map(|v| v as i64),
                     t.started_at.map(|v| v as i64),
                     t.ended_at.map(|v| v as i64),
@@ -621,10 +636,11 @@ impl CompanyStore {
             output: r.get(9)?,
             error: r.get(10)?,
             tool_count: r.get::<_, i64>(11)? as u32,
-            duration_ms: r.get::<_, Option<i64>>(12)?.map(|v| v as u64),
-            started_at: r.get::<_, Option<i64>>(13)?.map(|v| v as u64),
-            ended_at: r.get::<_, Option<i64>>(14)?.map(|v| v as u64),
-            created_at: r.get::<_, i64>(15)? as u64,
+            tools: parse_vec::<TurnTool>(&r.get::<_, String>(12)?),
+            duration_ms: r.get::<_, Option<i64>>(13)?.map(|v| v as u64),
+            started_at: r.get::<_, Option<i64>>(14)?.map(|v| v as u64),
+            ended_at: r.get::<_, Option<i64>>(15)?.map(|v| v as u64),
+            created_at: r.get::<_, i64>(16)? as u64,
         })
     }
 
@@ -648,6 +664,19 @@ impl CompanyStore {
         let mut out: Vec<Turn> = rows.filter_map(|r| r.ok()).collect();
         out.reverse();
         Ok(out)
+    }
+
+    /// 某员工最近的回合（跨房间），任务 tab 用。
+    pub fn list_turns_by_employee(&self, employee_id: &str, limit: i64) -> Result<Vec<Turn>, String> {
+        let sql = format!(
+            "SELECT {} FROM turns WHERE employee_id=?1 ORDER BY created_at DESC LIMIT ?2",
+            Self::TURN_COLS
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![employee_id, limit], Self::map_turn)
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn list_chain(&self, chain_id: &str) -> Result<Vec<Turn>, String> {
@@ -791,7 +820,6 @@ mod tests {
             last_preview: None,
             archived: false,
             unread: 0,
-            pending_approvals: 0,
             created_at: 1,
             updated_at: 1,
         }
@@ -881,6 +909,7 @@ mod tests {
             output: None,
             error: None,
             tool_count: 0,
+            tools: vec![],
             duration_ms: None,
             started_at: None,
             ended_at: None,

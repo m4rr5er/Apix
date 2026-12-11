@@ -264,6 +264,10 @@ function RoomRow({
 	);
 }
 
+// 侧栏会话树：每个项目先渲染这么多行，其余折叠成「还有 N 个」。
+// 300+ 会话时一次性铺开 300 个 DOM 行，每次 rescan 全量重建，是本仓库最大的渲染热点。
+const TREE_PAGE = 40;
+
 // ---------- workspace section: three switchable lists ----------
 
 const TAB_LABELS: Array<{ id: "active" | "messages" | "projects"; label: string; title: string }> = [
@@ -654,6 +658,7 @@ function TeamsList() {
 // ---- list C: the workspace folder tree (existing structure, unchanged) ----
 
 function ChatTree() {
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const t = useT();
   const projects = useAtomValue(projectsAtom);
   const sessions = useAtomValue(sessionsAtom);
@@ -856,9 +861,21 @@ function ChatTree() {
             {items.length > 0 && (
               <div className={`tree-children-shell${isCollapsed ? " is-collapsed" : ""}`}>
                 <div className="tree-children">
-                  {items.map((s) => (
+                  {items.slice(0, expandedProjects[p.id] ? items.length : TREE_PAGE).map((s) => (
                     <SessionTreeRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => openInMain(s)} />
                   ))}
+                  {items.length > TREE_PAGE && !expandedProjects[p.id] && (
+                    <button
+                      className="tree-row"
+                      style={{ color: "var(--fg-50)", fontSize: 11.5 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedProjects((prev) => ({ ...prev, [p.id]: true }));
+                      }}
+                    >
+                      还有 {items.length - TREE_PAGE} 个会话
+                    </button>
+                  )}
                 </div>
               </div>
             )}

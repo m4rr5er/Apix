@@ -117,8 +117,6 @@ pub struct Room {
     pub last_preview: Option<String>,
     pub archived: bool,
     pub unread: u32,
-    /// 待老板确认的审批数
-    pub pending_approvals: u32,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -190,6 +188,16 @@ pub enum TurnReason {
     Handoff,
 }
 
+/// 一条工具调用轨迹：名字 + 一句话摘要 + 耗时。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TurnTool {
+    pub name: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Turn {
     pub id: String,
@@ -205,6 +213,9 @@ pub struct Turn {
     pub output: Option<String>,
     pub error: Option<String>,
     pub tool_count: u32,
+    /// 本回合的工具轨迹（有界：只留最近 50 条，供「执行过程」展开）
+    #[serde(default)]
+    pub tools: Vec<TurnTool>,
     pub duration_ms: Option<u64>,
     pub started_at: Option<u64>,
     pub ended_at: Option<u64>,

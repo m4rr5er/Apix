@@ -234,7 +234,6 @@ pub fn seed_if_empty(store: &CompanyStore, user_data_dir: &Path) -> Result<(usiz
             last_preview: None,
             archived: false,
             unread: 0,
-            pending_approvals: 0,
             created_at: now,
             updated_at: now,
         };

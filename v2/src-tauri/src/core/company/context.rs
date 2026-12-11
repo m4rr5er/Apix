@@ -122,6 +122,7 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
     out.push_str(
         "\n【纪律】\n\
          - 只回复与你职责相关的部分；不属于你的，用 @同事名 交给他，一句话说清要什么。\n\
+         - 转交时必须在正文里原样写出对方的 @名字（不写就不算转交，对方不会被叫醒）；不要 @ 自己。\n\
          - 不要复述别人已经说过的结论；有新信息才开口。\n\
          - 涉及破坏性操作（删文件、重启服务、改线上配置）先说明再动手。\n\
          - 输出直接给结论与证据，不要客套。\n",
@@ -170,7 +171,6 @@ mod tests {
             last_preview: None,
             archived: false,
             unread: 0,
-            pending_approvals: 0,
             created_at: 0,
             updated_at: 0,
         }

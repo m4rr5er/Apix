@@ -250,6 +250,10 @@ const en: Record<string, string> = {
   "更新凭据": "Update credentials",
 };
 
+// 公司域（数字员工）文案：单独一文件维护，这里合并进来，缺 key 仍回落中文
+import { companyEn } from "./companyCopy";
+Object.assign(en, companyEn);
+
 export function translate(zh: string, lang: string | undefined): string {
   if (lang !== "en") return zh;
   return en[zh] ?? zh;

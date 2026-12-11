@@ -3281,7 +3281,7 @@ function ThinkingRow({ text, streaming, thinkMs, thinkStartMs }: { text: string;
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!streaming) return;
-    const id = setInterval(() => setTick((t) => t + 1), 150);
+    const id = setInterval(() => setTick((t) => t + 1), 250);
     return () => clearInterval(id);
   }, [streaming]);
   const liveMs = streaming && thinkStartMs ? Date.now() - thinkStartMs : undefined;
@@ -3402,7 +3402,7 @@ function ToolRow({ tool, sessionPath }: { tool: NonNullable<import("../atoms").T
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => setTick((t) => t + 1), 150);
+    const id = setInterval(() => setTick((t) => t + 1), 250);
     return () => clearInterval(id);
   }, [running]);
   const liveMs = running && tool.startMs ? Date.now() - tool.startMs : undefined;
