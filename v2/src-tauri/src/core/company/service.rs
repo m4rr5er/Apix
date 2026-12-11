@@ -332,6 +332,26 @@ impl CompanyService {
         self.lock().set_memory_index(employee_id, snap.facts.len() as u32, snap.topics.len() as u32)
     }
 
+    /// 给「建库早于 cwd 持久化」的老房间补上工作目录——否则抽屉「文件」页无从列起。
+    /// 幂等：只补 cwd 为空的房间，已绑工作区的绝不动。
+    pub fn backfill_room_cwd(&self) {
+        let rooms = match self.list_rooms(true) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        for mut room in rooms {
+            if room.cwd.as_deref().map(|c| !c.trim().is_empty()).unwrap_or(false) {
+                continue;
+            }
+            let dir = self.workspace_root.join(&room.id);
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            room.cwd = Some(dir.to_string_lossy().to_string());
+            let _ = self.lock().update_room(&room);
+        }
+    }
+
     /// 启动时补齐缺失的索引行（老数据 / 手改过文件的情况）。
     pub fn backfill_memory_index(&self) {
         if let Ok(list) = self.list_employees() {

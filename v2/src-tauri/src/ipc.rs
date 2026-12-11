@@ -223,6 +223,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
     // 记忆索引补齐 + 空闲会话回收（都是「开机一次、后台常驻」的维护任务）
     company.backfill_memory_index();
+    company.backfill_room_cwd();
     company.start_idle_reaper();
 
     let state = Arc::new(AppState {
@@ -574,6 +575,10 @@ async fn project_roots(state: &State<'_, Arc<AppState>>) -> Vec<PathBuf> {
     drop(projects);
     let cwds = state.session_cwds.lock().await;
     roots.extend(cwds.iter().cloned());
+    drop(cwds);
+    // 数字员工的房间工作目录（`company/workspaces/<roomId>`）也是「用户自己机器上的工作区」，
+    // 文件抽屉要能列、能打开；否则员工在这个目录里产出的东西在 UI 里根本看不见。
+    roots.push(state.user_data_dir.join("company").join("workspaces"));
     roots
 }
 

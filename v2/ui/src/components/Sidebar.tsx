@@ -46,7 +46,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 
 // 公司模式：合并入口；关掉开关就回到旧的两项（一键回退，不用回滚二进制）
 const NAV_COMPANY: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
-  { id: "company", label: "数字员工", icon: <MIcon name="hub" size={18} /> },
+  { id: "company", label: "数字员工", icon: <MIcon name="person_raised_hand" size={18} /> },
   { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
   { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
 ];

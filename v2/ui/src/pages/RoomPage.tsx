@@ -44,7 +44,6 @@ export function RoomPage() {
 	const [draft, setDraft] = useState("");
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
 	const [drawer, setDrawer] = useState<null | "members" | "memory" | "files">(null);
-	const [files, setFiles] = useState<Array<{ name: string; path: string; isDir: boolean }> | null>(null);
 	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
 	const [inviteOpen, setInviteOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
@@ -295,6 +294,13 @@ export function RoomPage() {
 					>
 						<MIcon name="psychology" size={13} />
 					</button>
+					<button
+						className={`co-btn is-ghost is-sm${drawer === "files" ? " is-on" : ""}`}
+						title={ct("文件")}
+						onClick={() => setDrawer((d) => (d === "files" ? null : "files"))}
+					>
+						<MIcon name="folder" size={13} />
+					</button>
 					{workingCount > 0 && (
 						<button
 							className="co-btn is-sm"
@@ -506,9 +512,7 @@ export function RoomPage() {
 									{ct("拉人进群")}
 								</button>
 							)}
-							{drawer === "files" && (
-								<RoomFiles room={room} files={files} onLoaded={setFiles} />
-							)}
+							{drawer === "files" && <RoomFiles room={room} />}
 							{drawer === "memory" && (
 								<div className="co-hint" style={{ lineHeight: 1.6 }}>
 									记忆是员工属性，不随会话走。到「数字员工 → 全局记忆」里查看和编辑。
@@ -628,38 +632,41 @@ export function RoomPage() {
 	);
 }
 
-/** 抽屉「文件」：房间工作目录的直接列表（点开交给系统默认程序）。 */
-function RoomFiles({
-	room,
-	files,
-	onLoaded,
-}: {
-	room: Room;
-	files: Array<{ name: string; path: string; isDir: boolean }> | null;
-	onLoaded: (v: Array<{ name: string; path: string; isDir: boolean }>) => void;
-}) {
+/** 抽屉「文件」：房间工作目录的直接列表（点开交给系统默认程序）。
+ *  状态放组件内：抽屉每次打开都会重新挂载 → 每次都是新鲜读取，
+ *  不会像放在父组件里那样被一次 `[]` 结果永久缓存住。 */
+function RoomFiles({ room }: { room: Room }) {
+	const [files, setFiles] = useState<Array<{ name: string; path: string; isDir: boolean }> | null>(null);
+
 	useEffect(() => {
-		if (!room.cwd || files) return;
 		let live = true;
+		setFiles(null);
+		if (!room.cwd) {
+			setFiles([]);
+			return;
+		}
 		void bridge
 			.filesList(room.cwd)
 			.then((list) => {
-				if (live) onLoaded(list.map((f) => ({ name: f.name, path: f.path, isDir: !!f.is_dir })));
+				if (live) setFiles(list.map((f) => ({ name: f.name, path: f.path, isDir: !!f.is_dir })));
 			})
-			.catch(() => live && onLoaded([]));
+			.catch(() => live && setFiles([]));
 		return () => {
 			live = false;
 		};
-	}, [room.cwd, files, onLoaded]);
+	}, [room.cwd, room.id]);
 
-	if (!room.cwd) return <div className="co-hint">这个房间还没有工作目录。</div>;
+	if (!room.cwd) return <div className="co-hint">{ct("这个房间还没有工作目录。")}</div>;
 	return (
 		<>
-			<div className="co-hint" style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, marginBottom: 8, wordBreak: "break-all" }}>
+			<div
+				className="co-hint"
+				style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, marginBottom: 8, wordBreak: "break-all" }}
+			>
 				{room.cwd}
 			</div>
-			{files === null && <div className="co-hint">读取中…</div>}
-			{files?.length === 0 && <div className="co-hint">目录是空的 —— 员工还没在这里干活。</div>}
+			{files === null && <div className="co-hint">{ct("读取中…")}</div>}
+			{files?.length === 0 && <div className="co-hint">{ct("目录是空的 —— 员工还没在这里干活。")}</div>}
 			{files?.map((f) => (
 				<button
 					key={f.path}
@@ -679,7 +686,7 @@ function RoomFiles({
 	);
 }
 
-/** 拉人进群：勾选不在群里的员工 → update_room 追加（后端会维持值班人合法）。 */
+/** 拉人进群：勾选不在群里的员工 → update_room 追加（后端维持值班人合法）。 */
 function InviteSheet({
 	room,
 	employees,
