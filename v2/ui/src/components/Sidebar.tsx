@@ -36,6 +36,7 @@ import {
   propagateSessionRenameAtom,
   currentRoomIdAtom,
   companyRevisionAtom,
+  companyModeAtom,
 } from "../atoms";
 import { bridge, onFleetChanged, type FleetTask, type Project, type ScannedSession } from "../bridge";
 import { buildAvatarUri, companyApi, relativeTime, type Employee, type Room } from "../company";
@@ -43,8 +44,15 @@ import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
+// 公司模式：合并入口；关掉开关就回到旧的两项（一键回退，不用回滚二进制）
+const NAV_COMPANY: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
   { id: "company", label: "数字员工", icon: <MIcon name="hub" size={18} /> },
+  { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
+  { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
+];
+const NAV_LEGACY: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
+  { id: "agents", label: "智能体", icon: <MIcon name="token" size={18} /> },
+  { id: "fleet", label: "多智能体任务", icon: <MIcon name="automation" size={18} /> },
   { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
   { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
 ];
@@ -67,6 +75,7 @@ function ownerProjectId(sessionCwd: string, projects: Project[]): string | null 
 
 export function Sidebar() {
   const [page, setPage] = useAtom(pageAtom);
+  const companyMode = useAtomValue(companyModeAtom);
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
   const [collapsed] = useAtom(sidebarCollapsedAtom);
@@ -120,7 +129,7 @@ export function Sidebar() {
       </button>
 
       <nav className="sidebar-nav">
-        {NAV_ITEMS.map((item) => (
+        {(companyMode ? NAV_COMPANY : NAV_LEGACY).map((item) => (
           <button
             key={item.id}
             className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
@@ -270,24 +279,41 @@ const TREE_PAGE = 40;
 
 // ---------- workspace section: three switchable lists ----------
 
-const TAB_LABELS: Array<{ id: "active" | "messages" | "projects"; label: string; title: string }> = [
+type SidebarTab = "active" | "messages" | "projects" | "teams" | "chats";
+const SEG_COMPANY: Array<{ id: SidebarTab; label: string; title: string }> = [
   { id: "active", label: "活跃", title: "正在进行的会话与历史" },
   { id: "messages", label: "消息", title: "群聊与私聊" },
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
+// 旧模式：团队段保留（fleet 任务按团队分组），与新模式的「消息」互斥
+const SEG_LEGACY: Array<{ id: SidebarTab; label: string; title: string }> = [
+  { id: "active", label: "活跃", title: "正在进行的会话与历史" },
+  { id: "teams", label: "团队", title: "多智能体任务（按团队分组）" },
+  { id: "chats", label: "聊天", title: "工作区文件夹与会话" },
+];
 
 function WorkspaceSection() {
   const [tab, setTab] = useAtom(sidebarTabAtom);
+  const companyMode = useAtomValue(companyModeAtom);
+  const TAB_LABELS = companyMode ? SEG_COMPANY : SEG_LEGACY;
+  // 持久化的是 id：切模式后旧 id 可能不在当前表里（messages↔chats、projects↔chats），
+  // 不映射就会渲染出空列表。
+  const legacyMap: Record<string, SidebarTab> = { messages: "chats", projects: "chats" };
+  const companyMap: Record<string, SidebarTab> = { chats: "messages", teams: "active" };
+  const effectiveTab = (companyMode ? companyMap[tab] : legacyMap[tab]) ?? tab;
+  useEffect(() => {
+    if (effectiveTab !== tab) setTab(effectiveTab);
+  }, [effectiveTab, tab, setTab]);
   return (
     <div className="sidebar-workspace">
-      <div className="sidebar-segment" role="tablist" data-active={TAB_LABELS.findIndex((t) => t.id === tab)}>
+      <div className="sidebar-segment" role="tablist" data-active={TAB_LABELS.findIndex((t) => t.id === effectiveTab)}>
         <span className="sidebar-segment-pill" aria-hidden />
         {TAB_LABELS.map((t) => (
           <button
             key={t.id}
             role="tab"
-            aria-selected={tab === t.id}
-            className={`sidebar-segment-btn ${tab === t.id ? "sidebar-segment-btn-active" : ""}`}
+            aria-selected={effectiveTab === t.id}
+            className={`sidebar-segment-btn ${effectiveTab === t.id ? "sidebar-segment-btn-active" : ""}`}
             data-tip={t.title}
             onClick={() => setTab(t.id)}
           >
@@ -296,9 +322,11 @@ function WorkspaceSection() {
         ))}
       </div>
       <div className="sidebar-list">
-        {tab === "active" && <ActiveList />}
-        {tab === "messages" && <MessagesList />}
-        {tab === "projects" && <ChatTree />}
+        {effectiveTab === "active" && <ActiveList />}
+        {effectiveTab === "messages" && <MessagesList />}
+        {effectiveTab === "projects" && <ChatTree />}
+        {effectiveTab === "teams" && <TeamsList />}
+        {effectiveTab === "chats" && <ChatTree />}
       </div>
     </div>
   );

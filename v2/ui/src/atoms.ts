@@ -37,6 +37,9 @@ export const activeProjectIdAtom = atom<string | null>(null);
 
 export const settingsAtom = atom<AppSettings | null>(null);
 
+/** 「数字员工」模式：缺省视为开（老配置里没有这个键）。 */
+export const companyModeAtom = atom<boolean>((get) => get(settingsAtom)?.company_mode_enabled !== false);
+
 export const loadSettingsAtom = atom(null, async (_get, set) => {
   try {
     set(settingsAtom, await bridge.settingsGet());
@@ -490,7 +493,8 @@ export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter"
 // active = living sessions + history below a divider; teams = fleet missions
 // grouped by expert team; chats = the workspace folder tree.
 
-export const sidebarTabAtom = atom<"active" | "messages" | "projects">("messages");
+export type SidebarTabId = "active" | "messages" | "projects" | "teams" | "chats";
+export const sidebarTabAtom = atom<SidebarTabId>("messages");
 
 /// Roster page sub-tabs — 智能体 list / 团队 teams.
 export const rosterTabAtom = atom<"agents" | "teams">("agents");

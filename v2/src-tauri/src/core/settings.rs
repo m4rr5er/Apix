@@ -41,6 +41,10 @@ pub struct Settings {
     pub boundary_constraint: bool,
     /// Multi-agent runtime guardrails (concurrency, worker security, delivery gate).
     pub fleet: FleetRuntimeSettings,
+    /// 「数字员工」模式：true = 侧栏用「数字员工 / 活跃·消息·项目」，
+    /// false = 退回旧的「智能体 / 多智能体任务」导航。默认 ON（P0 已验收），
+    /// 留这个开关是为了出问题能一键回退到旧界面，不需要回滚二进制。
+    pub company_mode_enabled: bool,
 }
 
 /// Fleet runtime guardrails. Defaults are the safe side: bounded concurrency,
@@ -99,7 +103,8 @@ impl Default for Settings {
             language: "zh".into(),
             boundary_constraint: true,
             fleet: FleetRuntimeSettings::default(),
-        }
+            company_mode_enabled: true,
+    }
     }
 }
 
@@ -304,6 +309,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("apix-test-{tag}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn company_mode_defaults_on_and_roundtrips() {
+        // 缺字段的老配置必须落到「开」——否则升级后界面会退回旧导航
+        let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(legacy.company_mode_enabled, "老配置缺字段时应默认为开");
+
+        // 显式关掉要能存住并读回
+        let dir = temp_dir("company-mode");
+        let mut store = SettingsStore::load(dir.clone());
+        store.settings.company_mode_enabled = false;
+        store.save().unwrap();
+        let reloaded = SettingsStore::load(dir);
+        assert!(!reloaded.settings.company_mode_enabled);
     }
 
     #[test]

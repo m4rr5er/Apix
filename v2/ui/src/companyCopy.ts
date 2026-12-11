@@ -83,6 +83,8 @@ export const companyEn: Record<string, string> = {
 	"位员工": "employees",
 	"人在工作": "working",
 	"停止": "Stop",
+	"只停这一个": "Stop just this one",
+	"停止整条接力链": "Stop the whole chain",
 	"成员": "Members",
 	"记忆": "Memory",
 	"文件": "Files",
@@ -134,6 +136,11 @@ export const companyEn: Record<string, string> = {
 	"已归档": "Archived",
 	"保存": "Save",
 
+	"需要你确认：": "Needs your approval: ",
+	"允许执行": "Allow",
+	"拒绝": "Reject",
+	"界面": "Interface",
+	"数字员工模式": "Digital-employees mode",
 	// ---- 通用 ----
 	"删除": "Delete",
 	"关闭": "Close",

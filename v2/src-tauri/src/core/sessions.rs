@@ -529,54 +529,100 @@ pub fn heal_legacy_headers(root: &Path) {
 
 /// Scan a pi sessions root (`~/.pi/agent/sessions`) returning all session files, newest first.
 pub fn scan_sessions(root: &Path) -> Vec<ScannedSession> {
-    let mut out = Vec::new();
     let dirs = match fs::read_dir(root) {
         Ok(d) => d,
-        Err(_) => return out,
+        Err(_) => return Vec::new(),
     };
-    for entry in dirs.flatten() {
-        let dir_path = entry.path();
-        if !dir_path.is_dir() {
-            continue;
+    let dir_paths = dirs.flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let mut seen: Vec<(std::ffi::OsString, PathBuf)> = dir_paths
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .map(|p| {
+            let name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            (name, p)
+        })
+        .collect();
+    // 稳定序：并行结果必须与串行一致（否则排序相等时行序抖动）
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let total = seen.len();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    let buckets = if total == 0 || workers <= 1 {
+        1
+    } else {
+        total.min(workers)
+    };
+
+    // std::thread::scope：借用栈上的数据，不需要 Arc，也不需要收集 JoinHandle。
+    // 每个 worker 写自己那份局部结果，最后统一合并——避免锁竞争（本地磁盘 IO 是瓶颈，
+    // 但锁粒度按目录分片仍比全局锁便宜）。
+    let mut parts: Vec<Vec<ScannedSession>> = Vec::with_capacity(buckets);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(buckets);
+        for b in 0..buckets {
+            let slice: Vec<&(std::ffi::OsString, PathBuf)> =
+                seen.iter().skip(b).step_by(buckets).collect();
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::new();
+                for (dirname, dir_path) in slice {
+                    scan_one_dir(dirname, dir_path, &mut local);
+                }
+                local
+            }));
         }
-        let files = match fs::read_dir(&dir_path) {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
-        for file in files.flatten() {
-            let fpath = file.path();
-            let fname = file.file_name().to_string_lossy().to_string();
-            if !fname.ends_with(".jsonl") {
-                continue;
+        for h in handles {
+            if let Ok(v) = h.join() {
+                parts.push(v);
             }
-            let Some(id) = parse_session_filename(&fname) else { continue };
-            let meta = match file.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            let head = scan_head(&fpath, 40);
-            let cwd = head.cwd.unwrap_or_else(|| {
-                let dirname = entry.file_name().to_string_lossy().to_string();
-                pi_decode_cwd_dirname(&dirname).unwrap_or_default()
-            });
-            let fleet_internal = is_fleet_internal_cwd(&cwd)
-                || head.first_user_text.as_deref().is_some_and(is_fleet_prompt_signature);
-            out.push(ScannedSession {
-                id,
-                path: fpath,
-                cwd,
-                created_ms: meta.created().map(filetime_ms).unwrap_or(0),
-                modified_ms: meta.modified().map(filetime_ms).unwrap_or(0),
-                size_bytes: meta.len(),
-                first_user_text: head.first_user_text,
-                has_header: head.has_header,
-                fleet_internal,
-                custom_title: None,
-            });
         }
-    }
+    });
+
+    let mut out: Vec<ScannedSession> = parts.into_iter().flatten().collect();
     out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
     out
+}
+
+/// 扫一个会话目录。抽出来是为了让 `scan_sessions` 能按目录并行；
+/// 注意它只做本地 IO，不改全局状态。
+fn scan_one_dir(dirname: &std::ffi::OsString, dir_path: &Path, out: &mut Vec<ScannedSession>) {
+    let files = match fs::read_dir(dir_path) {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    for file in files.flatten() {
+        let fpath = file.path();
+        let fname = file.file_name().to_string_lossy().to_string();
+        if !fname.ends_with(".jsonl") {
+            continue;
+        }
+        let Some(id) = parse_session_filename(&fname) else { continue };
+        let meta = match file.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let head = scan_head(&fpath, 40);
+        let cwd = head.cwd.unwrap_or_else(|| {
+            let dirname = dirname.to_string_lossy().to_string();
+            pi_decode_cwd_dirname(&dirname).unwrap_or_default()
+        });
+        let fleet_internal = is_fleet_internal_cwd(&cwd)
+            || head.first_user_text.as_deref().is_some_and(is_fleet_prompt_signature);
+        out.push(ScannedSession {
+            id,
+            path: fpath,
+            cwd,
+            created_ms: meta.created().map(filetime_ms).unwrap_or(0),
+            modified_ms: meta.modified().map(filetime_ms).unwrap_or(0),
+            size_bytes: meta.len(),
+            first_user_text: head.first_user_text,
+            has_header: head.has_header,
+            fleet_internal,
+            custom_title: None,
+        });
+    }
 }
 
 /// Deep stats for a single session — exact message entry count.

@@ -3,14 +3,20 @@
 // killed effect-bound listeners while the raw mechanism was fine — proven live).
 // Tool calls block inside pi while an ask is pending, so this surface is global:
 // reachable from any page, FIFO queue, answers route back to the gate's promise.
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
-import { securityAsksAtom } from "../atoms";
+import { pageAtom, securityAsksAtom } from "../atoms";
 
 export function SecurityApprovalLayer() {
   const [queue, setQueue] = useAtom(securityAsksAtom);
+  const page = useAtomValue(pageAtom);
 
-  const current = queue[0];
+  // 公司会话的审批在房间内已经有卡片了。当用户正停在会话页时，浮层让位，
+  // 避免同一个审批弹两次；离开会话页后浮层接手，审批不会因为看不见而卡死。
+  const visible =
+    page === "room" ? queue.filter((a) => !a.sessionId.startsWith("company-")) : queue;
+
+  const current = visible[0];
   if (!current) return null;
 
   const answer = (allowed: boolean) => {
@@ -36,7 +42,7 @@ export function SecurityApprovalLayer() {
             允许执行
           </button>
         </div>
-        {queue.length > 1 && <div className="security-ask-more fleet-mono">还有 {queue.length - 1} 个待审批</div>}
+        {visible.length > 1 && <div className="security-ask-more fleet-mono">还有 {visible.length - 1} 个待审批</div>}
       </div>
     </div>
   );

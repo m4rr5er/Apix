@@ -48,7 +48,6 @@ export type Room = {
 	last_preview: string | null;
 	archived: boolean;
 	unread: number;
-	pending_approvals: number;
 	created_at: number;
 	updated_at: number;
 };

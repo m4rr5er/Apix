@@ -109,6 +109,29 @@ export function SettingsPage() {
         </section>
 
         <section className="settings-section">
+          <div className="settings-section-title">界面</div>
+          <SettingRow
+            label="数字员工模式"
+            hint="开启：左侧是「数字员工」+ 活跃/消息/项目（群聊、私聊、全局记忆）。关闭：回到旧的「智能体 / 多智能体任务」界面。随时可切回，数据不丢。"
+          >
+            <div className="settings-segmented">
+              {[
+                [true, "开启"],
+                [false, "关闭"],
+              ].map(([v, label]) => (
+                <button
+                  key={String(v)}
+                  className={`settings-seg${(settings.company_mode_enabled !== false) === v ? " active" : ""}`}
+                  onClick={() => void update({ company_mode_enabled: v as boolean })}
+                >
+                  {label as string}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+        </section>
+
+        <section className="settings-section">
           <div className="settings-section-title">输入</div>
           <SettingRow label="发送快捷键" hint="Enter 发送或 Shift+Enter 发送">
             <div className="settings-segmented">

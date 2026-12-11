@@ -2,6 +2,7 @@
 // follow apix_demo.html; data is real (personas, fleet agents, teams, chains).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { bridge, type AgentProfile, type FleetModelRef } from "../bridge";
 
 interface FleetAgent {
@@ -76,10 +77,26 @@ export function RosterPage() {
     }
   }, []);
 
+  // 事件驱动而不是 8 秒轮询：主进程任何 fleet/agent 变更都会发 `fleet://changed`，
+  // 收到再重取即可。窗口失焦时轮询纯属白烧 IO（这个页面以前一直这么干）。
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 8000);
-    return () => window.clearInterval(timer);
+    let un: (() => void) | undefined;
+    let live = true;
+    void listen("fleet://changed", () => {
+      if (live) void load();
+    }).then((fn) => {
+      un = fn;
+    });
+    // 兜底：页面可见时每 60 秒对一次（防止漏事件），不可见时完全不跑
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 60_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      un?.();
+    };
   }, [load]);
 
   const openAgent = (profile: AgentProfile) => {

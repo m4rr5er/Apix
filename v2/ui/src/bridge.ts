@@ -369,6 +369,8 @@ export interface AppSettings {
   close_behavior: string;
   autostart: boolean;
   language: string;
+  /** 「数字员工」模式开关（默认 true）。false 时侧栏回到旧的「智能体 / 多智能体任务」。 */
+  company_mode_enabled?: boolean;
   /** PiDeck-side UI preference (`provider/modelId` entries), never written into
       pi-owned files. v2 settings keys use snake_case. */
   hidden_models?: string[];

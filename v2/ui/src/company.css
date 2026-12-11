@@ -438,3 +438,44 @@
 }
 .co-room-settings .co-opt > span { display: block; }
 .co-sys-line { display: flex; justify-content: center; }
+
+/* 房内审批卡：橙色警示边 + 等宽命令块（与全局浮层同一语义，但留在时间线里） */
+.co-approval {
+	width: 100%;
+	max-width: 600px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--warn) 7%, var(--bg-2));
+	border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent);
+}
+.co-approval-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--warn);
+}
+.co-approval-detail {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: var(--radius-sm);
+	background: var(--bg-0);
+	border: 1px solid var(--line-subtle);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--fg-100);
+	max-height: 180px;
+	overflow: auto;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+.co-approval-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}

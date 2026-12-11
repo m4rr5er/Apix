@@ -3,10 +3,11 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { MIcon } from "../components/MIcon";
 import { ct } from "../companyCopy";
 import { Avatar } from "./CompanyPage";
-import { currentRoomIdAtom, pageAtom, toastAtom } from "../atoms";
+import { currentRoomIdAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
 	companyRevisionAtom,
@@ -42,6 +43,9 @@ export function RoomPage() {
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
 	const [drawer, setDrawer] = useState<null | "members" | "memory">(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	// 房间内审批：公司员工的会话 id 是 `company-<roomId>-<employeeId>`，
+	// 据此把全局审批队列里属于本房间的挑出来，做成房内卡片（全局浮层仍然兜底）。
+	const asks = useAtomValue(securityAsksAtom);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const readRef = useRef<string | null>(null);
 	/** 正在看这个房间时新消息进来 → 也要清未读，但别每条都打 IPC */
@@ -145,6 +149,11 @@ export function RoomPage() {
 		});
 	}, [turns]);
 
+	const roomAsks = useMemo(
+		() => (roomId ? asks.filter((a) => a.sessionId.startsWith(`company-${roomId}-`)) : []),
+		[asks, roomId],
+	);
+
 	const running = turns.filter((t) => t.status === "running");
 	const queued = turns.filter((t) => t.status === "queued");
 	const answeredTurnIds = new Set(messages.map((m) => m.turn_id).filter(Boolean) as string[]);
@@ -245,6 +254,7 @@ export function RoomPage() {
 					{workingCount > 0 && (
 						<button
 							className="co-btn is-sm"
+							title={ct("停止整条接力链")}
 							onClick={() => {
 								void companyApi.stop(room.id).then(() => {
 									setToast(ct("已停止"));
@@ -365,7 +375,41 @@ export function RoomPage() {
 							/>
 						))}
 						{pendingTurns.map((t) => (
-							<TypingRow key={t.id} turn={t} employee={roster[t.employee_id]} streamed={stream[t.id]} />
+							<div key={t.id}>
+								<TypingRow turn={t} employee={roster[t.employee_id]} streamed={stream[t.id]} />
+								<div style={{ paddingLeft: 38, marginTop: 2 }}>
+									<button
+										className="co-btn is-ghost is-sm"
+										onClick={async () => {
+											try {
+												await companyApi.stop(room.id, t.id);
+												setTimeout(() => void load(), 300);
+											} catch {
+												/* 失败会以系统消息回显 */
+											}
+										}}
+									>
+										{ct("只停这一个")}
+									</button>
+								</div>
+							</div>
+						))}
+						{roomAsks.map((ask) => (
+							<ApprovalCard
+								key={ask.askId}
+								tool={ask.tool}
+								detail={ask.detail}
+								level={ask.level}
+								employee={roster[ask.sessionId.slice(`company-${roomId}-`.length)]}
+								onAnswer={async (allowed) => {
+									try {
+										await invoke("pi_security_answer", { askId: ask.askId, allowed });
+										await load();
+									} catch {
+										/* 全局浮层仍会兜住 */
+									}
+								}}
+							/>
 						))}
 					</div>
 				</div>
@@ -583,6 +627,60 @@ function MessageRow({
 						</div>
 					</div>
 				)}
+			</div>
+		</div>
+	);
+}
+
+/** 房内审批卡：与 demo 一致（橙色警示 + 命令 + 允许/拒绝）。 */
+function ApprovalCard({
+	tool,
+	detail,
+	level,
+	employee,
+	onAnswer,
+}: {
+	tool: string;
+	detail: string;
+	level: string;
+	employee?: Employee;
+	onAnswer: (allowed: boolean) => Promise<void> | void;
+}) {
+	const [busy, setBusy] = useState(false);
+	const answer = async (allowed: boolean) => {
+		setBusy(true);
+		try {
+			await onAnswer(allowed);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="co-turn">
+			<div style={{ paddingTop: 1 }}>
+				<Avatar avatar={employee?.avatar ?? null} name={employee?.name} size="s28" />
+			</div>
+			<div className="co-turn-main">
+				<div className="co-turn-head">
+					<span className="co-turn-name">{employee?.name ?? ct("员工")}</span>
+					<span className="co-turn-model">{level}</span>
+				</div>
+				<div className="co-approval">
+					<div className="co-approval-head">
+						<MIcon name="shield_locked" size={13} />
+						{ct("需要你确认：")}
+						<span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>{tool}</span>
+					</div>
+					<pre className="co-approval-detail">{detail || "(无详情)"}</pre>
+					<div className="co-approval-actions">
+						<button className="co-btn is-sm" disabled={busy} onClick={() => void answer(false)}>
+							{ct("拒绝")}
+						</button>
+						<button className="co-btn is-primary is-sm" disabled={busy} onClick={() => void answer(true)}>
+							{ct("允许执行")}
+						</button>
+					</div>
+				</div>
 			</div>
 		</div>
 	);

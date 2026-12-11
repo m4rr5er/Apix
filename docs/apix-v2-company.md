@@ -1,6 +1,6 @@
 # Apix 数字员工（Digital Employees）：实现计划
 
-> 状态：**P0 + P1 主体已落地并部署（Rust + React，已 commit / push / 安装）｜剩余见 §18**｜最后更新 2026-12-11 10:30
+> 状态：**P0 + P1 + 全部 A/B 组缺口已清零（代码就绪，待部署）｜最后更新 2026-12-11 11:20
 >
 > 交付物：`v2/src-tauri/src/core/company/`（10 个模块，61 单测）+ `v2/ui/src/{company.ts,company.css,pages/CompanyPage.tsx,pages/RoomPage.tsx}`
 > + `v2/ui/public/dicebear.bundle.js`（31 风格头像引擎，离线）。安装包 `Apix_0.1.0_x64-setup.exe`。
@@ -659,12 +659,12 @@ description 首段 + 全句存 purpose；员工行/群聊行换行 → 单行省
 | ✅ B3 | 滚动摘要未接（`rooms.digest` 恒为空 → 长房间丢早期上下文） | P1-2 |
 | ✅ B4 | 记忆「待采纳」抽取未接（只有显式写入） | P1-3 |
 | ✅ B5 | 房间设置 UI 缺失（回复模式 / 接力上限 / 并发）——后端已支持 | P1-4 |
-| B6 | 审批在房间内没有卡片，靠全局 `SecurityApprovalLayer` 兜住（能用，但与 demo 不一致） | P1-5（仍待做） |
+| ✅ B6 | 房内审批卡：按 `sessionId` 前缀 `company-<roomId>-` 归到本房间，橙色警示 + 等宽命令块 + 允许/拒绝；全局浮层仍兜底 | 已做 |
 | ✅ B7 | 「执行过程」展开是占位文案（胶囊已有 `N 个工具 · Xs`） | P1 |
 | ✅ B8 | 检查器「任务」tab 占位（等接 fleet 台账） | P2 |
 | ✅ B9 | 无归档会话入口（后端 `archive_room` 已有） | P2 |
 | B10 | 「只停这一个回合」入口（`stop(turnId)` 后端已有，UI 只给整房停止）；失败回合重试已补 | P2（部分） |
-| B11 | `companyModeEnabled` 开关未加（旧页面仍在代码里，只靠 pageAtom 迁移挡住入口） | P0 收尾 |
+| ✅ B11 | `settings.company_mode_enabled`（默认 true，老配置缺字段也落到 true）；设置页「界面 → 数字员工模式」开关；关掉后侧栏回旧导航、分段映射 `messages/projects ↔ chats`、App 不再强制迁移旧 page | 已做，含单测 |
 | ✅ B12 | **公司会话不自动回收**：pi 每会话一进程，员工/房间多了是内存主要增长点 | P1（空闲 30min `destroy_session`） |
 
 ### 18.2.1 接力端到端（2026-12-11 10:25 实测）
@@ -786,9 +786,42 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 
 ### 20.3 仍然知道的性能债（未改，记录在案）
 
-| 项 | 说明 | 建议 |
+| 项 | 说明 | 结论 |
 |---|---|---|
 | ✅ 侧栏会话树无虚拟化 | 本机 303 个会话 → 303 个 DOM 行 | 已改：每项目先渲染 40 行 + 「还有 N 个会话」展开（未做真正的窗口化，仍是分页式收敛） |
 | ✅ 流式思考/工具行 150ms tick | 每行独立 state | 已降到 250ms（视觉无差） |
-| `sessions_scan` 多 root 串行 | 每个工作区根目录顺序扫 | 有需要时改 `std::thread::scope` 并行 |
-| `RosterPage` 8s 轮询 | 既有实现 | 改事件驱动 |
+| ✅ `sessions_scan` 多 root 串行 | 每个工作区根目录顺序扫 | 已改按目录 `std::thread::scope` 并行（稳定序合并）；实测 **315 个真实会话 50ms**、合成 1000 个 22ms |
+| ✅ `RosterPage` 8s 轮询 | 每 8 秒无脑重取（窗口失焦也跑） | 改 `fleet://changed` 事件驱动 + 60s 可见时兜底 |
+
+---
+
+## 21. 收尾轮（2026-12-11 11:20，仅代码，未部署）
+
+用户当时正在使用运行中的 Apix，本轮**只改代码并本地编译验证**，未打包、未安装、未重启。
+
+| 缺口 | 做法 | 验证 |
+|---|---|---|
+| B6 房内审批卡 | `RoomPage` 订阅 `securityAsksAtom`，按 `sessionId.startsWith("company-<roomId>-")` 归属；卡片显示 tool + level + 等宽 detail + 允许/拒绝（走 `pi_security_answer`）。**去重**：停在会话页时全局浮层过滤掉公司会话的审批（房内卡片接手），离开会话页浮层接手——既不会同一个审批弹两次，也不会因为看不见而卡死 pi | 编译通过；归属用前缀切片（**不是** `split("-").pop()`，那是 UUID 末段，曾写错并自查纠正） |
+| B10 只停这一个 | 每个 queued/running 回合下方「只停这一个」→ `companyApi.stop(roomId, turnId)`；整房停止按钮加 title「停止整条接力链」 | 编译通过；后端 `stop(turnId)` 早已支持 |
+| B11 模式开关 | Rust `Settings.company_mode_enabled: bool`（默认 true）；前端 `companyModeAtom`；设置页「界面 → 数字员工模式 开启/关闭」；侧栏按模式切导航表与分段表；**分段 id 跨模式映射**（`messages/projects ↔ chats`、`teams → active`），否则切模式会渲染空列表；App 只在公司模式下迁移 `agents/fleet` 旧 page | `cargo test --lib settings` 含 `company_mode_defaults_on_and_roundtrips`（老配置缺字段 → 默认开；显式关 → 存住读回） |
+| 性能：`sessions_scan` | 目录级并行（`std::thread::scope`，稳定序合并保证结果与串行一致） | `cargo test --lib sessions -- --nocapture`：**315 真实会话 50ms**、合成 1000 个 22ms（门禁 <500ms） |
+| 性能：`RosterPage` 轮询 | 8s 定时 → `fleet://changed` 事件驱动 + 仅可见时 60s 兜底 | 编译通过；页面当前不在导航可达范围内，属预防性修复 |
+
+门禁：`cargo test --lib` **183 passed**；`cargo build --release` 通过（仅剩 fleet 里一条既有 unused 警告，非本轮引入）；
+`npx tsc --noEmit`、`vite build` 通过。
+
+### 21.1 自查发现并修掉的两处
+
+1. 审批卡员工归属写成 `sessionId.split("-").pop()` —— 拿到的是员工 UUID 的末段，不是员工 id，
+   卡片会永远显示「员工」。改用前缀切片。
+2. 双模式切换后 `sidebarTabAtom` 里持久化的 id 可能不在当前模式的表里（`messages` 在旧模式、
+   `chats` 在新模式），会渲染空列表。加了 `effectiveTab` 映射并回写。
+
+### 21.2 仍未做（明确记录）
+
+- 侧栏会话树是「每项目 40 行 + 展开」的**分页收敛**，不是真正窗口化（虚拟滚动）。300+ 会话时
+  DOM 行数已可控，但若要几千条仍需虚拟列表。
+- 公司模式的「未读角标」没有汇到导航项上；只有房间行显示。
+- `pi_security_answer` 是全局通道，公司会话与普通会话共用同一队列；房内卡片靠 sessionId 前缀
+  归属到房间，审批超时（`security-ask-expired`）后房内卡片会随之消失，但不会在时间线留痕——
+  要留痕需要在 `expired` 事件里补一条系统消息（未做）。

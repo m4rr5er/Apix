@@ -31,7 +31,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
 import { listen } from "@tauri-apps/api/event";
-import { companyRevisionAtom } from "./atoms";
+import { companyRevisionAtom, companyModeAtom } from "./atoms";
 import { setCompanyLang } from "./companyCopy";
 import "./company.css";
 
@@ -76,11 +76,13 @@ export function App() {
   // needs them regardless of which page is active (TTL-cached, cheap on repeat).
 
   // 数字员工：主进程任何变更都推进版本号，列表/房间/记忆据此重取。
-  // 旧页面入口已从导航移除；localStorage 里残留的 agents/fleet 会把用户丢进没有入口的死页面
+  // 公司模式下旧页面入口已从导航移除；localStorage 残留的 agents/fleet 会把用户丢进死页面。
+  // 关掉开关时两个旧页面仍是合法落点，不能迁。
   const setPage = useSetAtom(pageAtom);
+  const companyMode = useAtomValue(companyModeAtom);
   useEffect(() => {
-    if (page === "agents" || page === "fleet") setPage("company");
-  }, [page, setPage]);
+    if (companyMode && (page === "agents" || page === "fleet")) setPage("company");
+  }, [page, setPage, companyMode]);
 
   // 公司域用非 hook 翻译器（页面里 ct("文案")），语言变化从这里推一次
   const langSetting = useAtomValue(settingsAtom)?.language;
