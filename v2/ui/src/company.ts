@@ -66,7 +66,7 @@ export type Message = {
 	created_at: number;
 };
 
-export type TurnTool = { name: string; summary: string; duration_ms: number };
+export type TurnTool = { name: string; summary: string; duration_ms: number; failed?: boolean };
 
 export type Turn = {
 	id: string;

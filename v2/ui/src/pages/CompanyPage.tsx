@@ -19,6 +19,7 @@ import {
 	propValueLabel,
 	randomAvatar,
 	statusDotClass,
+	type Room,
 	type StyleProp,
 	type Turn,
 } from "../company";
@@ -86,6 +87,8 @@ export function CompanyPage() {
 	const [employees, setEmployees] = useState<Employee[]>([]);
 	const [memCounts, setMemCounts] = useState<Record<string, number>>({});
 	const [newGroup, setNewGroup] = useState<{ picked: string[] } | null>(null);
+	/** 正在「拉进群聊」的员工（弹层列出可加入的群） */
+	const [addToRoom, setAddToRoom] = useState<{ employeeId: string; rooms: Room[] } | null>(null);
 	const [query, setQuery] = useState("");
 	/** 非空 = 正在编辑已有员工（表单复用招纳单） */
 	const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -350,6 +353,27 @@ export function CompanyPage() {
 													</button>
 													<button
 														className="co-btn is-ghost is-sm"
+														title={ct("拉进群聊")}
+														onClick={async (ev) => {
+															ev.stopPropagation();
+															try {
+																const rooms = (await companyApi.listRooms()).filter(
+																	(r) => r.kind === "group" && !r.employee_ids.includes(e.id),
+																);
+																if (!rooms.length) {
+																	setToast(ct("没有可加入的群聊 —— 先发起一个群聊"));
+																	return;
+																}
+																setAddToRoom({ employeeId: e.id, rooms });
+															} catch (err) {
+																setToast(`读取群聊失败：${String(err)}`);
+															}
+														}}
+													>
+														<MIcon name="group" size={12} />
+													</button>
+													<button
+														className="co-btn is-ghost is-sm"
 														title={ct("编辑员工")}
 														onClick={(ev) => {
 															ev.stopPropagation();
@@ -516,7 +540,27 @@ export function CompanyPage() {
 							<div className="co-insp-actions">
 								<button className="co-btn is-primary" onClick={() => void openDm(current.id)}>
 									<MIcon name="forum" size={13} />
-									私聊
+									{ct("私聊")}
+								</button>
+								<button
+									className="co-btn"
+									onClick={async () => {
+										try {
+											const rooms = (await companyApi.listRooms()).filter(
+												(r) => r.kind === "group" && !r.employee_ids.includes(current.id),
+											);
+											if (!rooms.length) {
+												setToast(ct("没有可加入的群聊 —— 先发起一个群聊"));
+												return;
+											}
+											setAddToRoom({ employeeId: current.id, rooms });
+										} catch (err) {
+											setToast(`读取群聊失败：${String(err)}`);
+										}
+									}}
+								>
+									<MIcon name="group" size={13} />
+									{ct("拉进群聊")}
 								</button>
 							</div>
 						</div>
@@ -629,6 +673,49 @@ export function CompanyPage() {
 					</aside>
 				)}
 			</div>
+
+			{addToRoom && (
+				<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && setAddToRoom(null)}>
+					<div className="co-sheet narrow">
+						<div className="co-sheet-head">
+							<div className="co-sheet-title">{ct("拉进群聊")}</div>
+							<div className="co-sheet-sub">{ct("选一个群，把他加进去。")}</div>
+						</div>
+						<div className="co-sheet-body" style={{ overflowY: "auto", padding: "0 12px 10px" }}>
+							{addToRoom.rooms.map((r) => (
+								<button
+									key={r.id}
+									className="co-pick"
+									onClick={async () => {
+										try {
+											await companyApi.updateRoom(r.id, { employeeIds: [...r.employee_ids, addToRoom.employeeId] });
+											setAddToRoom(null);
+											setToast(ct("已加入群聊"));
+											void load();
+										} catch (err) {
+											setToast(`加入失败：${String(err)}`);
+										}
+									}}
+								>
+									<MIcon name="group" size={16} />
+									<span className="txt">
+										<span className="n">{r.title}</span>
+										<br />
+										<span className="s">
+											{r.employee_ids.length} {ct("位员工")}
+										</span>
+									</span>
+								</button>
+							))}
+						</div>
+						<div className="co-sheet-foot">
+							<button className="co-btn" onClick={() => setAddToRoom(null)}>
+								{ct("取消")}
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
 
 			{newGroup && (
 				<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && setNewGroup(null)}>

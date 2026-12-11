@@ -156,6 +156,7 @@ function MessagesList() {
 	const [loaded, setLoaded] = useState(false);
 	const setRoomId = useSetAtom(currentRoomIdAtom);
 	const setPage = useSetAtom(pageAtom);
+	const setToast = useSetAtom(toastAtom);
 	const revision = useAtomValue(companyRevisionAtom);
 
 	useEffect(() => {
@@ -203,6 +204,16 @@ function MessagesList() {
 			<div className="co-group-head">
 				<span>群聊</span>
 				<span className="n">{groups.length}</span>
+				<button
+					className="co-group-add"
+					title="发起群聊"
+					onClick={() => {
+						setPage("company");
+						setToast("在「数字员工 → 发起群聊」里建群");
+					}}
+				>
+					<MIcon name="add" size={12} />
+				</button>
 			</div>
 			{groups.map(row)}
 			<div className="co-group-head">

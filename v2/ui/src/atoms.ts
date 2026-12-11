@@ -618,3 +618,5 @@ export function messageQueueFamily(sessionId: string) {
 export const companyRevisionAtom = atom(0);
 /** 当前打开的房间（null = 没进房间） */
 export const currentRoomIdAtom = atom<string | null>(null);
+/** 打开着的房间标签（会话页顶部那排，和 SessionTabs 同一套心智） */
+export const openRoomIdsAtom = atom<string[]>([]);

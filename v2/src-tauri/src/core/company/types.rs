@@ -196,6 +196,9 @@ pub struct TurnTool {
     pub summary: String,
     #[serde(default)]
     pub duration_ms: u64,
+    /// 工具本身报错（pi 的 `tool_execution_end.isError`）
+    #[serde(default)]
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

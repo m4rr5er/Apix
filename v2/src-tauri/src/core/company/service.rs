@@ -204,12 +204,23 @@ impl CompanyService {
             return Err("至少选择一名员工".into());
         }
         let now = now_ms();
+        let id = uuid::Uuid::new_v4().to_string();
+        // 没指定工作区就落到自己的目录并**持久化**——员工在这里干活，
+        // 前端「文件」tab 也要能列出来，不能只在跑回合时临时算一个路径。
+        let cwd = match input.cwd.filter(|c| !c.trim().is_empty()) {
+            Some(c) => Some(c),
+            None => {
+                let dir = self.workspace_root.join(&id);
+                let _ = std::fs::create_dir_all(&dir);
+                Some(dir.to_string_lossy().to_string())
+            }
+        };
         let room = Room {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             kind: input.kind.clone(),
             title: if input.title.trim().is_empty() { "新建群聊".into() } else { input.title.trim().to_string() },
             project_id: input.project_id,
-            cwd: input.cwd,
+            cwd,
             duty_employee_id: input.employee_ids.first().cloned(),
             employee_ids: input.employee_ids,
             reply_mode: ReplyMode::Duty,
@@ -662,7 +673,7 @@ impl CompanyService {
         let mut text = String::new();
         let mut tools = 0u32;
         let mut tool_trace: Vec<TurnTool> = Vec::new();
-        let mut pending_tool: Option<(String, String, Instant)> = None;
+        let mut pending_tools: HashMap<String, (String, String, Instant)> = HashMap::new();
         let mut failure: Option<String> = None;
 
         loop {
@@ -693,16 +704,32 @@ impl CompanyService {
             match ty {
                 "tool_execution_start" => {
                     let (name, summary) = tool_brief(&payload);
-                    pending_tool = Some((name, summary, Instant::now()));
+                    let key = payload
+                        .get("toolCallId")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| format!("anon-{tools}"));
+                    pending_tools.insert(key, (name, summary, Instant::now()));
                     tools += 1;
                     self.emit(json!({ "kind": "turn-tool", "roomId": turn.room_id, "turnId": turn.id, "toolCount": tools }));
                 }
                 "tool_execution_end" => {
-                    if let Some((name, summary, started)) = pending_tool.take() {
+                    // 按 toolCallId 收敛（工具可能并行）；时长优先用 pi 报的 durationMs
+                    let key = payload
+                        .get("toolCallId")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    let entry = match key {
+                        Some(k) => pending_tools.remove(&k),
+                        None => pending_tools.keys().next().cloned().and_then(|k| pending_tools.remove(&k)),
+                    };
+                    if let Some((name, summary, started)) = entry {
+                        let reported = payload.get("durationMs").and_then(|v| v.as_u64());
                         tool_trace.push(TurnTool {
                             name,
                             summary,
-                            duration_ms: started.elapsed().as_millis() as u64,
+                            duration_ms: reported.unwrap_or_else(|| started.elapsed().as_millis() as u64),
+                            failed: payload.get("isError").and_then(|v| v.as_bool()).unwrap_or(false),
                         });
                         // 有界：只留最近 50 条，避免长任务把回合行撑爆
                         if tool_trace.len() > 50 {

@@ -5,9 +5,10 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { MIcon } from "../components/MIcon";
+import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
 import { Avatar } from "./CompanyPage";
-import { currentRoomIdAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
+import { currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
 	companyRevisionAtom,
@@ -31,6 +32,7 @@ const STATUS_TEXT: Record<Employee["status"], string> = {
 
 export function RoomPage() {
 	const [roomId, setRoomId] = useAtom(currentRoomIdAtom);
+	const [openRoomIds, setOpenRoomIds] = useAtom(openRoomIdsAtom);
 	const setPage = useSetPage();
 	const setToast = useSetAtom(toastAtom);
 	const revision = useAtomValue(companyRevisionAtom);
@@ -41,7 +43,10 @@ export function RoomPage() {
 	const [turns, setTurns] = useState<Turn[]>([]);
 	const [draft, setDraft] = useState("");
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
-	const [drawer, setDrawer] = useState<null | "members" | "memory">(null);
+	const [drawer, setDrawer] = useState<null | "members" | "memory" | "files">(null);
+	const [files, setFiles] = useState<Array<{ name: string; path: string; isDir: boolean }> | null>(null);
+	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
+	const [inviteOpen, setInviteOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	// 房间内审批：公司员工的会话 id 是 `company-<roomId>-<employeeId>`，
 	// 据此把全局审批队列里属于本房间的挑出来，做成房内卡片（全局浮层仍然兜底）。
@@ -64,6 +69,12 @@ export function RoomPage() {
 		[room?.employee_ids, roster],
 	);
 
+	// 进房间就补一条标签（demo 的 room-tabs：多房间并排、可关）
+	useEffect(() => {
+		if (!roomId) return;
+		setOpenRoomIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
+	}, [roomId, setOpenRoomIds]);
+
 	const load = useCallback(async () => {
 		if (!roomId) return;
 		try {
@@ -74,6 +85,7 @@ export function RoomPage() {
 				companyApi.listTurns(roomId),
 			]);
 			setRoom(rooms.find((r) => r.id === roomId) ?? null);
+			setRoomTitles(Object.fromEntries(rooms.map((r) => [r.id, r.title])));
 			setEmployees(emps);
 			setMessages(msgs);
 			setEarliest(msgs.length ? msgs[0].seq : null);
@@ -207,8 +219,40 @@ export function RoomPage() {
 
 	const workingCount = members.filter((m) => m.status === "working").length;
 
+	const closeTab = (id: string) => {
+		const rest = openRoomIds.filter((x) => x !== id);
+		setOpenRoomIds(rest);
+		if (roomId === id) {
+			const next = rest[rest.length - 1] ?? null;
+			setRoomId(next);
+			if (!next) setPage("company");
+		}
+	};
+
 	return (
 		<div className="co-room">
+			<div className="co-rtabs">
+				{openRoomIds.length > 1 &&
+					openRoomIds.map((id) => (
+						<button
+							key={id}
+							className={`co-rtab${id === roomId ? " on" : ""}`}
+							onClick={() => setRoomId(id)}
+							title={roomTitles[id] ?? ""}
+						>
+							<span className="n">{roomTitles[id] ?? id.slice(0, 6)}</span>
+							<span
+								className="x"
+								onClick={(ev) => {
+									ev.stopPropagation();
+									closeTab(id);
+								}}
+							>
+								<MIcon name="close" size={10} />
+							</span>
+						</button>
+					))}
+			</div>
 			<div className="co-room-head">
 				{room.kind === "dm" ? (
 					<Avatar avatar={members[0]?.avatar ?? null} name={members[0]?.name} size="s36" />
@@ -364,16 +408,24 @@ export function RoomPage() {
 								<div style={{ fontSize: 12, color: "var(--fg-50)" }}>{ct("说点什么，或者 @ 某位员工")}</div>
 							</>
 						)}
-						{messages.map((m) => (
-							<MessageRow
-								key={m.id}
-								message={m}
-								turn={m.turn_id ? turns.find((t) => t.id === m.turn_id) : undefined}
-								roster={roster}
-								expanded={!!expanded[m.id]}
-								onToggleProcess={() => setExpanded((x) => ({ ...x, [m.id]: !x[m.id] }))}
-							/>
-						))}
+						{messages.map((m, i) => {
+							const prev = messages[i - 1];
+							const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+							return (
+								<div key={m.id} style={{ display: "contents" }}>
+									{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
+									<MessageRow
+										message={m}
+										turn={m.turn_id ? turns.find((t) => t.id === m.turn_id) : undefined}
+										roster={roster}
+										roomCwd={room.cwd}
+										expanded={!!expanded[m.id]}
+										onToggleProcess={() => setExpanded((x) => ({ ...x, [m.id]: !x[m.id] }))}
+										onRetry={() => void load()}
+									/>
+								</div>
+							);
+						})}
 						{pendingTurns.map((t) => (
 							<div key={t.id}>
 								<TypingRow turn={t} employee={roster[t.employee_id]} streamed={stream[t.id]} />
@@ -426,6 +478,9 @@ export function RoomPage() {
 							<button className={`co-itab${drawer === "memory" ? " on" : ""}`} onClick={() => setDrawer("memory")}>
 								记忆
 							</button>
+							<button className={`co-itab${drawer === "files" ? " on" : ""}`} onClick={() => setDrawer("files")}>
+								{ct("文件")}
+							</button>
 							<span className="grow" />
 							<button className="co-btn is-ghost is-sm" onClick={() => setDrawer(null)}>
 								<MIcon name="close" size={12} />
@@ -445,6 +500,15 @@ export function RoomPage() {
 										<span className={`co-dot ${statusDotClass(e.status)}`} />
 									</div>
 								))}
+							{drawer === "members" && (
+								<button className="co-btn" style={{ width: "100%", marginTop: 12 }} onClick={() => setInviteOpen(true)}>
+									<MIcon name="person_add" size={13} />
+									{ct("拉人进群")}
+								</button>
+							)}
+							{drawer === "files" && (
+								<RoomFiles room={room} files={files} onLoaded={setFiles} />
+							)}
 							{drawer === "memory" && (
 								<div className="co-hint" style={{ lineHeight: 1.6 }}>
 									记忆是员工属性，不随会话走。到「数字员工 → 全局记忆」里查看和编辑。
@@ -455,6 +519,17 @@ export function RoomPage() {
 				)}
 			</div>
 
+			{inviteOpen && (
+				<InviteSheet
+					room={room}
+					employees={employees}
+					onClose={() => setInviteOpen(false)}
+					onDone={async () => {
+						setInviteOpen(false);
+						await load();
+					}}
+				/>
+			)}
 			<div className="co-composer-wrap">
 				<div className="co-composer">
 					{picker.open && (
@@ -521,12 +596,26 @@ export function RoomPage() {
 						<button className="co-cchip" title={ct("附件")}>
 							<MIcon name="attach_file" size={13} />
 						</button>
-						<button className="co-cchip">
+						<button className="co-cchip" title={ct("模型链")}>
 							<span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
-								{members[0]?.model_chain[0] ?? "opus-4.6"}
+								{members[0]?.model_chain[0] ?? ct("默认模型")}
 							</span>
-							<MIcon name="expand_more" size={11} />
 						</button>
+						{room.kind === "group" && (
+							<button
+								className="co-cchip"
+								title={ct("回复方式")}
+								onClick={() => setSettingsOpen(true)}
+							>
+								<MIcon name="diversity_3" size={12} />
+								{room.reply_mode === "all"
+									? ct("所有人回复")
+									: room.reply_mode === "mentions"
+										? ct("仅被 @ 的人")
+										: ct("值班人回复")}
+								<MIcon name="expand_more" size={11} />
+							</button>
+						)}
 						<span className="grow" />
 						<button className="co-send" disabled={!draft.trim()} onClick={() => void send()} title={ct("发送")}>
 							<MIcon name="arrow_upward" size={14} />
@@ -534,6 +623,127 @@ export function RoomPage() {
 					</div>
 				</div>
 				<div className="co-hintline">{ct("Enter 发送 · Shift + Enter 换行 · @ 唤起员工")}</div>
+			</div>
+		</div>
+	);
+}
+
+/** 抽屉「文件」：房间工作目录的直接列表（点开交给系统默认程序）。 */
+function RoomFiles({
+	room,
+	files,
+	onLoaded,
+}: {
+	room: Room;
+	files: Array<{ name: string; path: string; isDir: boolean }> | null;
+	onLoaded: (v: Array<{ name: string; path: string; isDir: boolean }>) => void;
+}) {
+	useEffect(() => {
+		if (!room.cwd || files) return;
+		let live = true;
+		void bridge
+			.filesList(room.cwd)
+			.then((list) => {
+				if (live) onLoaded(list.map((f) => ({ name: f.name, path: f.path, isDir: !!f.is_dir })));
+			})
+			.catch(() => live && onLoaded([]));
+		return () => {
+			live = false;
+		};
+	}, [room.cwd, files, onLoaded]);
+
+	if (!room.cwd) return <div className="co-hint">这个房间还没有工作目录。</div>;
+	return (
+		<>
+			<div className="co-hint" style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, marginBottom: 8, wordBreak: "break-all" }}>
+				{room.cwd}
+			</div>
+			{files === null && <div className="co-hint">读取中…</div>}
+			{files?.length === 0 && <div className="co-hint">目录是空的 —— 员工还没在这里干活。</div>}
+			{files?.map((f) => (
+				<button
+					key={f.path}
+					className="co-fact"
+					style={{ alignItems: "center", width: "100%", textAlign: "left", cursor: "pointer" }}
+					onClick={() => void bridge.openPath(f.path).catch(() => undefined)}
+				>
+					<span style={{ color: "var(--fg-30)" }}>
+						<MIcon name={f.isDir ? "folder" : "article"} size={12} />
+					</span>
+					<span className="txt" style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
+						{f.name}
+					</span>
+				</button>
+			))}
+		</>
+	);
+}
+
+/** 拉人进群：勾选不在群里的员工 → update_room 追加（后端会维持值班人合法）。 */
+function InviteSheet({
+	room,
+	employees,
+	onClose,
+	onDone,
+}: {
+	room: Room;
+	employees: Employee[];
+	onClose: () => void;
+	onDone: () => void | Promise<void>;
+}) {
+	const candidates = employees.filter((e) => !room.employee_ids.includes(e.id));
+	const [picked, setPicked] = useState<string[]>([]);
+	const [busy, setBusy] = useState(false);
+
+	const confirm = async () => {
+		if (!picked.length) return;
+		setBusy(true);
+		try {
+			await companyApi.updateRoom(room.id, { employeeIds: [...room.employee_ids, ...picked] });
+			await onDone();
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && onClose()}>
+			<div className="co-sheet narrow">
+				<div className="co-sheet-head">
+					<div className="co-sheet-title">{ct("拉人进群")}</div>
+					<div className="co-sheet-sub">{ct("勾选要加入这个房间的员工。")}</div>
+				</div>
+				<div className="co-sheet-body" style={{ overflowY: "auto", padding: "0 12px 10px" }}>
+					{candidates.length === 0 && <div className="co-hint">{ct("所有员工都已经在这个房间里了。")}</div>}
+					{candidates.map((e) => {
+						const on = picked.includes(e.id);
+						return (
+							<button
+								key={e.id}
+								className="co-pick"
+								onClick={() => setPicked((prev) => (on ? prev.filter((x) => x !== e.id) : [...prev, e.id]))}
+							>
+								<Avatar avatar={e.avatar} name={e.name} size="s28" />
+								<span className="txt">
+									<span className="n">{e.name}</span>
+									<br />
+									<span className="s">{e.role}</span>
+								</span>
+								<span className={`co-check${on ? " on" : ""}`}>
+									<MIcon name="check" size={11} />
+								</span>
+							</button>
+						);
+					})}
+				</div>
+				<div className="co-sheet-foot">
+					<button className="co-btn" onClick={onClose}>
+						{ct("取消")}
+					</button>
+					<button className="co-btn is-primary" disabled={!picked.length || busy} onClick={() => void confirm()}>
+						{ct("加入")}（{picked.length}）
+					</button>
+				</div>
 			</div>
 		</div>
 	);
@@ -577,14 +787,18 @@ function MessageRow({
 	message,
 	turn,
 	roster,
+	roomCwd,
 	expanded,
 	onToggleProcess,
+	onRetry,
 }: {
 	message: Message;
 	turn?: Turn;
 	roster: Roster;
+	roomCwd: string | null;
 	expanded: boolean;
 	onToggleProcess: () => void;
+	onRetry?: () => void;
 }) {
 	if (message.author_kind === "system") {
 		return <div className="co-sys">{message.body}</div>;
@@ -611,6 +825,47 @@ function MessageRow({
 					<span className="co-turn-model">{emp?.model_chain[0] ?? ""}</span>
 				</div>
 				<div className="co-bubble-them">{message.body}</div>
+				{/* 转交留痕：员工 @ 了谁，时间线就写一行（demo 的 peer 行） */}
+				{message.mentions.length > 0 && (
+					<div className="co-peer">
+						<MIcon name="fork_right" size={11} />
+						{ct("已交给")}
+						{message.mentions.map((m, i) => (
+							<span key={i} className="who">
+								@{m.kind === "all" ? ct("所有人") : m.name}
+							</span>
+						))}
+					</div>
+				)}
+				{/* 交付物：从正文里认出的文件路径，给一张可点的卡（demo 的 deliverable） */}
+				{(() => {
+					const files = extractDeliverables(message.body).slice(0, 3);
+					if (!files.length) return null;
+					return (
+						<>
+							{files.map((f) => (
+								<div className="co-deliverable" key={f}>
+									<span className="d-ico">
+										<MIcon name="article" size={13} />
+									</span>
+									<span className="d-txt">
+										<span className="d-name">{f}</span>
+										<span className="d-meta">{ct("点开用默认程序打开")}</span>
+									</span>
+									<button
+										className="co-btn is-sm"
+										onClick={() => {
+											const abs = roomCwd && !/^([A-Za-z]:|[\/])/.test(f) ? `${roomCwd}/${f}` : f;
+											void bridge.openPath(abs).catch(() => undefined);
+										}}
+									>
+										{ct("打开")}
+									</button>
+								</div>
+							))}
+						</>
+					);
+				})()}
 				{emp && (
 					<button className="co-capsule" onClick={onToggleProcess}>
 						<MIcon name="unfold_more" size={11} />
@@ -622,9 +877,49 @@ function MessageRow({
 				)}
 				{expanded && (
 					<div className="co-process">
-						<div className="co-tool-row">
-							<span>{ct("工具过程随 P1 接「回合事件」后展开（本回合已落库，字段在 turns.tool_count）")}</span>
-						</div>
+						{turn && turn.tools.length > 0 ? (
+							turn.tools.map((tool, i) => (
+								<div className="co-tool-row" key={`${tool.name}-${i}`}>
+									<span style={{ color: "var(--fg-30)", width: 12 }}>·</span>
+									<span
+										className="t-name"
+										style={{ minWidth: 64, color: tool.failed ? "var(--err)" : undefined }}
+									>
+										{tool.name}
+										{tool.failed ? " ✗" : ""}
+									</span>
+									<span className="t-txt" title={tool.summary}>
+										{tool.summary || "—"}
+									</span>
+									<span className="t-dur" style={{ color: "var(--fg-50)" }}>
+										{tool.duration_ms >= 1000 ? `${(tool.duration_ms / 1000).toFixed(1)}s` : `${tool.duration_ms}ms`}
+									</span>
+								</div>
+							))
+						) : (
+							<div className="co-tool-row">
+								<span className="t-txt">{ct("这一回合没有工具调用")}</span>
+							</div>
+						)}
+					</div>
+				)}
+				{/* 失败回合：就地重试（重开一条链，不要求用户重新打字） */}
+				{turn && turn.status === "failed" && (
+					<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+						<span style={{ fontSize: 11.5, color: "var(--err)" }}>{turn.error?.slice(0, 90) || ct("本回合失败")}</span>
+						<button
+							className="co-btn is-sm"
+							onClick={async () => {
+								try {
+									await companyApi.retryTurn(turn.id);
+									setTimeout(() => void onRetry?.(), 400);
+								} catch {
+									/* 失败会以系统消息回显 */
+								}
+							}}
+						>
+							{ct("重试这一回合")}
+						</button>
 					</div>
 				)}
 			</div>
@@ -731,6 +1026,40 @@ function renderMentions(text: string) {
 			<span key={i}>{p}</span>
 		),
 	);
+}
+
+const dayKey = (ms: number) => new Date(ms).toDateString();
+
+function dayLabel(ms: number): string {
+	const d = new Date(ms);
+	const today = new Date();
+	const sameDay = d.toDateString() === today.toDateString();
+	const yesterday = new Date(today.getTime() - 86_400_000).toDateString() === d.toDateString();
+	if (sameDay) return ct("今天");
+	if (yesterday) return ct("昨天");
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * 从员工正文里认「像文件路径」的片段，做成交付物卡。
+ * 只认带扩展名且 ≥2 段或有目录的写法，避免把 `tokens.md` 这类纯词误判成文件；
+ * 代码块里的路径也算（那正是员工最常贴产出的地方）。
+ */
+const FILE_RE = /(?:^|[\s（(\]\[，,、:：`"'])([A-Za-z0-9_.@\-]+(?:\/[A-Za-z0-9_.@\-]+)*\.[A-Za-z][A-Za-z0-9]{1,7})(?=$|[\s）)\]\]，,、。;；:：`*"'])/g;
+const NOT_FILES = new Set(["README.md"].filter(Boolean));
+
+function extractDeliverables(body: string): string[] {
+	const out = new Set<string>();
+	for (const m of body.matchAll(FILE_RE)) {
+		const path = m[1];
+		if (path.length > 120) continue;
+		if (NOT_FILES.has(path)) { /* README 仍算产出，保留 */ }
+		if (!/[a-z]/i.test(path)) continue;
+		// 至少两段（dir/file.ext）或带常见产物扩展名，才认为是文件
+		if (!path.includes("/") && !/\.(md|ts|tsx|js|py|json|ya?ml|toml|txt|csv|log|sh|ps1|go|rs)$/i.test(path)) continue;
+		out.add(path);
+	}
+	return [...out];
 }
 
 function timeOf(ms: number) {
