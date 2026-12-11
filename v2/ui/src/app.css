@@ -4496,69 +4496,28 @@ html[data-theme="light"] .theme-switch-thumb {
 /* composer identity chip — the same accent language as the title chip, sized
    into the control row. state elements earn a tint the whisper buttons don't
    carry: an active persona is a fact about the session, not a mere action */
-/* 身份 pill —— 绑定数字员工后出现在 + 右边。26px 盒高，落在同一条基线；
-   药丸形状本身把「状态」和「动作按钮」区分开。 */
-.composer-identity-pill {
-  display: inline-flex;
+/* 身份栏 —— 输入框的头部，不再进工具栏。
+   负外边距吃掉卡片左右内边距，让横线从卡片边缘连到边缘；宽度永远 100%，
+   所以从结构上就不可能再把它右边的动作按钮顶出去。 */
+.composer-identity-bar {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  box-sizing: border-box;
-  padding: 0 7px 0 3px;
-  flex-shrink: 0;
-  max-width: 190px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  border-radius: 999px;
-  color: var(--fg-100);
-  font-size: var(--font-size-control);
-  transition: filter var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.composer-identity-pill:hover {
-  filter: brightness(1.07);
-  border-color: var(--fg-30);
-}
-.composer-identity-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 8px;
+  height: 34px;
+  margin: calc(-1 * var(--s2)) calc(-1 * var(--s3)) var(--s2);
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--line-subtle);
   min-width: 0;
 }
-/* 解除按钮平时隐身：状态 pill 的默认面貌要安静 */
-.composer-identity-x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  font-size: 9px;
-  color: var(--fg-50);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-.composer-identity-pill:hover .composer-identity-x {
-  opacity: 1;
-}
-.composer-identity-x:hover {
-  background: var(--bg-active);
-  color: var(--fg-100);
-}
-.composer-identity-pill.is-respawning {
-  animation: agent-chip-breathe 1.6s ease-in-out infinite;
-}
-
-/* 员工头像（身份菜单与 pill 共用）：18px 圆；没有 dicebear 头像时退化首字色块 */
-.ident-av {
-  width: 18px;
-  height: 18px;
+.cib-av {
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   flex-shrink: 0;
   object-fit: cover;
   background: var(--bg-active);
 }
-.ident-av-fallback {
+.cib-av-fallback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4566,15 +4525,41 @@ html[data-theme="light"] .theme-switch-thumb {
   font-weight: 600;
   color: var(--fg-70);
 }
-.ident-item {
+.cib-text {
+  font-size: var(--font-size-caption);
+  color: var(--fg-50);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.cib-name {
+  color: var(--fg-100);
+  font-weight: 600;
+}
+.cib-grow {
+  flex: 1;
+}
+.cib-x {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--fg-50);
+  opacity: 0.55;
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-/* 身份菜单锚在 pill 上，从触发器右端生长 */
-.composer-identity-menu {
-  left: auto;
-  right: 0;
+.cib-x:hover {
+  opacity: 1;
+  background: var(--bg-active);
+  color: var(--fg-100);
+}
+.composer-identity-bar.is-respawning {
+  animation: agent-chip-breathe 1.6s ease-in-out infinite;
 }
 /* respawn in flight — a slow breath on opacity, compositor-only, information-
    bearing (state transition), inside the 150-300ms-per-beat discipline at
@@ -4846,12 +4831,34 @@ html.theme-vt .sidebar-brand-logo {
 /* 底部工具行：一条基线。
    所有子项盒高 26px、行 align-items:center —— 图标按钮、文字控件、身份 pill、
    发送/停止圆钮全部落在同一条中心线上，不靠任何 translateY 凑位置。 */
+/* 底部工具行：三段式 grid。
+   左（加号/安全/常用语）贴左 · 中（模型/思考）真正居中 · 右（优化/发送）贴右。
+   中列是 auto，两侧各 1fr —— 左右宽度怎么变，中段位置都不动；
+   左列允许压缩，右列不压缩，所以再长的模型名也顶不出发送按钮。 */
 .composer-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+  padding: 0 var(--s2);
+}
+.composer-zone {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
-  padding: 0 var(--s2);
+  min-width: 0;
+}
+.composer-zone.is-left {
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.composer-zone.is-center {
+  justify-content: center;
+}
+.composer-zone.is-right {
+  justify-content: flex-end;
+  flex-shrink: 0;
 }
 /* one horizontal line for the whole row: every control shares the same outer
    height regardless of its padding/border silhouette, and inner flex centering
@@ -4863,9 +4870,6 @@ html.theme-vt .sidebar-brand-logo {
   box-sizing: border-box;
   padding-top: 0;
   padding-bottom: 0;
-}
-.composer-controls-spacer {
-  flex: 1;
 }
 .composer-picker {
   position: relative;
@@ -5136,18 +5140,15 @@ html[data-theme="light"] .session-detail.is-draft .composer-card {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* dark theme: quiet neutral gray disc — a soft instrument, not a beacon */
-  background: linear-gradient(180deg, #54545e 0%, #494950 100%);
-  color: #f4f4f6;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  /* monochrome 仪器感：暗色=白盘深箭头，亮色=黑盘白箭头（同一对 token 自动翻转） */
+  background: var(--fg-100);
+  color: var(--bg-1);
+  border: 0;
   cursor: pointer;
   flex-shrink: 0;
-  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
-.composer-send:hover:not(:disabled) {
-  background: linear-gradient(180deg, #60606a 0%, #525259 100%);
-}
+.composer-send:hover:not(:disabled) { filter: brightness(1.06); }
 .composer-send:hover:not(:disabled) { transform: scale(1.06); }
 /* same disc, different instrument: the working state keeps the exact send
    geometry — only hue and glyph change, so the control never jumps shape
@@ -5167,27 +5168,9 @@ html[data-theme="light"] .session-detail.is-draft .composer-card {
   cursor: default;
   box-shadow: none;
 }
-html[data-theme="light"] .composer-send {
-  /* light theme: white-gray porcelain — present by border and shadow, not ink */
-  background: linear-gradient(180deg, #ffffff 0%, #eeeef0 100%);
-  color: #18181b;
-  border: 1px solid rgba(0, 0, 0, 0.16);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-html[data-theme="light"] .composer-send:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ffffff 0%, #e8e8ec 100%);
-}
 /* 亮色下「运行中」同样必须是红底白块：上面那条 html[data-theme] 规则优先级
    高于 .composer-send.is-stop，不显式补一条，停止钮在亮色里会变回白瓷钮 */
-html[data-theme="light"] .composer-send.is-stop {
-  background: #c0392b;
-  color: #fff;
-  border-color: transparent;
-  box-shadow: 0 1px 6px rgba(192, 57, 43, 0.4);
-}
-html[data-theme="light"] .composer-send.is-stop:hover {
-  background: #d0432f;
-}
+
 .composer-send svg { display: block; }
 
 /* enhance wand is icon-only — square hit area, no label */
@@ -5883,7 +5866,6 @@ html[data-theme="light"] .session-detail.is-draft .cascade-models {
 .session-detail.is-draft .composer-menu { top: calc(100% + 7px); }
 /* model label and thinking control were merging into one string — explicit row
    gap + buttons that size to content instead of spilling overflow text */
-.composer-controls { gap: 8px; }
 .composer-ctl { flex-shrink: 0; }
 .composer-ctl-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .composer-picker + .composer-picker { margin-left: 2px; }
@@ -5956,14 +5938,20 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 }
 .model-trigger .composer-text-ctl { gap: var(--model-icon-gap); }
 .model-trigger .composer-ctl-label { max-width: none; }
+/* 思考强度前的分隔：用文字竖线而不是细分隔线 —— 1px 线比旁边 12.5px 的字细太多，
+   读起来像缺了一块；这里直接排一个「|」，粗细与文字一致 */
 .composer-dot {
-  /* 分隔线，不是装饰点：1px 贴行中线 */
-  width: 1px;
-  height: 12px;
+  display: inline-flex;
+  align-items: center;
   flex: none;
-  border-radius: 0;
-  background: var(--line-strong);
-  margin: 0 2px;
+  width: auto;
+  height: auto;
+  background: none;
+  color: var(--fg-30);
+  font-size: var(--font-size-control);
+  line-height: 1;
+  margin: 0 1px;
+  user-select: none;
 }
 
 /* thinking slider — same instrument family as the font-scale slider: one thin

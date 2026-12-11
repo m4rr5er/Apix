@@ -2400,6 +2400,28 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           );
         })()}
         <div className="composer-card">
+          {session && sessionEmployeeBindings.get(session.id) && (() => {
+            const bound = sessionEmployeeBindings.get(session.id);
+            const emp = employeeList.find((x) => x.id === bound?.employeeId);
+            const uri = emp ? avatarUriCached(emp.avatar) : null;
+            return (
+              <div className={"composer-identity-bar" + (identityRespawning ? " is-respawning" : "")}>
+                {uri
+                  ? <img className="cib-av" src={uri} alt="" />
+                  : <span className="cib-av cib-av-fallback">{bound?.name.slice(0, 1)}</span>}
+                <span className="cib-text">以<strong className="cib-name">「{bound?.name}」</strong>的身份回答</span>
+                <span className="cib-grow" />
+                <button
+                  className="cib-x"
+                  data-tip="解除身份"
+                  aria-label="解除身份"
+                  onClick={() => pickEmployee(null)}
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })()}
           {slashItems && (
             <div className="slash-popup">
               {slashItems.map((item, i) => (
@@ -2647,7 +2669,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             rows={2}
             />
           </div>
+          {/* 三段式：左（加号/安全/常用语）· 中（模型+思考，真正居中）· 右（优化/发送）。
+              中段用 auto 列、两侧 1fr，无论左右的宽度怎么变，中段始终在卡片正中。 */}
           <div className="composer-controls">
+            <div className="composer-zone is-left">
             {/* + 菜单 — 技能按 / 命令插到光标处；数字员工把身份绑到会话上，
                 成为 spawn 时的人格层（改员工人格 → 下次 spawn 自动生效） */}
             <div className="composer-picker">
@@ -2724,63 +2749,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 </div>
               )}
             </div>
-
-            {/* 身份 pill —— 绑定数字员工后出现在 + 右边：头像 + 名字 + 解除。
-                与整行同为 26px 盒高，落在同一条基线上 */}
-            {session && sessionEmployeeBindings.get(session.id) && (
-              <div className="composer-picker">
-                <button
-                  className={"composer-identity-pill" + (identityRespawning ? " is-respawning" : "")}
-                  aria-expanded={openMenu === "identity"}
-                  data-tip={identityRespawning ? "正在注入身份——人格随会话运行时重建，几秒钟" : `回答身份：${sessionEmployeeBindings.get(session.id)?.name}——点击更换或解除`}
-                  onClick={() => setOpenMenu(openMenu === "identity" ? null : "identity")}
-                >
-                  {(() => {
-                    const boundId = sessionEmployeeBindings.get(session.id)?.employeeId;
-                    const emp = employeeList.find((x) => x.id === boundId);
-                    const uri = emp ? avatarUriCached(emp.avatar) : null;
-                    return uri
-                      ? <img className="ident-av" src={uri} alt="" />
-                      : <span className="ident-av ident-av-fallback">{(sessionEmployeeBindings.get(session.id)?.name ?? "?").slice(0, 1)}</span>;
-                  })()}
-                  <span className="composer-identity-name">{sessionEmployeeBindings.get(session.id)?.name}</span>
-                  <span
-                    className="composer-identity-x"
-                    role="button"
-                    tabIndex={-1}
-                    data-tip="解除身份"
-                    onClick={(ev) => { ev.stopPropagation(); pickEmployee(null); }}
-                  >
-                    ✕
-                  </span>
-                </button>
-                {openMenu === "identity" && (
-                  <div className="composer-menu composer-menu-up composer-identity-menu">
-                    <button className="composer-menu-item" onClick={() => pickEmployee(null)}>
-                      <span className="composer-menu-item-label">解除身份</span>
-                      <span className="composer-menu-item-detail">回到通用助手</span>
-                    </button>
-                    {employeeList.length === 0 && <div className="composer-menu-empty">{employeesLoaded ? "还没有数字员工——去「数字员工」页招纳" : "加载中…"}</div>}
-                    <div className="composer-menu-scroll">
-                      {employeeList.map((e) => {
-                        const bound = sessionEmployeeBindings.get(session.id)?.employeeId === e.id;
-                        const uri = avatarUriCached(e.avatar);
-                        return (
-                          <button key={e.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={e.purpose || e.role}
-                            onClick={() => pickEmployee(bound ? null : e)}>
-                            <span className="composer-menu-item-label ident-item">
-                              {uri ? <img className="ident-av" src={uri} alt="" /> : <span className="ident-av ident-av-fallback">{e.name.slice(0, 1)}</span>}
-                              {e.name}
-                            </span>
-                            <span className="composer-menu-item-detail">{bound ? "已启用" : e.role}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* security mode — writes the shared policy snapshot, the gate
                 hot-reloads within 2s; live for every session without restart */}
@@ -2866,6 +2834,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               )}
             </div>
 
+            </div>
+
+            <div className="composer-zone is-center">
             {/* model picker — pref applies at spawn; on a live session the same
                 choice hot-switches via pi_set_model, no restart needed */}
             <div className="composer-model-tools">
@@ -2967,9 +2938,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 onCommit={applyThinkingPref} />
             )}
             </div>
+            </div>
 
-            <span className="composer-controls-spacer" />
-
+            <div className="composer-zone is-right">
             {/* prompt enhance — the rough draft leaves, a sharper one returns.
                 Backend: pi-host one-shot completion through the same SDK */}
             <button
@@ -2991,6 +2962,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor"><path d="M433-135v-510L201-413l-66-67 345-346 346 346-67 67-232-232v510h-94Z"/></svg>
               </button>
             )}
+            </div>
           </div>
         </div>
               {stats?.tokens && railTurns.length > 0 && (
