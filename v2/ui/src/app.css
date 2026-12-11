@@ -4869,6 +4869,10 @@ html.theme-vt .sidebar-brand-logo {
 }
 .composer-picker {
   position: relative;
+  /* 包裹层必须是 flex：按钮是 inline-flex，作为块级容器的子元素会带 1.25px 的
+     基线间隙，导致 +/安全/常用语 比同一行的其它控件高一点点 */
+  display: flex;
+  align-items: center;
 }
 .composer-ctl {
   display: inline-flex;
