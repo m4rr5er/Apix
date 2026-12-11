@@ -165,9 +165,6 @@ export const MarkdownCodeBlock = memo(function MarkdownCodeBlock({
 							}}
 						>
 							<span className="md-code-line-text">{content}</span>
-							<span className="md-code-line-copy" aria-hidden="true">
-								<MIcon name={copied === index ? "check" : "content_copy"} size={12} />
-							</span>
 						</div>
 					);
 				})}

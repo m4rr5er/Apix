@@ -25,7 +25,7 @@ export function ThinkingControl({ levels, selected, open, onToggle, onCommit }: 
   }
   return (
     <>
-      <span className="composer-dot" aria-hidden="true">|</span>
+      <span className="composer-dot" aria-hidden="true" />
       <div className="composer-picker">
         <button type="button" className="composer-ctl composer-text-ctl" data-tip={t("思考强度")}
           disabled={levels.length < 2} aria-expanded={open}

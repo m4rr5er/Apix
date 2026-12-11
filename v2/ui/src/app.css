@@ -4558,6 +4558,32 @@ html[data-theme="light"] .theme-switch-thumb {
   background: var(--bg-active);
   color: var(--fg-100);
 }
+/* + 菜单里的员工行：头像 16px 圆形 + 名字。
+   注意：这条规则曾被「死 CSS 清理」误删过 —— 删掉后 <img> 按 dicebear 的原始尺寸渲染，
+   整个菜单行被一张头像占满。改清理脚本时别按类名子串误判。 */
+.ident-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ident-av {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  object-fit: cover;
+  background: var(--bg-active);
+}
+.ident-av-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 600;
+  color: var(--fg-70);
+}
+
 .composer-identity-bar.is-respawning {
   animation: agent-chip-breathe 1.6s ease-in-out infinite;
 }
@@ -5941,19 +5967,16 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 }
 .model-trigger .composer-text-ctl { gap: var(--model-icon-gap); }
 .model-trigger .composer-ctl-label { max-width: none; }
-/* 思考强度前的分隔：用文字竖线而不是细分隔线 —— 1px 线比旁边 12.5px 的字细太多，
-   读起来像缺了一块；这里直接排一个「|」，粗细与文字一致 */
+/* 思考强度前的分隔：一颗小圆点（原来的形态，操作者点名要它） */
 .composer-dot {
-  display: inline-flex;
-  align-items: center;
   flex: none;
-  width: auto;
-  height: auto;
-  background: none;
-  color: var(--fg-30);
-  font-size: var(--font-size-control);
-  line-height: 1;
-  margin: 0 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--fg-30);
+  margin: 0 2px;
+  font-size: 0;
+  line-height: 0;
   user-select: none;
 }
 
@@ -8230,14 +8253,23 @@ html[data-theme="light"] .md-code {
   min-height: 1.6em;
 }
 .md-code-body.is-command {
-  padding: 6px;
+  /* 横向内边距交给行自己：否则滚动到最右时，右侧 6px 是 body 的 padding，
+     点上去命中的是 body 而不是可复制的行 */
+  padding: 6px 0;
+}
+.md-code-body.is-command > .md-code-line {
+  padding-left: 6px;
+  padding-right: 12px;
 }
 /* a command line is the runnable unit: click copies just that line */
 .md-code-line.is-copyable {
+  /* 整行都是点击区：宽度取「内容宽 / 至少一屏」，长命令横向滚动到任何位置
+     都在这一行的盒子里 —— 之前 width:100% 只有一屏宽，滚到右侧就点不到了 */
   display: flex;
   align-items: center;
   gap: var(--s2);
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   margin: 0;
   padding: 1px 6px;
   border-radius: 5px;
@@ -8248,6 +8280,9 @@ html[data-theme="light"] .md-code {
   transition: background var(--dur-fast) var(--ease);
 }
 .md-code-line.is-copyable:hover,
+.md-code-line.is-copyable:hover {
+  background: color-mix(in srgb, var(--fg-100) 6%, transparent);
+}
 .md-code-line.is-copyable:focus-visible {
   background: color-mix(in srgb, var(--fg-100) 7%, transparent);
   outline: none;
@@ -8257,28 +8292,11 @@ html[data-theme="light"] .md-code {
 }
 .md-code-line-text {
   min-width: 0;
-}
-.md-code-line-copy {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-left: auto;
-  color: var(--fg-30);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease);
-}
-.md-code-line.is-copyable:hover .md-code-line-copy,
-.md-code-line.is-copyable:focus-visible .md-code-line-copy,
-.md-code-line.is-copyable.is-copied .md-code-line-copy {
-  opacity: 1;
+  white-space: pre;
 }
 @media (prefers-reduced-motion: reduce) {
   .md-code-copy,
-  .md-code-line.is-copyable,
-  .md-code-line-copy {
+  .md-code-line.is-copyable {
     transition: none;
   }
 }
