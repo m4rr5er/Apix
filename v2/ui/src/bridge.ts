@@ -25,7 +25,7 @@ export interface ScannedSession {
   size_bytes: number;
   first_user_text?: string;
   has_header: boolean;
-  fleet_internal?: boolean;
+  legacy_internal?: boolean;
   custom_title?: string;
   /// born-as-draft marker: survives identity adoption (path fills in at spawn)
   /// and clears only on first send — draftness is a lifecycle fact, not a path fact.
@@ -105,89 +105,6 @@ export interface GitCommitEntry {
   parents: string[];
 }
 
-export interface FleetModelRef {
-  provider: string;
-  modelId: string;
-  thinkingLevel?: string;
-}
-
-export interface FleetDecision {
-  id: string;
-  taskId: string;
-  subtaskId?: string | null;
-  kind: string;
-  question: string;
-  detail?: string | null;
-  status: "pending" | "resolved";
-  answer?: string | null;
-  createdAt: number;
-  resolvedAt?: number | null;
-}
-
-export interface FleetArtifact {
-  id?: string;
-  taskId?: string;
-  subtaskId?: string;
-  path: string;
-  kind?: string;
-  createdAt?: number;
-}
-
-export interface FleetModelsConfig {
-  defaultChain: FleetModelRef[];
-  agents: Record<string, FleetModelRef[]>;
-  productDefaultChain?: FleetModelRef[];
-}
-
-export interface FleetTask {
-  id: string;
-  projectId: string;
-  title: string;
-  intakeText: string;
-  status: string;
-  clarifyLog?: unknown;
-  plan?: unknown;
-  understanding?: unknown;
-  workspaceDir?: string;
-  rejectReason?: string;
-  /// Team constraint: restricted expert role ids — the team's fingerprint for
-  /// sidebar grouping; absent/empty means every expert was available.
-  agentIds?: string[];
-  budget?: { maxTokens?: number; maxCostUsd?: number; concurrencyCap?: number };
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface FleetSubtask {
-  id: string;
-  taskId: string;
-  nodeId: string;
-  seq: number;
-  kind: "agent" | "check";
-  role: string;
-  agentEntityId?: string;
-  title: string;
-  brief: string;
-  deps: string[];
-  status: "queued" | "blocked" | "running" | "done" | "rework" | "failed" | "skipped" | "consulting";
-  sessionId?: string;
-  sessionFile?: string;
-  baseSha?: string;
-  startedAt?: number;
-  resultSummary?: string;
-  retryCount: number;
-  reworkCount: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface FleetEvent {
-  id: number;
-  taskId: string;
-  type: string;
-  payload: Record<string, unknown>;
-  ts: number;
-}
 
 export type HistoryEntry =
   | { kind: "message"; role: string; text: string; entry_id?: string; timestamp?: string; provider?: string; model?: string; level?: string; duration_ms?: number }
@@ -370,32 +287,9 @@ export interface AppSettings {
   autostart: boolean;
   language: string;
   /** 「数字员工」模式开关（默认 true）。false 时侧栏回到旧的「智能体 / 多智能体任务」。 */
-  company_mode_enabled?: boolean;
   /** PiDeck-side UI preference (`provider/modelId` entries), never written into
       pi-owned files. v2 settings keys use snake_case. */
   hidden_models?: string[];
-  /** Multi-agent guardrails (camelCase inside, matching the Rust struct). */
-  fleet?: {
-    concurrencyDefault?: number;
-    maxConcurrentTasks?: number;
-    workerSecurityLevel?: string;
-    autoDenyWorkerApprovals?: boolean;
-    requireDeliverableApproval?: boolean;
-    maxReworkRounds?: number;
-    workerApprovalMode?: string;
-    leaderPersona?: string;
-  };
-}
-
-export interface AgentProfile {
-  id: string;
-  name: string;
-  description?: string;
-  icon?: string;
-  systemPrompt: string;
-  category?: string;
-  usageCount?: string;
-  updatedAt?: string;
 }
 
 export const bridge = {
@@ -437,74 +331,7 @@ export const bridge = {
 sessionsReadHistory: (path: string, max?: number) =>
     invoke<HistoryEntry[]>("sessions_read_history", { path, max }),
 
-  fleetListTasks: (projectId: string) => invoke<FleetTask[]>("fleet_list_tasks", { projectId }),
-  fleetGetTask: (taskId: string) => invoke<FleetTask | null>("fleet_get_task", { taskId }),
-  fleetCreateTask: async (projectId: string, title: string, intakeText: string, agentIds?: string[]) => {
-    const task = await invoke<FleetTask>("fleet_create_task", { projectId, title, intakeText: intakeText, agentIds: agentIds ?? null });
-    notifyFleetChanged();
-    return task;
-  },
   sessionsScanOne: (path: string) => invoke<ScannedSession | null>("sessions_scan_one", { path }),
-  fleetListArtifacts: (taskId: string) => invoke<FleetArtifact[]>("fleet_list_artifacts", { taskId }),
-  fleetSetNodeModel: (taskId: string, nodeId: string, model: string | null) =>
-    invoke<unknown>("fleet_set_node_model", { taskId, nodeId, model }),
-  fleetListDecisions: (taskId: string) => invoke<FleetDecision[]>("fleet_list_decisions", { taskId }),
-  fleetAnswerDecision: (decisionId: string, answer: string) => invoke<void>("fleet_answer_decision", { decisionId, answer }),
-  fleetPendingDecisions: () => invoke<number>("fleet_pending_decisions"),
-  fleetPendingDecisionTasks: () => invoke<string[]>("fleet_pending_decision_tasks"),
-  fleetEventsPaged: (taskId: string, afterId?: number, limit?: number) =>
-    invoke<FleetEvent[]>("fleet_list_events_paged", { taskId, afterId: afterId ?? null, limit: limit ?? 600 }),
-  fleetArchiveTask: async (taskId: string, archived: boolean) => {
-    await invoke<void>("fleet_archive_task", { taskId, archived });
-    notifyFleetChanged();
-  },
-  fleetRetrySubtask: async (taskId: string, subtaskId: string) => {
-    await invoke<void>("fleet_retry_subtask", { taskId, subtaskId });
-    notifyFleetChanged();
-  },
-  fleetBudget: (taskId: string) =>
-    invoke<{ tokensIn: number; tokensOut: number; budget?: { maxTokens?: number; maxCostUsd?: number } }>("fleet_budget", { taskId }),
-  fleetWorkspaceDiff: (taskId: string) =>
-    invoke<{ base: string; stat: string; files: string[]; patch: string }>("fleet_workspace_diff", { taskId }),
-  fleetApplyToProject: (taskId: string, dryRun: boolean) =>
-    invoke<{ applied: string[]; conflicts: string[]; missing: string[]; dryRun: boolean }>("fleet_apply_to_project", { taskId, dryRun }),
-  fleetCloneTask: async (taskId: string) => {
-    const task = await invoke<FleetTask>("fleet_clone_task", { taskId });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetDeleteTask: async (taskId: string) => {
-    await invoke<void>("fleet_delete_task", { taskId });
-    notifyFleetChanged();
-  },
-  fleetDeliver: (taskId: string) => invoke<FleetTask>("fleet_deliver", { taskId }),
-  fleetModelsGet: () => invoke<FleetModelsConfig>("fleet_models_get"),
-  fleetModelsSave: (agentId: string, chain: FleetModelRef[], setDefault?: boolean, agentName?: string) =>
-    invoke<FleetModelsConfig>("fleet_models_save", { agentId, agentName: agentName ?? null, chain, setDefault: setDefault ?? false }),
-  fleetListSubtasks: (taskId: string) => invoke<FleetSubtask[]>("fleet_list_subtasks", { taskId }),
-  fleetStepClarify: async (taskId: string) => {
-    const out = await invoke<string>("fleet_step_clarify", { taskId });
-    notifyFleetChanged();
-    return out;
-  },
-  fleetAnswerClarify: async (taskId: string, text: string) => {
-    await invoke<void>("fleet_answer_clarify", { taskId, text });
-    notifyFleetChanged();
-  },
-  fleetApprovePlan: async (taskId: string) => {
-    const task = await invoke<FleetTask>("fleet_approve_plan", { taskId });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetRejectPlan: async (taskId: string, reason: string) => {
-    const task = await invoke<FleetTask>("fleet_reject_plan", { taskId, reason });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetSkipSubtask: async (taskId: string, subtaskId: string) => {
-    await invoke<void>("fleet_skip_subtask", { taskId, subtaskId });
-    notifyFleetChanged();
-  },
   gitIsRepo: (cwd: string) => invoke<boolean>("git_is_repo", { cwd }),
   gitBranches: (cwd: string) => invoke<{ current: string; local: string[]; remote: string[] }>("git_branches", { cwd }),
   gitStatus: (cwd: string) => invoke<GitStatusEntry[]>("git_status", { cwd }),
@@ -517,28 +344,9 @@ sessionsReadHistory: (path: string, max?: number) =>
   gitCreateBranch: (cwd: string, name: string) => invoke<void>("git_create_branch", { cwd, name }),
   arsenalScan: () => invoke<ArsenalScan>("arsenal_scan"),
   usageScan: (windowDays?: number, force?: boolean) => invoke<UsageReport>("usage_scan", { windowDays: windowDays ?? null, force: force ?? null }),
-  fleetListEvents: (taskId: string) => invoke<FleetEvent[]>("fleet_list_events", { taskId }),
-  fleetCancelTask: async (taskId: string) => {
-    const task = await invoke<FleetTask>("fleet_cancel_task", { taskId });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetPauseTask: async (taskId: string) => {
-    const task = await invoke<FleetTask>("fleet_pause_task", { taskId });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetResumeTask: async (taskId: string) => {
-    const task = await invoke<FleetTask>("fleet_resume_task", { taskId });
-    notifyFleetChanged();
-    return task;
-  },
-  fleetListAgents: () => invoke<{ role: string; name: string }[]>("fleet_list_agents"),
 
   piSpawnSession: (sessionId: string, cwd: string, sessionFile?: string, model?: string, systemPrompt?: string, thinkingLevel?: string) =>
     invoke<SessionRuntimeState>("pi_spawn_session", { sessionId, cwd, sessionFile, model: model ?? null, systemPrompt: systemPrompt ?? null, thinkingLevel: thinkingLevel ?? null }),
-  agentProfilesList: () =>
-    invoke<{ agents: AgentProfile[] }>("agent_profiles_list"),
   securityGetLevel: () =>
     invoke<{ level: string; levels: { id: string; name: string; description: string }[] }>("security_get_level"),
   securitySetLevel: (level: string) =>
@@ -599,21 +407,4 @@ export function onPiHostEvent(handler: (event: PiHostEvent) => void): () => void
   };
 }
 
-// Fleet change bus. Two sources feed it: the backend's `fleet://changed`
-// (background worker settlements) and every mutation issued from this client
-// (create/approve/pause…). Without the local half the UI would only refresh on
-// the next app restart — Tauri events never fire for in-process calls.
-const fleetChangeHandlers = new Set<() => void>();
 
-export function notifyFleetChanged(): void {
-  for (const handler of fleetChangeHandlers) handler();
-}
-
-export function onFleetChanged(handler: () => void): () => void {
-  fleetChangeHandlers.add(handler);
-  const unlisten = listen("fleet://changed", () => handler());
-  return () => {
-    fleetChangeHandlers.delete(handler);
-    void unlisten.then((f) => f());
-  };
-}

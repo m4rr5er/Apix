@@ -90,7 +90,7 @@ export function FileDrawer({ root, onClose }: Props) {
           <button className="file-drawer-up" onClick={parentDir} disabled={currentDir === root} data-tip="上级目录">
             ↑
           </button>
-          <span className="file-drawer-dir fleet-mono" data-tip={currentDir}>
+          <span className="file-drawer-dir num-mono" data-tip={currentDir}>
             {currentDir.replace(/^.*?([^\\/]+)$/, "$1") || currentDir}
           </span>
         </div>
@@ -103,7 +103,7 @@ export function FileDrawer({ root, onClose }: Props) {
               <button className="file-drawer-up" onClick={() => setPreview(null)} data-tip="返回列表">
                 ←
               </button>
-              <span className="file-preview-name fleet-mono">{preview.path.replace(/^.*?([^\\/]+)$/, "$1")}</span>
+              <span className="file-preview-name num-mono">{preview.path.replace(/^.*?([^\\/]+)$/, "$1")}</span>
             </div>
             <pre className="file-preview-content">{preview.content}</pre>
           </div>
@@ -125,7 +125,7 @@ export function FileDrawer({ root, onClose }: Props) {
                 data-tip={entry.path}>
                 <span className="file-row-icon">{entry.is_dir ? "▸" : "·"}</span>
                 <span className="file-row-name">{entry.name}</span>
-                {!entry.is_dir && <span className="file-row-size fleet-mono">{formatSize(entry.size_bytes)}</span>}
+                {!entry.is_dir && <span className="file-row-size num-mono">{formatSize(entry.size_bytes)}</span>}
               </button>
             ))}
           </div>

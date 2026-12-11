@@ -30,7 +30,7 @@ export function SecurityApprovalLayer() {
       <div className="security-ask-card">
         <div className="security-ask-head">
           <span className="security-ask-badge">安全管理·{current.level}</span>
-          <span className="security-ask-tool fleet-mono">{current.tool}</span>
+          <span className="security-ask-tool num-mono">{current.tool}</span>
         </div>
         <div className="security-ask-title">工具调用请求确认</div>
         <pre className="security-ask-detail">{current.detail || "(无详情)"}</pre>
@@ -42,7 +42,7 @@ export function SecurityApprovalLayer() {
             允许执行
           </button>
         </div>
-        {visible.length > 1 && <div className="security-ask-more fleet-mono">还有 {visible.length - 1} 个待审批</div>}
+        {visible.length > 1 && <div className="security-ask-more num-mono">还有 {visible.length - 1} 个待审批</div>}
       </div>
     </div>
   );

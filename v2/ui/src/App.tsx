@@ -1,7 +1,6 @@
 import { useEffect , useRef} from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
-import { bridge, onFleetChanged } from "./bridge";
 import { Sidebar } from "./components/Sidebar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 
@@ -21,25 +20,22 @@ const SessionsPage = lazy(() => import("./pages/SessionsPage").then((m) => ({ de
 const ArsenalPage = lazy(() => import("./pages/ArsenalPage").then((m) => ({ default: m.ArsenalPage })));
 const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 const DocsPage = lazy(() => import("./pages/DocsPage").then((m) => ({ default: m.DocsPage })));
-const FleetPage = lazy(() => import("./pages/FleetPage").then((m) => ({ default: m.FleetPage })));
 const TerminalPage = lazy(() => import("./pages/TerminalPage").then((m) => ({ default: m.TerminalPage })));
 const GitPage = lazy(() => import("./pages/GitPage").then((m) => ({ default: m.GitPage })));
-const RosterPage = lazy(() => import("./pages/RosterPage").then((m) => ({ default: m.RosterPage })));
 const CompanyPage = lazy(() => import("./pages/CompanyPage").then((m) => ({ default: m.CompanyPage })));
 const RoomPage = lazy(() => import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })));
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
 import { listen } from "@tauri-apps/api/event";
-import { companyRevisionAtom, companyModeAtom } from "./atoms";
+import { companyRevisionAtom, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache } from "./atoms";
+import { companyApi } from "./company";
 import { setCompanyLang } from "./companyCopy";
 import "./company.css";
 
 const PAGE_META: Record<string, { title: string; note: string }> = {
   company: { title: "数字员工", note: "员工名册 / 招纳 / 全局记忆。" },
   room: { title: "会话", note: "群聊与私聊。" },
-  fleet: { title: "多智能体任务", note: "多 agent 编排控制台——任务卡 / DAG / 验收流水。" },
-  agents: { title: "智能体", note: "智能体配置：角色 / 提示词 / 模型链。" },
   extensions: { title: "扩展中心", note: "skills / MCP / 扩展 / 提示词统一管理。" },
   terminal: { title: "终端", note: "PTY 终端面板——portable-pty 驱动。" },
   git: { title: "Git", note: "Git 面板 + GitHub 身份连接器。" },
@@ -53,8 +49,6 @@ function RoutePage({ page }: { page: PageId }) {
   switch (page) {
     case "company": return <CompanyPage />;
     case "room": return <RoomPage />;
-    case "fleet": return <FleetPage />;
-    case "agents": return <RosterPage />;
     case "terminal": return <TerminalPage />;
     case "git": return <GitPage />;
     case "settings": return <SettingsPage />;
@@ -76,13 +70,14 @@ export function App() {
   // needs them regardless of which page is active (TTL-cached, cheap on repeat).
 
   // 数字员工：主进程任何变更都推进版本号，列表/房间/记忆据此重取。
-  // 公司模式下旧页面入口已从导航移除；localStorage 残留的 agents/fleet 会把用户丢进死页面。
-  // 关掉开关时两个旧页面仍是合法落点，不能迁。
+  // 智能体页已整个删除：localStorage 里残留的 "agents" 必须归一到数字员工，
+  // 否则 RoutePage 落进 StubPage，用户看到一张空白死页面。
   const setPage = useSetAtom(pageAtom);
-  const companyMode = useAtomValue(companyModeAtom);
+  // 已删除页面（agents / fleet）的历史存档值只可能来自旧版 localStorage —— 落到数字员工
   useEffect(() => {
-    if (companyMode && (page === "agents" || page === "fleet")) setPage("company");
-  }, [page, setPage, companyMode]);
+    const legacy = (page as string) === "agents" || (page as string) === "fleet";
+    if (legacy) setPage("company");
+  }, [page, setPage]);
 
   // 公司域用非 hook 翻译器（页面里 ct("文案")），语言变化从这里推一次
   const langSetting = useAtomValue(settingsAtom)?.language;
@@ -91,6 +86,7 @@ export function App() {
   }, [langSetting]);
 
   const bumpCompany = useSetAtom(companyRevisionAtom);
+  const bumpEmployees = useSetAtom(employeesRevisionAtom);
   useEffect(() => {
     let un: (() => void) | undefined;
     void listen<{ kind?: string }>("company://changed", (ev) => {
@@ -98,6 +94,8 @@ export function App() {
       // 流式/工具事件只服务于房间内的展示，不需要全局重取
       if (kind === "turn-text" || kind === "turn-tool") return;
       bumpCompany((v) => v + 1);
+      // 员工名单只在增删改员工时重取，别跟着每条消息走
+      if (kind === "employees") bumpEmployees((v) => v + 1);
     }).then((fn) => {
       un = fn;
     });
@@ -109,6 +107,19 @@ export function App() {
     void loadSessions();
     void loadSettings();
   }, [loadProjects, loadSessions, loadSettings]);
+
+  // 数字员工缓存预热：队列泵、草稿首次 spawn 都可能发生在会话页挂载之前，
+  // 缓存空着会让已绑定的身份静默退化成通用助手。开机取一次，公司库变更再刷新。
+  const employeesRev = useAtomValue(employeesRevisionAtom);
+  useEffect(() => {
+    void companyApi
+      .listEmployees()
+      .then((list) => {
+        refreshEmployeeCache(list);
+        pruneEmployeeBindings(list.map((e) => e.id));
+      })
+      .catch(() => undefined);
+  }, [employeesRev]);
 
   // The mid-turn queue must drain even when its session is not on screen — the
   // pump listens at module scope (idempotent; StrictMode-safe by that guard).
@@ -171,7 +182,9 @@ export function App() {
       <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`}>
         <Sidebar />
         <div className="app-col">
-          <TitleBar>{page === "sessions" || page === "fleet" || page === "agents" ? <SessionTabs /> : null}</TitleBar>
+          {/* 标签条常显：它代表「我开着的项目会话」，不是当前页面的一部分。
+              在别的页面只变暗、不高亮，点一下直接回到那个会话。 */}
+          <TitleBar><SessionTabs /></TitleBar>
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping
                 away and back flips visibility instead of teardown+rescan+rerender */}
@@ -191,46 +204,9 @@ export function App() {
         </div>
       </div>
       <SecurityApprovalLayer />
-      <FleetToastNotifier />
       <WindowResizeHandles />
     </div>
   );
-}
-
-// FleetToastNotifier — a fleet task that finishes while the operator is elsewhere
-// announces itself; without it the only way to learn a 20-minute run ended is
-// to go looking.
-function FleetToastNotifier() {
-  const projects = useAtomValue(projectsAtom);
-  const setToast = useSetAtom(toastAtom);
-  const prev = useRef<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const lists = await Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [])));
-        if (cancelled) return;
-        for (const task of lists.flat()) {
-          const before = prev.current.get(task.id);
-          if (before && before !== task.status && (task.status === "done" || task.status === "failed")) {
-            setToast(task.status === "done" ? `任务完成：${task.title}` : `任务失败：${task.title}`);
-          }
-          prev.current.set(task.id, task.status);
-        }
-      } catch {
-        /* notification is best-effort */
-      }
-    };
-    void refresh();
-    const off = onFleetChanged(() => void refresh());
-    return () => {
-      cancelled = true;
-      off();
-    };
-  }, [projects, setToast]);
-
-  return null;
 }
 
 // ToastHost — renders the global transient toast (toastAtom), auto-dismiss after 2.4s.

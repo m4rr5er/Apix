@@ -2,8 +2,15 @@
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
+import {
+  cacheEmployee as cacheEmployeePure,
+  employeeSpawnPrompt as spawnPromptFor,
+  pruneEmployeeBindingsIn as pruneBindingsIn,
+  refreshEmployeeCache as refreshEmployeeCachePure,
+  type EmployeeLite,
+} from "./employeeIdentity";
 
-export type PageId = "sessions" | "company" | "room" | "fleet" | "agents" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
+export type PageId = "sessions" | "company" | "room" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
 
 export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
@@ -38,7 +45,6 @@ export const activeProjectIdAtom = atom<string | null>(null);
 export const settingsAtom = atom<AppSettings | null>(null);
 
 /** 「数字员工」模式：缺省视为开（老配置里没有这个键）。 */
-export const companyModeAtom = atom<boolean>((get) => get(settingsAtom)?.company_mode_enabled !== false);
 
 export const loadSettingsAtom = atom(null, async (_get, set) => {
   try {
@@ -396,112 +402,94 @@ export const setDraftCwdAtom = atom(null, (get, set, cwd: string) => {
   set(openTabsAtom, (prev) => prev.map((t) => (t.id === next.id ? next : t)));
 });
 
-// ---- agent persona bindings (v1 智能体市场 parity) ----
-// 使用 = spawn a fresh session with the persona system prompt injected at spawn
-// time. The binding travels module-side (sessionDrafts pattern): registered at
-// click, consumed at spawn, kept for the session lifetime so re-spawns after
-// navigation stay consistent.
-
-export interface AgentBinding {
-  agentId: string;
+// ---- 数字员工身份绑定（会话 → 员工） ----
+// 绑定只存 employeeId + 展示名；人格永远现取（纯策略在 employeeIdentity.ts，
+// 那边可以脱离 jotai 单测）。改员工人格后，已绑定的会话下一次 spawn 就用新的。
+export interface EmployeeBinding {
+  employeeId: string;
   name: string;
-  icon?: string;
-  systemPrompt: string;
 }
 
-export const sessionAgentBindings = new Map<string, AgentBinding>();
+export const sessionEmployeeBindings = new Map<string, EmployeeBinding>();
 
-// bindings persist across restarts — a persona-bound session that survives in
-// the tabs must not silently degrade to a generic assistant after relaunch.
-// write-through helpers keep the map and localStorage in lockstep; direct
-// mutation of the map bypasses persistence and is reserved for rehydration.
-const BINDINGS_STORAGE_KEY = "apix.agentBindings";
+export function cacheEmployee(e: EmployeeLite): void {
+  cacheEmployeePure(e);
+}
+
+export function refreshEmployeeCache(list: readonly EmployeeLite[]): void {
+  refreshEmployeeCachePure(list);
+}
+
+/// 身份注入的人格层入口：spawn 时调用，缓存未就绪也会兜底成「你是「名字」。」
+export function employeeSpawnPrompt(binding: EmployeeBinding | undefined): string {
+  return spawnPromptFor(binding);
+}
+
+/// 剪掉指向已删除员工的绑定（纯逻辑在 employeeIdentity，这里只负责落盘）
+export function pruneEmployeeBindings(validIds: readonly string[]): number {
+  const dropped = pruneBindingsIn(sessionEmployeeBindings, validIds);
+  if (dropped) persistEmployeeBindings();
+  return dropped;
+}
+
+const BINDINGS_STORAGE_KEY = "apix.employeeBindings";
+
+// 智能体时代的两把旧键已经没有读者了 —— 清掉，别让它们一直躺在用户 localStorage 里
+try {
+  localStorage.removeItem("apix.agentBindings");
+  localStorage.removeItem("apix.agent");
+} catch { /* private mode — non-fatal */ }
 
 try {
   const raw = localStorage.getItem(BINDINGS_STORAGE_KEY);
   if (raw) {
-    for (const [sid, b] of Object.entries(JSON.parse(raw) as Record<string, AgentBinding>)) {
-      if (b && typeof b.systemPrompt === "string") sessionAgentBindings.set(sid, b);
+    for (const [sid, b] of Object.entries(JSON.parse(raw) as Record<string, EmployeeBinding>)) {
+      // 只认形状完整的条目：缺 employeeId 的记录绑不出人格，留着只会显示一个空身份
+      if (b && typeof b.employeeId === "string" && b.employeeId && typeof b.name === "string") {
+        sessionEmployeeBindings.set(sid, b);
+      }
     }
   }
 } catch { /* corrupt payload degrades to no bindings */ }
 
-function persistAgentBindings() {
+function persistEmployeeBindings() {
   try {
-    localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(Object.fromEntries(sessionAgentBindings)));
+    localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(Object.fromEntries(sessionEmployeeBindings)));
   } catch { /* private mode — non-fatal */ }
 }
 
-export function bindSessionAgent(sessionId: string, binding: AgentBinding) {
-  sessionAgentBindings.set(sessionId, binding);
-  persistAgentBindings();
+export function bindSessionEmployee(sessionId: string, binding: EmployeeBinding) {
+  sessionEmployeeBindings.set(sessionId, binding);
+  persistEmployeeBindings();
 }
 
-export function unbindSessionAgent(sessionId: string) {
-  sessionAgentBindings.delete(sessionId);
-  persistAgentBindings();
+export function unbindSessionEmployee(sessionId: string) {
+  sessionEmployeeBindings.delete(sessionId);
+  persistEmployeeBindings();
 }
 
 /// drafts spawn under a provisional client uuid, then adopt pi's real uuid at
 /// first turn — the binding must travel with the adoption or the persona is
 /// silently orphaned on the dead key (chip vanishes, respawns lose the prompt)
-export function rekeySessionAgentBinding(oldId: string, newId: string) {
-  const b = sessionAgentBindings.get(oldId);
+export function rekeySessionEmployeeBinding(oldId: string, newId: string) {
+  const b = sessionEmployeeBindings.get(oldId);
   if (!b || oldId === newId) return;
-  sessionAgentBindings.delete(oldId);
-  sessionAgentBindings.set(newId, b);
-  persistAgentBindings();
+  sessionEmployeeBindings.delete(oldId);
+  sessionEmployeeBindings.set(newId, b);
+  persistEmployeeBindings();
 }
-
-/// 使用智能体：create a draft session pre-bound to the persona — workspace
-/// resolution mirrors the sidebar draft logic (active → settings default →
-/// builtin chat → first project).
-export const useAgentSessionAtom = atom(null, (get, set, profile: { id: string; name: string; icon?: string; systemPrompt: string }) => {
-  const projects = get(projectsAtom);
-  const active = get(activeProjectIdAtom);
-  const settings = get(settingsAtom);
-  const project = redirectIfArchived(
-    projects.find((p) => p.id === active) ??
-      projects.find((p) => p.id === settings?.default_workspace_id) ??
-      projects.find((p) => p.id === "builtin-chat") ??
-      projects[0],
-    projects,
-  );
-  const draft: ScannedSession = {
-    id: crypto.randomUUID(),
-    path: "",
-    cwd: project?.path ?? "",
-    created_ms: Date.now(),
-    modified_ms: Date.now(),
-    size_bytes: 0,
-    has_header: false,
-    virgin: true,
-    custom_title: profile.name,
-  };
-  if (project) resurrectIfArchived(project, set);
-  bindSessionAgent(draft.id, { agentId: profile.id, name: profile.name, icon: profile.icon, systemPrompt: profile.systemPrompt });
-  set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
-  set(openSessionAtom, draft);
-  set(pageAtom, "sessions");
-});
 
 // ---- splash ----
 
 export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter");
 
 // ---- sidebar workspace tabs ----
-// active = living sessions + history below a divider; teams = fleet missions
+// active = living sessions + history below a divider
 // grouped by expert team; chats = the workspace folder tree.
 
 export type SidebarTabId = "active" | "messages" | "projects" | "teams" | "chats";
 export const sidebarTabAtom = atom<SidebarTabId>("messages");
 
-/// Roster page sub-tabs — 智能体 list / 团队 teams.
-export const rosterTabAtom = atom<"agents" | "teams">("agents");
-
-/// Deep-link into the fleet war room: sidebar team list rows set this before
-/// navigating — FleetPage honors it as the initial open task.
-export const fleetOpenTaskIdAtom = atom<string | null>(null);
 
 // ---- theme ----
 // settings.theme already exists in the backend store ("dark" default) — the
@@ -558,7 +546,7 @@ const securityStoreSet = (fn: (prev: SecurityAsk[]) => SecurityAsk[]) => {
 // Per-session working state derived from the pi-host event stream, registered
 // at module scope (same StrictMode-immune pattern as the security queue).
 // The sidebar tree reads this to show which sessions are streaming RIGHT NOW —
-// fleet semantics sunk into the tree, so the operator sees work in motion
+// 活动状态沉进会话树，操作者不打开会话也能看到谁在干活
 // without opening each session.
 
 export const sessionActivityAtom = atom<Record<string, true>>({});
@@ -616,6 +604,11 @@ export function messageQueueFamily(sessionId: string) {
 
 /** 数字员工数据版本号：主进程 company://changed 事件到达即自增，页面据此重取 */
 export const companyRevisionAtom = atom(0);
+
+/// 员工名单版本 —— 只随「员工变更」推进。
+/// 复用 companyRevisionAtom 会让每条消息/每轮对话都触发一次员工重取（IPC 风暴），
+/// 而员工缓存只在增删改员工时才需要刷新。
+export const employeesRevisionAtom = atom(0);
 /** 当前打开的房间（null = 没进房间） */
 export const currentRoomIdAtom = atom<string | null>(null);
 /** 打开着的房间标签（会话页顶部那排，和 SessionTabs 同一套心智） */

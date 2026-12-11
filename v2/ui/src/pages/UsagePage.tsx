@@ -77,23 +77,23 @@ export function UsagePage() {
         <div className="usage-scroll">
           <div className="usage-vitals">
             <div className="usage-vital">
-              <div className="usage-vital-value fleet-mono">{fmtTokens(report.totals.input)}</div>
+              <div className="usage-vital-value num-mono">{fmtTokens(report.totals.input)}</div>
               <div className="usage-vital-label">输入 tokens</div>
             </div>
             <div className="usage-vital">
-              <div className="usage-vital-value fleet-mono">{fmtTokens(report.totals.output)}</div>
+              <div className="usage-vital-value num-mono">{fmtTokens(report.totals.output)}</div>
               <div className="usage-vital-label">输出 tokens</div>
             </div>
             <div className="usage-vital">
-              <div className="usage-vital-value fleet-mono">{fmtTokens(report.totals.cacheRead)}</div>
+              <div className="usage-vital-value num-mono">{fmtTokens(report.totals.cacheRead)}</div>
               <div className="usage-vital-label">缓存命中</div>
             </div>
             <div className="usage-vital">
-              <div className="usage-vital-value fleet-mono">{fmtCost(report.totals.cost)}</div>
+              <div className="usage-vital-value num-mono">{fmtCost(report.totals.cost)}</div>
               <div className="usage-vital-label">成本</div>
             </div>
             <div className="usage-vital">
-              <div className="usage-vital-value fleet-mono">{report.totals.turns}</div>
+              <div className="usage-vital-value num-mono">{report.totals.turns}</div>
               <div className="usage-vital-label">计费回合</div>
             </div>
           </div>
@@ -108,11 +108,11 @@ export function UsagePage() {
                   <span className="usage-model-sep">/</span>
                   {row.model}
                 </span>
-                <span className="usage-model-tokens fleet-mono">
+                <span className="usage-model-tokens num-mono">
                   {fmtTokens(row.input)}↑ {fmtTokens(row.output)}↓
                 </span>
-                <span className="usage-model-turns fleet-mono">{row.turns} 回合</span>
-                <span className="usage-model-cost fleet-mono">{fmtCost(row.cost)}</span>
+                <span className="usage-model-turns num-mono">{row.turns} 回合</span>
+                <span className="usage-model-cost num-mono">{fmtCost(row.cost)}</span>
               </div>
             ))}
           </section>
@@ -125,13 +125,13 @@ export function UsagePage() {
               const pct = Math.max(2, (total / maxDayTokens) * 100);
               return (
                 <div key={day.day} className="usage-day-row">
-                  <span className="usage-day-label fleet-mono">{day.day}</span>
+                  <span className="usage-day-label num-mono">{day.day}</span>
                   <span className="usage-day-bar-track">
                     <span className="usage-day-bar" style={{ width: `${pct}%` }} />
                   </span>
-                  <span className="usage-day-tokens fleet-mono">{fmtTokens(total)}</span>
-                  <span className="usage-day-turns fleet-mono">{day.turns} 回合</span>
-                  <span className="usage-day-cost fleet-mono">{fmtCost(day.cost)}</span>
+                  <span className="usage-day-tokens num-mono">{fmtTokens(total)}</span>
+                  <span className="usage-day-turns num-mono">{day.turns} 回合</span>
+                  <span className="usage-day-cost num-mono">{fmtCost(day.cost)}</span>
                 </div>
               );
             })}

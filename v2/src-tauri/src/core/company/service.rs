@@ -1,7 +1,7 @@
 //! core/company/service — 运行时编排：房间 / 回合队列 / pi 执行 / 接力 / 记忆。
 //!
 //! 锁纪律：**绝不跨 await 持有 store 锁**——每段读写各自 short-lived，
-//! 否则一个慢模型会把整个通讯层卡死（fleet 同款教训）。
+//! 否则一个慢模型会把整个通讯层卡死。
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1111,7 +1111,7 @@ fn friendly_turn_error(raw: &str) -> String {
 }
 
 /// 从 pi 的 assistant message 事件里取正文。
-/// 形状与 fleet leader_port 一致：`message.content` 是 block 数组，正文在 `type:"text"` 的 `text`。
+/// 形状与旧编排端口一致：`message.content` 是 block 数组，正文在 `type:"text"` 的 `text`。
 fn extract_text(payload: &serde_json::Value) -> Option<String> {
     let content = payload.get("message")?.get("content")?;
     if let Some(s) = content.as_str() {

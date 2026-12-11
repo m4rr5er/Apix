@@ -1,4 +1,4 @@
-//! core/company/types — 契约结构。字段命名 camelCase 直出前端（与 fleet 一致）。
+//! core/company/types — 契约结构。字段命名 camelCase 直出前端。
 
 use serde::{Deserialize, Serialize};
 

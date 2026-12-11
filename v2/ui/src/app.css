@@ -554,6 +554,21 @@ html[data-theme="light"] .nav-item-active::before {
 }
 .session-tabs::-webkit-scrollbar { display: none; }
 
+/* 离开会话页：整条只变暗，不隐藏 —— 这排是「开着的对话」，不是「我在哪」。
+   悬停恢复满亮度，暗示它随时可点；点任意一个即回到那个会话（onActivate 里 setPage）。 */
+.session-tabs.is-away .session-tab {
+  opacity: 0.55;
+}
+.session-tabs.is-away .session-tab:hover {
+  opacity: 1;
+}
+.session-tabs.is-away .session-tab-close {
+  opacity: 0;
+}
+.session-tabs.is-away .session-tab:hover .session-tab-close {
+  opacity: 1;
+}
+
 .session-tab {
   position: relative;
   display: flex;
@@ -1270,11 +1285,6 @@ body {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
 }
 
-.composer-actions .btn {
-  border-radius: 8px;
-  padding: var(--s2) var(--s4);
-}
-
 /* timeline bottom breathing room above composer */
 .timeline {
   padding-bottom: var(--s2);
@@ -1520,133 +1530,10 @@ body {
   color: var(--fg-50);
 }
 
-/* ---- fleet: board + war room — operations console aesthetic ---- */
-
-.fleet-board {
-  display: flex;
-  flex-direction: column;
-  padding: 0 var(--s6) var(--s6);
-  gap: var(--s2);
-  overflow-y: auto;
-}
-
-.fleet-card {
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-2);
-  padding: var(--s3) var(--s4);
-  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
-}
-
-.fleet-card:hover {
-  border-color: var(--line-strong);
-  background: var(--bg-3);
-}
-
-.fleet-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  margin-bottom: var(--s1);
-}
-
-.fleet-card-title {
-  font-size: var(--fs-body);
-  font-weight: 600;
-  color: var(--fg-100);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fleet-card-intake {
-  font-size: calc(var(--fs-body) - 1px);
-  color: var(--fg-50);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  margin-bottom: var(--s2);
-}
-
-.fleet-card-meta {
-  display: flex;
-  gap: var(--s3);
-}
-
-.fleet-mono {
+.num-mono {
   font-family: var(--font-ui);
   font-size: 10px;
   color: var(--fg-30);
-}
-
-/* status chips — small semantic capsules, tone-driven */
-.fleet-chip {
-  flex-shrink: 0;
-  font-size: 10px;
-  line-height: 1;
-  padding: 3px 7px;
-  border-radius: 99px;
-  border: 1px solid var(--line);
-  color: var(--fg-70);
-  white-space: nowrap;
-}
-
-.fleet-chip.tone-accent {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: var(--accent-soft);
-}
-
-.fleet-chip.tone-ok {
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
-}
-
-.fleet-chip.tone-warn {
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
-}
-
-.fleet-chip.tone-err {
-  color: var(--err);
-  border-color: color-mix(in srgb, var(--err) 40%, transparent);
-}
-
-.fleet-chip.tone-info {
-  color: var(--info);
-  border-color: color-mix(in srgb, var(--info) 40%, transparent);
-}
-
-/* create card */
-.fleet-create {
-  margin: 0 var(--s6) var(--s4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--bg-2);
-  padding: var(--s4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-}
-
-.fleet-create-title {
-  font-size: var(--fs-body);
-  font-weight: 600;
-}
-
-.fleet-create-intake {
-  resize: vertical;
-  min-height: 80px;
-}
-
-.fleet-create-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s2);
 }
 
 /* -- war room: role lanes -- */
@@ -2471,49 +2358,6 @@ body {
   text-align: right;
 }
 
-/* ---- roster: personnel files — staff cards with service records ---- */
-
-html[data-theme="light"] html[data-theme="light"] 
-
-.roster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--s3);
-  padding: 0 var(--s6) var(--s6);
-  overflow-y: auto;
-}
-
-.agent-card {
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  /* elevated surface — the dark-theme discipline: altitude reads as
-     brightness, a whisper of vertical gradient + top-lit inner edge */
-  background: linear-gradient(180deg, #202020 0%, #1a1a1a 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  padding: var(--s4) var(--s4) var(--s3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  transition:
-    transform 200ms var(--ease),
-    border-color 200ms var(--ease),
-    box-shadow 200ms var(--ease);
-  /* entrance choreography — the grid arrives as a wave, not a wall */
-  animation: roster-card-in 300ms var(--ease) both;
-}
-.agent-card:nth-child(2) { animation-delay: 24ms; }
-.agent-card:nth-child(3) { animation-delay: 48ms; }
-.agent-card:nth-child(4) { animation-delay: 72ms; }
-.agent-card:nth-child(5) { animation-delay: 96ms; }
-.agent-card:nth-child(6) { animation-delay: 120ms; }
-.agent-card:nth-child(7) { animation-delay: 144ms; }
-.agent-card:nth-child(8) { animation-delay: 168ms; }
-.agent-card:nth-child(n+9) { animation-delay: 192ms; }
-@keyframes roster-card-in {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 /* ———— team battalion panels — the team is the protagonist ————
    hierarchy is the message: the team card owns the elevation, members are
    dense rows inside its roster, unassigned agents fall to the reserve block. */
@@ -2534,7 +2378,6 @@ html[data-theme="light"] html[data-theme="light"]
     inset 0 1px 0 rgba(255, 255, 255, 0.05),
     0 2px 14px rgba(0, 0, 0, 0.28);
   overflow: hidden;
-  animation: roster-card-in 320ms var(--ease) both;
 }
 html[data-theme="light"] .team-card {
   background: linear-gradient(180deg, #ffffff 0%, #fafafa 100%);
@@ -2793,143 +2636,10 @@ html[data-theme="light"] .member-action:hover {
 .reserve-rows .member-row:last-child {
   border-bottom: none;
 }
-
-.agent-card:hover {
-  transform: translateY(-1.5px);
-  border-color: var(--line-strong);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 4px 14px rgba(0, 0, 0, 0.4);
-}
-html[data-theme="light"] .agent-card {
-  background: linear-gradient(180deg, #ffffff 0%, #fafafa 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-html[data-theme="light"] .agent-card:hover {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 4px 14px rgba(0, 0, 0, 0.09);
-}
-
-.agent-card-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-}
-
-/* the NAME is the identity — role anchors only surface when human-readable
-   (uuid roles are machinery noise, they never render) */
-.agent-title {
-  font-family: var(--font-ui);
-  font-size: calc(var(--fs-body) + 2px);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--fg-100);
-}
-
-.agent-role-chip {
-  font-size: var(--fs-micro);
-  color: var(--fg-50);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  padding: 1px 5px;
-  align-self: center;
-}
-
-/* buttons ride the right edge now that no element carries margin-left:auto */
-.agent-card-head .agent-edit-btn:first-of-type {
-  margin-left: auto;
-}
 /* card actions whisper at rest — full ink only under the cursor; the delete
-   reveals a warn tint, a pre-echo of its consequence */
-.btn-ghost.agent-edit-btn {
-  font-size: calc(var(--fs-body) - 2px);
-  color: var(--fg-30);
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
-}
-.btn-ghost.agent-edit-btn:hover {
-  color: var(--fg-100);
-  background: var(--bg-3);
-}
-.btn-ghost.agent-delete-btn:hover {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-}
-
-.agent-builtin {
-  font-size: var(--fs-micro);
-  color: var(--fg-30);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  padding: 1px 4px;
-}
-
-.agent-desc {
-  font-size: calc(var(--fs-body) - 1px);
-  color: var(--fg-50);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.agent-models {
-  display: flex;
-  gap: var(--s2);
-  flex-wrap: wrap;
-}
-
-.agent-model {
-  font-size: var(--fs-micro);
-  color: var(--fg-30);
-  border: 1px solid var(--line-subtle);
-  border-radius: 2px;
-  padding: 1px 5px;
-}
-
-.agent-model.primary {
+   reveals a warn tint {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.agent-stats {
-  display: flex;
-  gap: var(--s4);
-  border-top: 1px solid var(--line-subtle);
-  padding-top: var(--s2);
-  margin-top: var(--s1);
-}
-
-.agent-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.agent-stat-value {
-  font-size: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-  color: var(--fg-100);
-}
-
-.agent-stat-value.low {
-  color: var(--warn);
-}
-
-.agent-stat-label {
-  font-size: var(--fs-micro);
-  letter-spacing: 0.04em;
-  color: var(--fg-30);
-}
-
-.agent-stat-right {
-  margin-left: auto;
-  justify-content: flex-end;
 }
 
 /* model slot input — compact mono field in detail header */
@@ -3464,7 +3174,7 @@ html[data-theme="light"] .newchat-backdrop::after {
   z-index: 1;
 }
 
-.draft-welcome-detail .fleet-mono {
+.draft-welcome-detail .num-mono {
   color: var(--fg-70);
 }
 
@@ -4093,45 +3803,6 @@ html[data-theme="light"] .composer-card:focus-within {
   border-bottom: 1px solid var(--border);
 }
 
-/* ---- composer attachments ---- */
-.composer-attachments {
-  display: flex;
-  gap: 8px;
-  padding: 8px 12px 0;
-  flex-wrap: wrap;
-}
-.composer-attachment {
-  position: relative;
-  display: inline-block;
-}
-.composer-attachment-thumb {
-  width: 56px;
-  height: 56px;
-  object-fit: cover;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-}
-.composer-attachment-remove {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--bg-4);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: 9px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.composer-attachment-remove:hover {
-  color: var(--danger, #e5534b);
-  border-color: var(--danger, #e5534b);
-}
-
 .search-hit-row {
   cursor: pointer;
 }
@@ -4199,117 +3870,11 @@ html[data-theme="light"] .composer-card:focus-within {
   outline: none;
   border-color: var(--accent);
 }
-
-.agent-edit-btn {
-  font-size: var(--fs-micro);
-  padding: 2px 10px;
-}
-.fleet-form-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(3px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 90;
-  animation: fleet-overlay-in 160ms var(--ease) both;
-}
 @keyframes fleet-overlay-in {
   from { opacity: 0; }
 }
-.fleet-form {
-  width: 520px;
-  max-height: 84vh;
-  overflow-y: auto;
-  background: var(--bg-2);
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  padding: var(--s4) var(--s4) var(--s3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
-  animation: fleet-form-in 180ms var(--ease) both;
-  scrollbar-width: none;
-}
 @keyframes fleet-form-in {
   from { opacity: 0; transform: translateY(6px) scale(0.985); }
-}
-.fleet-form-head {
-  padding-bottom: var(--s1);
-}
-.fleet-form-title {
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  color: var(--fg-100);
-}
-.fleet-form-sub {
-  font-size: var(--font-size-micro);
-  color: var(--fg-50);
-  margin-top: 2px;
-}
-.fleet-form-section {
-  font-size: var(--font-size-micro);
-  color: var(--fg-50);
-  letter-spacing: 0.08em;
-  margin-top: var(--s2);
-  padding-top: var(--s2);
-  border-top: 1px solid var(--line);
-}
-.fleet-form-label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.fleet-form-label-text {
-  font-size: var(--font-size-control);
-  color: var(--fg-70);
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-}
-.fleet-form-hint {
-  font-size: var(--font-size-micro);
-  color: var(--fg-30);
-}
-.fleet-form-input,
-.fleet-form-textarea {
-  background: var(--bg-1);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--fg-100);
-  font-size: var(--font-size-control);
-  padding: 7px 10px;
-  font-family: inherit;
-  resize: vertical;
-  transition: border-color var(--dur-fast) var(--ease);
-}
-.fleet-form-input:hover,
-.fleet-form-textarea:hover {
-  border-color: var(--line-strong);
-}
-.fleet-form-input:focus,
-.fleet-form-textarea:focus {
-  outline: none;
-  border-color: var(--accent-line);
-}
-.fleet-form-input::placeholder,
-.fleet-form-textarea::placeholder {
-  color: var(--fg-30);
-}
-/* actions pin to the modal bottom — commitment controls never scroll away */
-.fleet-form-actions {
-  position: sticky;
-  bottom: calc(-1 * var(--s3));
-  margin: var(--s2) calc(-1 * var(--s4)) calc(-1 * var(--s3));
-  padding: var(--s3) var(--s4) var(--s3);
-  background: var(--bg-2);
-  border-top: 1px solid var(--line);
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s2);
-  z-index: 1;
 }
 
 /* model chain editor — priority reads top to bottom, rows not syntax */
@@ -4642,23 +4207,6 @@ html[data-theme="light"] .sidebar-segment-pill {
   flex-shrink: 0;
   align-self: center;
 }
-.fleet-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  align-self: center;
-  background: var(--fg-30);
-}
-.fleet-status-running { background: var(--info); animation: tree-dot-pulse 1.6s ease-in-out infinite; }
-.fleet-status-done, .fleet-status-completed { background: var(--ok); }
-.fleet-status-failed, .fleet-status-rejected { background: var(--err); }
-.fleet-status-paused, .fleet-status-blocked { background: var(--warn); }
-.fleet-status-intake, .fleet-status-plan { background: var(--fg-30); }
-.fleet-status-clarify, .fleet-status-awaiting-plan-approval { background: var(--info); }
-.fleet-status-dispatch, .fleet-status-monitor { background: var(--accent); }
-.fleet-status-review, .fleet-status-awaiting-deliverable-approval { background: var(--warn); }
-.fleet-status-canceled { background: var(--line-strong); }
 
 /* ---- bottom utility bar: icons only, tooltips carry the words ---- */
 
@@ -4880,22 +4428,6 @@ html[data-theme="light"] .theme-switch-thumb {
 
 /* ---- persona archive (会话智能体) ---- */
 .profile-section { margin-bottom: var(--s4); }
-.roster-section-label {
-  font-size: var(--font-size-micro);
-  color: var(--fg-50);
-  letter-spacing: 0.08em;
-  margin-bottom: var(--s2);
-}
-.roster-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: var(--s4) 0 var(--s2);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--line);
-}
-.roster-section-head .roster-section-label { margin-bottom: 0; }
-.roster-section-head .btn { font-size: var(--font-size-control); padding: 4px 12px; }
 
 .profile-grid {
   display: grid;
@@ -4948,7 +4480,7 @@ html[data-theme="light"] .theme-switch-thumb {
 
 /* persona binding indicator in the session detail header — the injection
    must be visible, not hidden machinery */
-.agent-binding-chip {
+.employee-binding-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -4964,92 +4496,93 @@ html[data-theme="light"] .theme-switch-thumb {
 /* composer identity chip — the same accent language as the title chip, sized
    into the control row. state elements earn a tint the whisper buttons don't
    carry: an active persona is a fact about the session, not a mere action */
-.composer-agent-chip {
+/* 身份 pill —— 绑定数字员工后出现在 + 右边。26px 盒高，落在同一条基线；
+   药丸形状本身把「状态」和「动作按钮」区分开。 */
+.composer-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 7px 0 3px;
+  flex-shrink: 0;
+  max-width: 190px;
   background: var(--accent-soft);
-  border-color: var(--accent-line);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
   color: var(--fg-100);
-  /* pill geometry, not the control-row 7px — action buttons are rounded rects,
-     state chips are pills, and the silhouette alone tells them apart at a
-     glance; same language as the title chip */
-  border-radius: 20px;
+  font-size: var(--font-size-control);
+  transition: filter var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
-.composer-agent-chip:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
+.composer-identity-pill:hover {
+  filter: brightness(1.07);
+  border-color: var(--fg-30);
+}
+.composer-identity-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* 解除按钮平时隐身：状态 pill 的默认面貌要安静 */
+.composer-identity-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  font-size: 9px;
+  color: var(--fg-50);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.composer-identity-pill:hover .composer-identity-x {
+  opacity: 1;
+}
+.composer-identity-x:hover {
+  background: var(--bg-active);
   color: var(--fg-100);
-  filter: brightness(1.06);
 }
-.composer-agent-chip-icon {
-  flex: 0 0 auto;
-  font-size: 14px;
-  line-height: 1;
+.composer-identity-pill.is-respawning {
+  animation: agent-chip-breathe 1.6s ease-in-out infinite;
+}
+
+/* 员工头像（身份菜单与 pill 共用）：18px 圆；没有 dicebear 头像时退化首字色块 */
+.ident-av {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: var(--bg-active);
+}
+.ident-av-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--fg-70);
+}
+.ident-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+/* 身份菜单锚在 pill 上，从触发器右端生长 */
+.composer-identity-menu {
+  left: auto;
+  right: 0;
 }
 /* respawn in flight — a slow breath on opacity, compositor-only, information-
    bearing (state transition), inside the 150-300ms-per-beat discipline at
    1.6s per cycle so it reads as waiting, not as decoration */
-.composer-agent-chip.is-respawning {
-  animation: agent-chip-breathe 1.6s ease-in-out infinite;
-}
 @keyframes agent-chip-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
-/* the bottom row is genuine real estate, unlike the floating ws-chip: the
-   name caps with an ellipsis, the tooltip carries it whole */
-.composer-agent-chip .composer-ctl-label {
-  max-width: 132px;
-}
-/* its menu anchors to the chip on the right — right-align the panel so the
-   popup grows out of its trigger instead of covering the model picker */
-.composer-agent-menu {
-  left: auto;
-  right: 0;
-}
-
-/* roster body — the content scroll region .page never had: cards flushing
-   against the window chrome was the missing-padding symptom */
-.roster-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--s4) var(--s6) var(--s6);
-}
-
-/* header without a title: tabs are the page nav, underline merges into the
-   header hairline */
-.roster-header {
-  padding-bottom: 0;
-  align-items: flex-end;
-}
-.roster-header .page-header-actions {
-  padding-bottom: var(--s2);
-}
-
-/* ---- roster sub-tabs: underline tabs, quiet until active ---- */
-.roster-tabs {
-  display: flex;
-  gap: var(--s4);
-  margin-right: auto;
-}
-.roster-tab {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--fg-50);
-  font-size: var(--font-size-body);
-  font-family: inherit;
-  padding: 4px 2px 6px;
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.roster-tab:hover { color: var(--fg-100); }
-.roster-tab-active {
-  color: var(--fg-100);
-  font-weight: 560;
-  border-bottom-color: var(--fg-100);
-}
-.roster-section-head-flush { margin-top: 0; padding-top: 0; border-top: none; }
-.roster-section-actions { display: flex; gap: var(--s2); align-items: center; }
 
 .profile-builtin-tag {
   font-size: var(--font-size-micro);
@@ -5310,11 +4843,15 @@ html.theme-vt .sidebar-brand-logo {
 /* ———— composer control bar — quiet instruments left, send right ————
    the controls are whispers until touched: small pills, fg-50 resting,
    hairline on hover. the send disc keeps its prominence — hierarchy. */
+/* 底部工具行：一条基线。
+   所有子项盒高 26px、行 align-items:center —— 图标按钮、文字控件、身份 pill、
+   发送/停止圆钮全部落在同一条中心线上，不靠任何 translateY 凑位置。 */
 .composer-controls {
   display: flex;
   align-items: center;
-  gap: var(--s1);
-  padding: 0 var(--s2) var(--s2);
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 var(--s2);
 }
 /* one horizontal line for the whole row: every control shares the same outer
    height regardless of its padding/border silhouette, and inner flex centering
@@ -5394,13 +4931,6 @@ html[data-theme="light"] .composer-ctl:hover {
 .composer-enhance-spin {
   animation: spin 1.1s linear infinite;
 }
-
-/* menus — bottom-up floating panels, same elevation language as slash popup */
-.composer-menu-veil {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-}
 .composer-menu {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -5430,10 +4960,6 @@ html[data-theme="light"] .composer-menu {
 .session-detail.is-draft .composer-menu {
   bottom: auto;
   top: calc(100% + 6px);
-}
-.composer-menu-right {
-  left: auto;
-  right: 0;
 }
 
 /* ---- provider → model cascade: the left rail compresses the decision to
@@ -5600,8 +5126,8 @@ html[data-theme="light"] .session-detail.is-draft .composer-card {
 }
 
 .composer-send {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -5622,14 +5148,15 @@ html[data-theme="light"] .session-detail.is-draft .composer-card {
 /* same disc, different instrument: the working state keeps the exact send
    geometry — only hue and glyph change, so the control never jumps shape
    mid-row. stop-circle reads as the universal halt glyph, no text needed */
+/* 停止 = 谷歌 Material Symbols 的 stop（实心圆角方块），按钮转红 ——
+   运行中是需要被看见的状态，不再是灰盘里的小圆点 */
 .composer-send.is-stop {
-  background: linear-gradient(180deg, #7c4646 0%, #683a3a 100%);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: #c0392b;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 1px 6px rgba(192, 57, 43, 0.45);
 }
-.composer-send.is-stop:hover { background: linear-gradient(180deg, #8a4e4e 0%, #744141 100%); }
-/* the enhance glyph's optical mass sits low in its material viewport — nudge
-   it onto the shared centerline the rest of the row already rides */
-.composer-enhance .composer-ctl-icon { position: relative; top: -1px; }
+.composer-send.is-stop:hover { background: #d0432f; }
 .composer-send:active:not(:disabled) { transform: scale(0.96); }
 .composer-send:disabled {
   opacity: 0.45;
@@ -5645,6 +5172,17 @@ html[data-theme="light"] .composer-send {
 }
 html[data-theme="light"] .composer-send:hover:not(:disabled) {
   background: linear-gradient(180deg, #ffffff 0%, #e8e8ec 100%);
+}
+/* 亮色下「运行中」同样必须是红底白块：上面那条 html[data-theme] 规则优先级
+   高于 .composer-send.is-stop，不显式补一条，停止钮在亮色里会变回白瓷钮 */
+html[data-theme="light"] .composer-send.is-stop {
+  background: #c0392b;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 1px 6px rgba(192, 57, 43, 0.4);
+}
+html[data-theme="light"] .composer-send.is-stop:hover {
+  background: #d0432f;
 }
 .composer-send svg { display: block; }
 
@@ -6122,7 +5660,7 @@ html[data-theme="light"] .composer-send:hover:not(:disabled) {
    Mono was only ever a texture choice here; the user wants one voice for
    CJK/Latin/digits across app and settings. tabular-nums keeps column
    alignment where the font supports it — alignment is a feature, not a family. ---- */
-.sm-panel .fleet-mono,
+.sm-panel .num-mono,
 .sm-panel .pv-mono,
 .sm-panel .qoder-model-id,
 .sm-panel .provider-meta,
@@ -6314,10 +5852,6 @@ html[data-theme="light"] .session-detail.is-draft .cascade-models {
 }
 /* composer controls center stage: model+thinking sit in the optical middle
    between the workspace anchor and the action buttons */
-.composer-controls {
-  align-items: center;
-}
-
 /* round-3 cascade alignment + full-name guarantees */
 .composer-picker { flex-shrink: 0; }
 .composer-ctl-label { flex-shrink: 0; overflow: visible; text-overflow: unset; }
@@ -6388,23 +5922,22 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 /* the hidden 8px: controls row padding-bottom was the phantom slack making the
    flush math impossible. Zeroing it pulls the controls closer to the card bottom
    (user ask) AND makes button→card-edge exactly padding(5)+border(1)=6px */
-.composer-controls { padding-bottom: 0; }
-
 /* ---- round-7: clickable-text controls, dot separator, thinking slider ---- */
 /* the model/thinking controls are WORDS, not buttons — strip every trace of
    button chrome; the only affordance is color warming on hover */
 .composer-text-ctl,
 .composer-picker + .composer-picker .composer-text-ctl {
-  background: none !important;
-  border: none !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  border-radius: 0 !important;
+  /* 盒子和其它控件一样 26px，只是平时不显形：文字与图标因此共用一条中线 */
+  background: none;
+  border: 1px solid transparent;
+  box-shadow: none;
+  padding: 0 6px;
+  border-radius: 8px;
   color: var(--fg-70);
-  gap: 0;
+  gap: 6px;
 }
 .composer-text-ctl:hover {
-  background: none !important;
+  background: color-mix(in srgb, var(--fg-100) 6%, transparent);
   color: var(--fg-100);
 }
 .composer-model-tools {
@@ -6420,11 +5953,13 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 .model-trigger .composer-text-ctl { gap: var(--model-icon-gap); }
 .model-trigger .composer-ctl-label { max-width: none; }
 .composer-dot {
-  width: 4px;
-  height: 4px;
+  /* 分隔线，不是装饰点：1px 贴行中线 */
+  width: 1px;
+  height: 12px;
   flex: none;
-  border-radius: 50%;
-  background: var(--fg-70);
+  border-radius: 0;
+  background: var(--line-strong);
+  margin: 0 2px;
 }
 
 /* thinking slider — same instrument family as the font-scale slider: one thin
@@ -6654,8 +6189,20 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 }
 /* darker, thicker presence at rest — near-full foreground instead of the
    washed-out 70% that read as disabled (user-reported twice) */
-.composer-controls .composer-ctl-icononly { color: var(--fg-100); opacity: 0.88; padding: 4px 5px; }
+.composer-controls .composer-ctl-icononly {
+  color: var(--fg-70);
+  opacity: 1;
+  width: 26px;
+  padding: 0;
+}
 .composer-controls .composer-ctl-icononly:hover { color: var(--fg-100); opacity: 1; }
+
+/* 一行里的图标统一 16px —— 尺寸混排是"没对齐"的第二大来源 */
+.composer-controls .composer-ctl > svg,
+.composer-controls .composer-ctl > .mi svg {
+  width: 16px;
+  height: 16px;
+}
 
 /* descriptions: one half-step down, near-full readability — the ghost
    micro-text experiment is over, twice user-reported */
@@ -6666,7 +6213,6 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 
 /* utility icons ride the text baseline, not the flex cross-axis center —
    1px dip optically centers them against the model name cap-height */
-.composer-controls .composer-ctl-icononly { transform: translateY(4.75px); }
 
 /* security menu items: the shield glyph rides inline with the level name */
 .sec-item-label { display: inline-flex; align-items: center; gap: 6px; }
@@ -6689,7 +6235,6 @@ html[data-theme="light"] .composer-model-tools .composer-picker + .composer-pick
 /* the plus runs 20px against the others' 18px (user asked it bigger) — its
    larger box shifts the glyph center 1px high in the same button geometry;
    measured compensation, pixel-parity verified */
-.composer-controls > .composer-picker:first-child .composer-ctl-icononly { transform: translateY(5.75px); }
 
 /* phrase input spans the full menu width — the browser's intrinsic input
    width left it dangling short of the rows above (user-reported) */
@@ -7431,21 +6976,6 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   user-select: none;
 }
 .composer-stats-sep { color: var(--fg-30); }
-.composer-stats-refresh {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--fg-50);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.composer-stats-refresh:hover { color: var(--fg-100); transform: rotate(40deg); }
 
 /* ---- context fullness ring + hover detail card ---- */
 .composer-stats-ringwrap { position: relative; display: inline-flex; align-items: center; }
@@ -10604,7 +10134,6 @@ html[data-theme="light"] .forge-rail-roundel {
   color: var(--fg-30);
 }
 
-
 /* ---- arsenal tabs: icon rides the label baseline, tabs stay underline-quiet ---- */
 .arsenal-tab {
   display: inline-flex;
@@ -10612,7 +10141,6 @@ html[data-theme="light"] .forge-rail-roundel {
   gap: 5px;
 }
 .arsenal-tab svg { opacity: 0.75; }
-.arsenal-tab.roster-tab-active svg, .arsenal-tab:hover svg { opacity: 1; }
 
 /* skill glyph tile — a quiet instrument marker, not decoration */
 .arsenal-skill-glyph {
@@ -11323,129 +10851,13 @@ html[data-theme="light"] .forge-rail-roundel {
 }
 .model-chain-preset:hover { color: var(--fg-100); border-color: var(--accent-line); }
 
-.fleet-form-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: var(--fs-meta);
-  color: var(--fg-70);
-  cursor: pointer;
-}
-.fleet-form-check input { margin-top: 2px; accent-color: var(--accent-strong); }
-
-/* task creation scope — the agent selector is the visible half of the model
-   chain decision, so the resolved chain is printed right next to it */
-.fleet-create-scope {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex-wrap: wrap;
-}
-.fleet-create-select {
-  padding: 5px var(--s2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--bg-2);
-  color: var(--fg-100);
-  font-family: var(--font-ui);
-  font-size: var(--fs-meta);
-}
-.fleet-create-chain {
-  font-size: var(--fs-micro);
-  color: var(--fg-30);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ============================================================
-   fleet polish pass — one type ladder, one spacing rhythm.
-   Rules applied: 11px floor for meta text, real mono for ids and
-   numbers, borders instead of shadows, actions on a single baseline.
-   ============================================================ */
-
-/* -- task board: a reading column, not a stretched canvas -- */
-.fleet-board {
-  width: 100%;
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 0 var(--s6) var(--s6);
-  gap: 10px;
-}
-.fleet-board-inner { display: contents; }
-
-.fleet-card {
-  border-left-width: 2px;
-  border-left-color: var(--line);
-  padding: 12px var(--s4);
-  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
-}
-.fleet-card:hover { background: color-mix(in srgb, var(--bg-2) 94%, white); }
-.fleet-st-clarify { border-left-color: var(--info); }
-.fleet-st-plan,
-.fleet-st-awaiting-plan-approval { border-left-color: var(--info); }
-.fleet-st-dispatch,
-.fleet-st-monitor { border-left-color: var(--accent); }
-.fleet-st-review,
-.fleet-st-awaiting-deliverable-approval { border-left-color: var(--warn); }
-.fleet-st-done { border-left-color: var(--ok); }
-.fleet-st-failed { border-left-color: var(--err); }
-.fleet-st-paused,
-.fleet-st-canceled { border-left-color: var(--line-strong); }
-
-.fleet-card-head { margin-bottom: 4px; }
-.fleet-card-title { font-size: var(--fs-body); font-weight: 600; letter-spacing: -0.01em; }
-.fleet-card-intake { margin-bottom: var(--s2); font-size: var(--fs-meta); color: var(--fg-50); }
-.fleet-card-meta { gap: var(--s4); }
-
 /* mono is a promise: ids, timings and token counts use the mono stack */
-.fleet-mono {
+.num-mono {
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   letter-spacing: 0.01em;
   color: var(--fg-30);
   font-variant-numeric: tabular-nums;
-}
-
-.fleet-chip {
-  font-size: var(--fs-micro);
-  line-height: 1;
-  padding: 4px 8px;
-  font-weight: 500;
-}
-
-/* -- create card: same column as the board -- */
-.fleet-create {
-  width: calc(100% - 48px);
-  max-width: 960px;
-  margin: 0 auto var(--s4);
-  padding: var(--s4);
-  gap: var(--s3);
-}
-.fleet-create-scope {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex-wrap: wrap;
-  padding-top: var(--s1);
-  border-top: 1px solid var(--line-subtle);
-}
-.fleet-create-select {
-  height: 28px;
-  padding: 0 var(--s2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--bg-1);
-  color: var(--fg-100);
-  font-family: var(--font-ui);
-  font-size: var(--fs-meta);
-}
-.fleet-create-chain {
-  color: var(--fg-30);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* -- war room header: instrument strip that wraps instead of overflowing -- */
@@ -11555,7 +10967,7 @@ html[data-theme="light"] .forge-rail-roundel {
 }
 .delivery-empty,
 .delivery-meta { font-size: var(--fs-micro); color: var(--fg-50); line-height: 1.6; }
-.delivery-meta.fleet-mono { color: var(--fg-50); }
+.delivery-meta.num-mono { color: var(--fg-50); }
 .delivery-plan {
   display: flex;
   gap: var(--s3);

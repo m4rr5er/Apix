@@ -1,6 +1,6 @@
 // Sidebar — navigation + workspace session browser + bottom utility bar.
 // Structure: brand / 4-item nav / workspace section with three switchable
-// lists (active+history, fleet-by-team, folder tree) / icon-only bottom bar.
+// lists (active+history, folder tree) / icon-only bottom bar.
 // Information-dense working surface: left-aligned, tight rows, linear icons only.
 import type { CSSProperties, JSX } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,7 +14,6 @@ import {
   collapsedProjectsAtom,
   createDraftInActiveProjectAtom,
   createDraftSessionAtom,
-  fleetOpenTaskIdAtom,
   openSessionAtom,
   openSessionInTabsAtom,
   sidebarCollapsedAtom,
@@ -36,23 +35,15 @@ import {
   propagateSessionRenameAtom,
   currentRoomIdAtom,
   companyRevisionAtom,
-  companyModeAtom,
 } from "../atoms";
-import { bridge, onFleetChanged, type FleetTask, type Project, type ScannedSession } from "../bridge";
+import { bridge, type Project, type ScannedSession } from "../bridge";
 import { buildAvatarUri, companyApi, relativeTime, type Employee, type Room } from "../company";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-// 公司模式：合并入口；关掉开关就回到旧的两项（一键回退，不用回滚二进制）
-const NAV_COMPANY: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
+const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
   { id: "company", label: "数字员工", icon: <MIcon name="person_raised_hand" size={18} /> },
-  { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
-  { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
-];
-const NAV_LEGACY: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
-  { id: "agents", label: "智能体", icon: <MIcon name="token" size={18} /> },
-  { id: "fleet", label: "多智能体任务", icon: <MIcon name="automation" size={18} /> },
   { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
   { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
 ];
@@ -75,7 +66,6 @@ function ownerProjectId(sessionCwd: string, projects: Project[]): string | null 
 
 export function Sidebar() {
   const [page, setPage] = useAtom(pageAtom);
-  const companyMode = useAtomValue(companyModeAtom);
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
   const [collapsed] = useAtom(sidebarCollapsedAtom);
@@ -129,7 +119,7 @@ export function Sidebar() {
       </button>
 
       <nav className="sidebar-nav">
-        {(companyMode ? NAV_COMPANY : NAV_LEGACY).map((item) => (
+        {NAV_ITEMS.map((item) => (
           <button
             key={item.id}
             className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
@@ -290,28 +280,24 @@ const TREE_PAGE = 40;
 
 // ---------- workspace section: three switchable lists ----------
 
-type SidebarTab = "active" | "messages" | "projects" | "teams" | "chats";
+type SidebarTab = "active" | "messages" | "projects" | "chats";
 const SEG_COMPANY: Array<{ id: SidebarTab; label: string; title: string }> = [
   { id: "active", label: "活跃", title: "正在进行的会话与历史" },
   { id: "messages", label: "消息", title: "群聊与私聊" },
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
-// 旧模式：团队段保留（fleet 任务按团队分组），与新模式的「消息」互斥
-const SEG_LEGACY: Array<{ id: SidebarTab; label: string; title: string }> = [
+const SEGMENTS: Array<{ id: SidebarTab; label: string; title: string }> = [
   { id: "active", label: "活跃", title: "正在进行的会话与历史" },
-  { id: "teams", label: "团队", title: "多智能体任务（按团队分组）" },
-  { id: "chats", label: "聊天", title: "工作区文件夹与会话" },
+  { id: "messages", label: "消息", title: "群聊与私聊" },
+  { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
 
 function WorkspaceSection() {
   const [tab, setTab] = useAtom(sidebarTabAtom);
-  const companyMode = useAtomValue(companyModeAtom);
-  const TAB_LABELS = companyMode ? SEG_COMPANY : SEG_LEGACY;
-  // 持久化的是 id：切模式后旧 id 可能不在当前表里（messages↔chats、projects↔chats），
-  // 不映射就会渲染出空列表。
-  const legacyMap: Record<string, SidebarTab> = { messages: "chats", projects: "chats" };
-  const companyMap: Record<string, SidebarTab> = { chats: "messages", teams: "active" };
-  const effectiveTab = (companyMode ? companyMap[tab] : legacyMap[tab]) ?? tab;
+  const TAB_LABELS = SEGMENTS;
+  // 持久化的可能是旧 id（chats）——映射到「消息」段，否则渲染出空列表
+  const legacyMap: Record<string, SidebarTab> = { chats: "messages" };
+  const effectiveTab = legacyMap[tab] ?? tab;
   useEffect(() => {
     if (effectiveTab !== tab) setTab(effectiveTab);
   }, [effectiveTab, tab, setTab]);
@@ -336,7 +322,6 @@ function WorkspaceSection() {
         {effectiveTab === "active" && <ActiveList />}
         {effectiveTab === "messages" && <MessagesList />}
         {effectiveTab === "projects" && <ChatTree />}
-        {effectiveTab === "teams" && <TeamsList />}
         {effectiveTab === "chats" && <ChatTree />}
       </div>
     </div>
@@ -354,8 +339,8 @@ function ActiveList() {
   const setOpenSession = useSetAtom(openSessionInTabsAtom);
   const setPage = useSetAtom(pageAtom);
 
-  // the active list is the full picture — fleet machinery sessions INCLUDED,
-  // unlike the folder tree (user's words: 包括多智能体任务和普通对话类型).
+  // the active list is the full picture — legacy machinery sessions INCLUDED,
+  // unlike the folder tree.
   // history is capped at the 5 most recent — the full archive lives in 聊天
   const { live, history } = useMemo(() => {
     const sorted = [...sessions].sort((a, b) => b.modified_ms - a.modified_ms);
@@ -523,174 +508,13 @@ function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedS
         data-tip={`${label}\n${session.cwd}\n${formatMs(session.modified_ms)}`}
       >
         {live && <span className={`tree-session-dot${pendingAsk ? " is-ask" : ""}`} aria-hidden="true" />}
-        {session.fleet_internal && <span className="tree-session-fleet" data-tip="多智能体任务会话">⌘</span>}
+        {session.legacy_internal && <span className="tree-session-legacy" data-tip="历史编排会话（已下线）">⌘</span>}
         {editing ? renameInput : <span className="tree-session-title">{label}</span>}
         <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
       </button>
       {menu && <ContextMenu {...menu} />}
       {confirmUI}
     </>
-  );
-}
-
-// ---- list B: fleet missions grouped by expert team ----
-
-interface TeamInfo {
-  id: string;
-  name: string;
-  roles: string[];
-}
-
-function TeamsList() {
-  const projects = useAtomValue(projectsAtom);
-  const setPage = useSetAtom(pageAtom);
-  const setFleetOpenTask = useSetAtom(fleetOpenTaskIdAtom);
-  const [tasks, setTasks] = useState<FleetTask[]>([]);
-  const [teams, setTeams] = useState<TeamInfo[]>([]);
-  const [agents, setAgents] = useState<{ id: string; role: string }[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number; task: FleetTask } | null>(null);
-  const [confirm, setConfirm] = useState<{ title: string; body: string; label: string; run: () => void } | null>(null);
-
-  const reload = useCallback(async () => {
-    try {
-      const [teamList, agentList, perProject] = await Promise.all([
-        invoke<TeamInfo[]>("fleet_list_teams"),
-        invoke<{ id: string; role: string }[]>("fleet_list_agents").catch(() => []),
-        Promise.all(projects.map((p) => bridge.fleetListTasks(p.id).catch(() => [] as FleetTask[]))),
-      ]);
-      setTeams(teamList);
-      setAgents(agentList.map((a) => ({ id: a.id, role: a.role })));
-      setTasks(perProject.flat().sort((a, b) => b.updatedAt - a.updatedAt));
-    } finally {
-      setLoaded(true);
-    }
-  }, [projects]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  // fleet mutations are pushed, not polled — a task must appear in 团队 the
-  // moment it is created, and its status dot must follow every transition
-  useEffect(() => onFleetChanged(() => void reload()), [reload]);
-
-  // team attribution: a task's agent_ids constraint matched against team role
-  // sets (exact match); unconstrained tasks fall to the free-formations group
-  const groups = useMemo(() => {
-    const byTeam = new Map<string, FleetTask[]>();
-    const free: FleetTask[] = [];
-    const roleOf = new Map(agents.map((a) => [a.id, a.role]));
-    for (const t of tasks) {
-      const ids = t.agentIds ?? [];
-      // tasks are scoped by agent id; teams are scoped by role — translate
-      // before matching, otherwise every task falls into 未分组
-      const roles = ids.map((id) => roleOf.get(id)).filter((r): r is string => Boolean(r));
-      const team = roles.length > 0 ? teams.find((tm) => tm.roles.length === roles.length && tm.roles.every((r) => roles.includes(r))) : undefined;
-      if (team) {
-        const list = byTeam.get(team.id) ?? [];
-        list.push(t);
-        byTeam.set(team.id, list);
-      } else {
-        free.push(t);
-      }
-    }
-    return { byTeam, free };
-  }, [tasks, teams]);
-
-  const openTask = (t: FleetTask) => {
-    setFleetOpenTask(t.id);
-    setPage("fleet");
-  };
-
-  if (!loaded) return <div className="sidebar-empty">加载中…</div>;
-  if (tasks.length === 0) return <div className="sidebar-empty">暂无多智能体任务</div>;
-
-  const renderTask = (t: FleetTask) => (
-    <button
-      key={t.id}
-      className="tree-session"
-      onClick={() => openTask(t)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setMenu({ x: e.clientX, y: e.clientY, task: t });
-      }}
-      data-tip={`${t.title}\n状态：${t.status}`}
-    >
-      <span className={`fleet-status-dot fleet-status-${t.status}`} aria-hidden />
-      <span className="tree-session-title">{t.title}</span>
-    </button>
-  );
-
-  const terminal = (t: FleetTask) => ["done", "failed", "canceled"].includes(t.status);
-  const menuItems = (t: FleetTask): MenuItem[] => [
-    { label: "打开任务", icon: "chevron_right", action: () => openTask(t) },
-    {
-      label: "复制任务 ID",
-      icon: "content_copy",
-      action: () => {
-        void navigator.clipboard?.writeText(t.id);
-      },
-    },
-    { divider: true },
-    ...(t.status === "paused"
-      ? [{ label: "恢复执行", icon: "play_arrow", action: () => void bridge.fleetResumeTask(t.id).then(() => void reload()) }]
-      : terminal(t)
-        ? []
-        : [{ label: "暂停任务", icon: "pause", action: () => void bridge.fleetPauseTask(t.id).then(() => void reload()) }]),
-    ...(terminal(t)
-      ? [{ label: "归档任务", icon: "unfold_less", action: () => void bridge.fleetArchiveTask(t.id, true).then(() => void reload()) }]
-      : []),
-    { divider: true },
-    {
-      label: "删除任务",
-      icon: "delete",
-      danger: true,
-      action: () => {
-        setConfirm({
-          title: `删除任务「${t.title}」？`,
-          body: "只删除任务台账，工作区目录会保留在项目 .fleet 下，可手动取回产物。",
-          label: "删除任务",
-          run: () => void bridge.fleetDeleteTask(t.id).then(() => void reload()),
-        });
-      },
-    },
-  ];
-
-  return (
-    <div className="sidebar-flat-list">
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.task)} onClose={() => setMenu(null)} />}
-      {confirm && (
-        <ConfirmDialog
-          title={confirm.title}
-          body={confirm.body}
-          confirmLabel={confirm.label}
-          danger
-          onConfirm={() => {
-            confirm.run();
-            setConfirm(null);
-          }}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-      {teams.map((tm) => {
-        const list = groups.byTeam.get(tm.id);
-        if (!list || list.length === 0) return null;
-        return (
-          <div key={tm.id} className="sidebar-group">
-            <div className="sidebar-group-label">{tm.name}</div>
-            {list.map(renderTask)}
-          </div>
-        );
-      })}
-      {groups.free.length > 0 && (
-        <div className="sidebar-group">
-          <div className="sidebar-group-label">未分组</div>
-          {groups.free.map(renderTask)}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -719,8 +543,8 @@ function ChatTree() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
 
-  // fleet machinery sessions belong to the war room — hidden in the folder tree
-  const userSessions = useMemo(() => sessions.filter((s) => !s.fleet_internal), [sessions]);
+  // legacy machinery sessions are hidden in the folder tree
+  const userSessions = useMemo(() => sessions.filter((s) => !s.legacy_internal), [sessions]);
   const settings = useAtomValue(settingsAtom);
 
   const tree = useMemo(() => {
@@ -989,7 +813,7 @@ function SessionTreeRow({ session, isOpen, onOpen }: { session: ScannedSession; 
   const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
   const label = raw || "(空会话)";
   // living pulse: working sessions carry a streaming dot, pending approval a
-  // warning dot — the operator reads fleet state without opening anything
+  // warning dot — live session state without opening anything
   const activity = useAtomValue(sessionActivityAtom);
   const asks = useAtomValue(securityAsksAtom);
   const working = activity[session.id] === true;

@@ -94,7 +94,7 @@ export function ArchiveTab() {
             <div key={p.id} className="archive-row">
               <div className="archive-row-text">
                 <div className="archive-row-title">{p.name}</div>
-                <div className="archive-row-meta fleet-mono">{p.path}</div>
+                <div className="archive-row-meta num-mono">{p.path}</div>
               </div>
               <button type="button" className="btn" disabled={busyKey !== null} onClick={() => restoreProject(p.id)}>
                 <MIcon name="undo" size={13} /> {busyKey === `p:${p.id}` ? t("恢复中…") : t("恢复")}
@@ -111,7 +111,7 @@ export function ArchiveTab() {
             <div key={s.id} className="archive-row">
               <div className="archive-row-text">
                 <div className="archive-row-title">{s.custom_title?.trim() || s.first_user_text?.trim() || s.id}</div>
-                <div className="archive-row-meta fleet-mono">
+                <div className="archive-row-meta num-mono">
                   {formatWhen(s.modified_ms)} · {formatSize(s.size_bytes)}
                   {s.cwd ? ` · ${s.cwd}` : ""}
                 </div>

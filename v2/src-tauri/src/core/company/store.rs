@@ -1,6 +1,6 @@
 //! core/company/store — company.db（rusqlite）。
 //!
-//! 与 `fleet::store` 同一套纪律：字符串常量 schema、`open` / `open_memory`、
+//! 与 `company/store` 同一套纪律：字符串常量 schema、`open` / `open_memory`、
 //! JSON 列只在读写边界序列化、对外只返回契约类型。
 
 use std::path::Path;

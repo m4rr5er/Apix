@@ -28,7 +28,7 @@ pub struct ScannedSession {
     /// Fleet machinery sessions (leader scratch, worker workspaces) belong
     /// to the war room, not the user's session list. UI hides them by default.
     #[serde(default)]
-    pub fleet_internal: bool,
+    pub legacy_internal: bool,
     /// User-renamed title from session-catalog.json — wins over first_user_text
     /// when present. Migrated verbatim from v1; never scan-derived.
     #[serde(default)]
@@ -72,7 +72,7 @@ pub struct SessionSearchHit {
 /// Substring search across session JSONL files (case-insensitive).
 /// Streams files line-by-line — memory stays flat regardless of file size.
 /// Caps: 40 hits total, scanning skips files over 64MB (giants are usually
-/// fleet machine sessions; the cap keeps the UI responsive).
+/// legacy machinery sessions; the cap keeps the UI responsive).
 pub fn search_session_content(root: &Path, query: &str, max_hits: usize) -> Vec<SessionSearchHit> {
     let needle = query.to_lowercase();
     let mut hits = Vec::new();
@@ -301,20 +301,21 @@ pub fn write_catalog_title(user_data_dir: &std::path::Path, session_id: &str, ti
     Ok(())
 }
 
-/// Fleet-internal cwd detection: leader scratch lives in temp/apix-leader-scratch,
+/// 历史编排会话的 cwd 判定（编排系统已下线，只用于把老垃圾会话从列表里滤掉）：
+/// leader scratch lives in temp/apix-leader-scratch,
 /// worker sessions run inside project .fleet/<taskId> workspaces.
-fn is_fleet_internal_cwd(cwd: &str) -> bool {
+fn is_legacy_internal_cwd(cwd: &str) -> bool {
     let norm = cwd.replace('/', "\\").to_lowercase();
     norm.contains("apix-leader-scratch") || norm.contains("\\.fleet\\") || norm.ends_with("\\.fleet")
 }
 
-/// Fleet prompt signatures are machine-generated constants (leader.rs/worker.rs) —
-/// a session whose first user text starts with one is fleet machinery, even when its
+/// 历史编排会话的提示词签名是机器生成的常量（编排模块已删除）—
+/// a session whose first user text starts with one is machinery, even when its
 /// cwd is a real project dir (v1-era leaders and workers ran in project cwds, before
 /// the scratch-cwd/.fleet-workspace discipline). Prefix match: protocol-error retries
 /// append the failure detail to the same signature, and worker prompts embed the role.
 /// Human prompts never take these exact shapes.
-fn is_fleet_prompt_signature(first_user_text: &str) -> bool {
+fn is_legacy_prompt_signature(first_user_text: &str) -> bool {
     const LEADER_SIGNATURES: [&str; 4] = ["请输出下一轮 JSON。", "请输出计划卡 JSON。", "请输出验收 JSON。", "请输出会诊 JSON。"];
     LEADER_SIGNATURES.iter().any(|sig| first_user_text.starts_with(sig))
         || first_user_text.starts_with("你是一支 AI 工作团队里的「")
@@ -608,8 +609,8 @@ fn scan_one_dir(dirname: &std::ffi::OsString, dir_path: &Path, out: &mut Vec<Sca
             let dirname = dirname.to_string_lossy().to_string();
             pi_decode_cwd_dirname(&dirname).unwrap_or_default()
         });
-        let fleet_internal = is_fleet_internal_cwd(&cwd)
-            || head.first_user_text.as_deref().is_some_and(is_fleet_prompt_signature);
+        let legacy_internal = is_legacy_internal_cwd(&cwd)
+            || head.first_user_text.as_deref().is_some_and(is_legacy_prompt_signature);
         out.push(ScannedSession {
             id,
             path: fpath,
@@ -619,7 +620,7 @@ fn scan_one_dir(dirname: &std::ffi::OsString, dir_path: &Path, out: &mut Vec<Sca
             size_bytes: meta.len(),
             first_user_text: head.first_user_text,
             has_header: head.has_header,
-            fleet_internal,
+            legacy_internal,
             custom_title: None,
         });
     }

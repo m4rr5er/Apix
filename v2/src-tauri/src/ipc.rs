@@ -3,7 +3,6 @@
 //!
 //! Event channels (mirroring v1 desktopApi shape to lower UI porting friction):
 //! - `pihost://event` — pi session events (payload: sessionId + pi event)
-//! - `fleet://changed` — any fleet entity mutation; UI re-queries affected views
 //! - `terminal://output` — batched terminal output (payload: id + data)
 
 use std::path::{Path, PathBuf};
@@ -14,10 +13,6 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, Mutex};
 
-use crate::core::fleet::leader_port::PihostLeaderPort;
-use crate::core::fleet::pihost_worker::{PihostWorkerSurface, WorkerDoneEvent};
-use crate::core::fleet::service::{FleetService, ServiceEffects};
-use crate::core::fleet::store::FleetStore;
 use crate::core::pihost::locate::locate_pi;
 use crate::core::pihost::{PiHostConfig, PiHostEvent, PiHostManager};
 use crate::core::projects::ProjectStore;
@@ -32,18 +27,12 @@ pub struct AppState {
     /// None when pi is not installed — commands needing it fail with a clean error,
     /// the shell itself must still boot (pi-less machines can browse/migrate).
     pub pihost: Option<Arc<PiHostManager>>,
-    pub fleet: Arc<FleetService>,
     pub terminal: Arc<TerminalManager>,
     /// Cwds of sessions seen in scans — a session file's existence is proof the
     /// operator works in that directory, so file features jail-allow it even when
     /// it was never registered as a project (migrated/legacy/test sessions).
     pub session_cwds: Mutex<std::collections::HashSet<PathBuf>>,
-    /// Live fleet model config (per-agent chains + task default). Shared with
-    /// FleetService so a save applies to the next dispatch without a restart.
-    pub fleet_models: Arc<std::sync::Mutex<crate::core::fleet::models::FleetModels>>,
-    /// Live fleet guardrails (concurrency caps, worker security level, gates).
-    pub fleet_runtime: Arc<std::sync::Mutex<crate::core::settings::FleetRuntimeSettings>>,
-    /// 数字员工：房间 / 回合 / 记忆。通讯与 fleet 的任务台账是两条线。
+    /// 数字员工：房间 / 回合 / 记忆（旧 fleet 任务台账已下线）。
     pub company: Arc<crate::core::company::CompanyService>,
 }
 
@@ -120,25 +109,9 @@ fn ensure_security_policy(user_data_dir: &Path) {
 
 pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>, String> {
     ensure_security_policy(&user_data_dir);
-    // The worker level must exist before any worker session is pinned to it.
-    if let Err(e) = crate::core::fleet::policy::ensure_worker_level(&user_data_dir) {
-        eprintln!("fleet worker level setup failed: {e}");
-    }
-    match crate::core::fleet::policy::purge_worker_sessions(&user_data_dir) {
-        Ok(n) if n > 0 => eprintln!("[fleet] purged {n} stale worker security pin(s)"),
-        _ => {}
-    }
-    let fleet_runtime = Arc::new(std::sync::Mutex::new(
-        crate::core::settings::SettingsStore::load(user_data_dir.clone()).settings.fleet,
-    ));
+
     let mut projects = ProjectStore::new(&user_data_dir);
     projects.load()?;
-
-    let fleet_db = user_data_dir.join("fleet").join("fleet.db");
-    if let Some(parent) = fleet_db.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let fleet_store = Arc::new(FleetStore::open(&fleet_db)?);
 
     let pihost = locate_pi().map(|install| {
         PiHostManager::new(PiHostConfig {
@@ -149,69 +122,10 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         })
     });
 
-    // Fleet service wiring: worker/consult channels bridge the orchestrator's
-    // fire-and-forget effects into the service's async settlement drives.
-    let (consult_tx, consult_rx) = mpsc::unbounded_channel();
-    let (worker_done_tx, worker_done_rx) = mpsc::unbounded_channel::<WorkerDoneEvent>();
-    let worker_surface: Arc<dyn crate::core::fleet::service::WorkerSurface> = match &pihost {
-        Some(host) => PihostWorkerSurface::start(
-            Arc::clone(host),
-            worker_done_tx,
-            user_data_dir.clone(),
-            Arc::clone(&fleet_runtime),
-            Arc::clone(&fleet_store),
-        ),
-        None => Arc::new(crate::core::fleet::service::NullWorkerSurface),
-    };
-    let fleet_models = Arc::new(std::sync::Mutex::new(crate::core::fleet::models::load(&user_data_dir)));
-    let effects = Arc::new(ServiceEffects {
-        resolve_project_dir: {
-            let projects_dir_map = {
-                // Snapshot-free resolver: look up live at effect time through the store file.
-                // Projects rarely change during a fleet tick; correctness matters more here.
-                let user_data = user_data_dir.clone();
-                move |project_id: &str| {
-                    let mut store = ProjectStore::new(&user_data);
-                    if store.load().is_err() {
-                        return None;
-                    }
-                    store.get(project_id).map(|p| PathBuf::from(&p.path))
-                }
-            };
-            Arc::new(projects_dir_map)
-        },
-        worker_surface,
-        consult_tx,
-        models: Arc::clone(&fleet_models),
-        store: Arc::clone(&fleet_store),
-    });
-    let leader_port = pihost.as_ref().map(|host| Arc::new(PihostLeaderPort::new(Arc::clone(host))) as Arc<dyn crate::core::fleet::leader::LeaderModelPort>);
-    let mut fleet_service = FleetService::new(
-        Arc::clone(&fleet_store),
-        effects,
-        leader_port,
-        consult_rx,
-        Arc::clone(&fleet_models),
-        Arc::clone(&fleet_runtime),
-    );
-    // Leader models come from the operator's chain (fleet-models.json); the slot
-    // config stays empty so the chain is the single source of truth.
-    fleet_service.set_leader_config(None, None, None);
-    let fleet = Arc::new(fleet_service);
-
     // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
     let company_store = crate::core::company::CompanyStore::open(&user_data_dir.join("company").join("company.db"))?;
     let memory_root = crate::core::company::experience_root();
     let boundary = SettingsStore::load(user_data_dir.clone()).settings.boundary_constraint;
-    // 首启迁移：把旧 fleet 的员工/团队接进「公司」（幂等，公司里有人就跳过）
-    {
-        let seed_store = crate::core::company::CompanyStore::open(&user_data_dir.join("company").join("company.db"))?;
-        match crate::core::company::seed::seed_if_empty(&seed_store, &user_data_dir) {
-            Ok((e, r)) if e > 0 || r > 0 => eprintln!("[company] seeded {e} employee(s), {r} room(s) from legacy data"),
-            Ok(_) => {}
-            Err(err) => eprintln!("[company] seed failed: {err}"),
-        }
-    }
     let company = crate::core::company::CompanyService::new(
         company_store,
         memory_root,
@@ -230,52 +144,10 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
         projects: Mutex::new(projects),
         pihost,
-        fleet,
         terminal: Arc::new(TerminalManager::new()),
         session_cwds: Mutex::new(std::collections::HashSet::new()),
-        fleet_models,
-        fleet_runtime,
         company,
         user_data_dir,
-    });
-
-    // Boot recovery: nothing is running in a fresh process, so any subtask left
-    // "running" by the previous run is orphaned — requeue before serving traffic.
-    {
-        let fleet_boot = Arc::clone(&state.fleet);
-        tokio::spawn(async move {
-            match fleet_boot.recover_orphans().await {
-                Ok(ids) if !ids.is_empty() => eprintln!("[fleet] boot recovery requeued {} subtask(s)", ids.len()),
-                Ok(_) => {}
-                Err(e) => eprintln!("[fleet] boot recovery failed: {e}"),
-            }
-        });
-    }
-
-    // Lease heartbeat: renewal keeps a healthy worker's lease valid so recovery
-    // only ever reclaims genuinely orphaned nodes.
-    {
-        let fleet_lease = Arc::clone(&state.fleet);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            loop {
-                interval.tick().await;
-                if let Ok(running) = fleet_lease.store.list_running_subtasks() {
-                    for st in running {
-                        let _ = fleet_lease
-                            .store
-                            .renew_lease(&st.id, crate::core::fleet::orchestrator::LEASE_TTL_MS);
-                    }
-                }
-            }
-        });
-    }
-
-    // Background driver: worker-done settlement + consult queue drainage.
-    let fleet_for_driver = Arc::clone(&state.fleet);
-    let app_for_driver = app.clone();
-    tokio::spawn(async move {
-        worker_done_loop(fleet_for_driver, worker_done_rx, app_for_driver).await;
     });
 
     Ok(state)
@@ -283,18 +155,6 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
 /// Consume worker terminal events → settlement. Every settled worker can flip task state,
 /// so each one is followed by a consult-queue drain (rework cascades may unblock checks).
-async fn worker_done_loop(fleet: Arc<FleetService>, mut rx: mpsc::UnboundedReceiver<WorkerDoneEvent>, app: AppHandle) {
-    while let Some(done) = rx.recv().await {
-        let usage = done.usage;
-        let _ = fleet
-            .handle_worker_done_for(&done.subtask_id, done.dispatch_id.as_deref(), done.ok, &done.summary, usage)
-            .await;
-        let _ = fleet.drive_consults().await;
-        // background settlements are the one fleet mutation the UI cannot see
-        // through its own calls — push it so the 团队 list and war room follow
-        let _ = app.emit("fleet://changed", ());
-    }
-}
 
 fn host_script_path() -> PathBuf {
     // Packaged layout: pi-host ships inside the installer's resource payload
@@ -335,27 +195,12 @@ pub async fn settings_get(state: State<'_, Arc<AppState>>) -> Result<Value, Stri
 
 #[tauri::command]
 pub async fn settings_set(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, settings: Value) -> Result<(), String> {
-    // The UI never renders the fleet guardrails, so its saves carry no `fleet`
-    // key — merging the live copy keeps a settings save from resetting them.
-    let mut settings = settings;
-    // IndexMut on a non-object Value panics — a malformed payload must not crash
-    // the command (serde will reject it on the next line anyway).
-    if settings.is_object() && settings.get("fleet").is_none() {
-        let current = state.settings.lock().await.settings.fleet.clone();
-        if let Ok(value) = serde_json::to_value(current) {
-            settings["fleet"] = value;
-        }
-    }
     let parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
     crate::apply_autostart(&app, parsed.autostart);
     let mut store = state.settings.lock().await;
     store.settings = parsed.clone();
     let saved = store.save();
     drop(store);
-    // fleet guardrails are read at dispatch/spawn time — keep the live copy fresh
-    if let Ok(mut runtime) = state.fleet_runtime.lock() {
-        *runtime = parsed.fleet;
-    }
     saved
 }
 
@@ -478,7 +323,7 @@ pub async fn sessions_search(root: Option<String>, query: String) -> Result<Valu
 }
 
 /// Delete a session permanently: removes the JSONL + catalog entry.
-/// The UI confirms before invoking; fleet-internal sessions are refused
+/// The UI confirms before invoking; legacy fleet-internal sessions are refused
 /// (their lifecycle belongs to the war room, not the user's list).
 #[tauri::command]
 pub async fn sessions_delete(path: String, session_id: String) -> Result<(), String> {
@@ -737,7 +582,7 @@ fn default_sessions_root() -> PathBuf {
     PathBuf::from(home).join(".pi").join("agent").join("sessions")
 }
 
-/// Scan a single session file (fleet worker transcripts are not in the catalog).
+/// Scan a single session file (legacy fleet worker transcripts are not in the catalog).
 #[tauri::command]
 pub async fn sessions_scan_one(path: String) -> Result<Value, String> {
     let file = std::path::PathBuf::from(&path);
@@ -824,344 +669,6 @@ pub async fn debug_append_ui_log(state: State<'_, Arc<AppState>>, session_id: St
     .await
     .map_err(|e| e.to_string())?
 }
-
-// ---- fleet commands (read surface first; mutations wire as UI lands) ----
-
-#[tauri::command]
-pub async fn fleet_list_tasks(state: State<'_, Arc<AppState>>, project_id: String) -> Result<Value, String> {
-    let tasks = state.fleet.list_tasks(&project_id)?;
-    serde_json::to_value(tasks).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_get_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.get_task(&task_id)?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_list_subtasks(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let subtasks = state.fleet.list_subtasks(&task_id)?;
-    serde_json::to_value(subtasks).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_list_events(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let events = state.fleet.list_events(&task_id)?;
-    serde_json::to_value(events).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_create_task(state: State<'_, Arc<AppState>>, project_id: String, title: String, intake_text: String, agent_ids: Option<Vec<String>>) -> Result<Value, String> {
-    let task = state.fleet.create_task(&project_id, &title, &intake_text, agent_ids)?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-/// Read the fleet model config: per-agent chains plus the task-wide default.
-#[tauri::command]
-pub async fn fleet_models_get(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    let models = state.fleet_models.lock().map(|m| m.clone()).map_err(|e| e.to_string())?;
-    let mut value = serde_json::to_value(&models).map_err(|e| e.to_string())?;
-    if let Some(obj) = value.as_object_mut() {
-        let product = serde_json::to_value(crate::core::fleet::models::product_default_chain()).map_err(|e| e.to_string())?;
-        obj.insert("productDefaultChain".into(), product);
-    }
-    Ok(value)
-}
-
-/// Save one agent's chain (and optionally promote it to the task-wide default).
-/// Blank entries are dropped here — a chain is a preference list, not a form log.
-#[tauri::command]
-pub async fn fleet_models_save(state: State<'_, Arc<AppState>>, agent_id: String, agent_name: Option<String>, chain: Vec<Value>, set_default: Option<bool>) -> Result<Value, String> {
-    let kept: Vec<Value> = chain
-        .into_iter()
-        .filter(|v| {
-            let provider = v.get("provider").and_then(|p| p.as_str()).unwrap_or("").trim().to_string();
-            let model = v.get("modelId").and_then(|m| m.as_str()).unwrap_or("").trim().to_string();
-            !provider.is_empty() && !model.is_empty()
-        })
-        .collect();
-    let parsed: Vec<crate::core::fleet::types::AgentModelRef> =
-        serde_json::from_value(Value::Array(kept)).map_err(|e| format!("invalid model chain: {e}"))?;
-    let snapshot = {
-        let mut models = state.fleet_models.lock().map_err(|e| e.to_string())?;
-        if agent_id.is_empty() {
-            models.default_chain = parsed.clone();
-        } else {
-            models.agents.insert(agent_id.clone(), parsed.clone());
-            // Personas and dispatch agents are two stores with the same names —
-            // mirror the chain onto the dispatch agent so a task scoped to that
-            // agent actually runs on the chain the operator just configured.
-            if let Some(name) = agent_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-                if let Ok(agents) = state.fleet.store.list_agents() {
-                    for agent in agents.into_iter().filter(|a| a.name.trim() == name) {
-                        models.agents.insert(agent.id, parsed.clone());
-                    }
-                }
-            }
-        }
-        if set_default == Some(true) {
-            models.default_chain = parsed.clone();
-        }
-        models.clone()
-    };
-    crate::core::fleet::models::save(&state.user_data_dir, &snapshot)?;
-    serde_json::to_value(&snapshot).map_err(|e| e.to_string())
-}
-
-
-// ---- fleet delivery surface: artifacts, budget, diff, apply-back, delete ----
-
-/// Everything the task produced, as recorded by settlement.
-#[tauri::command]
-pub async fn fleet_list_artifacts(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let artifacts = state.fleet.store.list_artifacts(&task_id)?;
-    serde_json::to_value(artifacts).map_err(|e| e.to_string())
-}
-
-/// Token accounting for a task plus the caps it was signed with.
-#[tauri::command]
-pub async fn fleet_budget(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let (tokens_in, tokens_out) = state.fleet.store.budget_totals(&task_id)?;
-    let task = state.fleet.get_task(&task_id)?;
-    Ok(json!({
-        "tokensIn": tokens_in,
-        "tokensOut": tokens_out,
-        "budget": task.and_then(|t| t.budget),
-    }))
-}
-
-/// Workspace diff since the task's baseline commit.
-#[tauri::command]
-pub async fn fleet_workspace_diff(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
-    let Some(dir) = task.workspace_dir.clone() else { return Ok(json!({ "files": [], "stat": "", "patch": "" })) };
-    crate::core::fleet::workspace::FleetWorkspace::diff_summary(std::path::Path::new(&dir), 200_000).await
-}
-
-/// Copy the task's changed files back into the project (dry-run by default).
-#[tauri::command]
-pub async fn fleet_apply_to_project(state: State<'_, Arc<AppState>>, task_id: String, dry_run: Option<bool>) -> Result<Value, String> {
-    let task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
-    let Some(dir) = task.workspace_dir.clone() else { return Err("task has no workspace".into()) };
-    let project_dir = {
-        let store = state.projects.lock().await;
-        store.get(&task.project_id).map(|p| PathBuf::from(&p.path)).ok_or("project not found")?
-    };
-    let backup_dir = state.user_data_dir.join("fleet-apply-backup").join(&task_id);
-    crate::core::fleet::workspace::FleetWorkspace::apply_to_project(
-        std::path::Path::new(&dir),
-        &project_dir,
-        &backup_dir,
-        dry_run.unwrap_or(true),
-    )
-    .await
-}
-
-/// Pin one plan node to a model (`provider/modelId`), or clear it with null.
-/// The override lands on the subtask at approval time.
-#[tauri::command]
-pub async fn fleet_set_node_model(
-    state: State<'_, Arc<AppState>>,
-    task_id: String,
-    node_id: String,
-    model: Option<String>,
-) -> Result<Value, String> {
-    use crate::core::fleet::types::AgentModelRef;
-    let mut task = state.fleet.get_task(&task_id)?.ok_or("task not found")?;
-    let Some(plan) = task.plan.as_mut() else { return Err("task has no plan".into()) };
-    let Some(node) = plan.nodes.iter_mut().find(|n| n.id == node_id) else {
-        return Err(format!("node not found: {node_id}"));
-    };
-    node.model_chain_override = match model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        Some(spec) => {
-            let cut = spec.find('/').ok_or("model must look like provider/modelId")?;
-            let provider = spec[..cut].trim().to_string();
-            let model_id = spec[cut + 1..].trim().to_string();
-            if provider.is_empty() || model_id.is_empty() {
-                return Err("model must look like provider/modelId".into());
-            }
-            let (model_id, thinking_level) = match model_id.split_once('@') {
-                Some((m, level)) => (m.trim().to_string(), Some(level.trim().to_string())),
-                None => (model_id, None),
-            };
-            Some(vec![AgentModelRef { provider, model_id, thinking_level }])
-        }
-        None => None,
-    };
-    state.fleet.store.update_task(&task)?;
-    serde_json::to_value(&task.plan).map_err(|e| e.to_string())
-}
-
-/// Decision gates for a task (Orca doctrine: a question blocks until answered).
-#[tauri::command]
-pub async fn fleet_list_decisions(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let rows = state.fleet.store.list_decisions(&task_id)?;
-    Ok(json!(rows))
-}
-
-/// Answer a decision. Security decisions forward allow/deny to the waiting host ask.
-#[tauri::command]
-pub async fn fleet_answer_decision(state: State<'_, Arc<AppState>>, decision_id: String, answer: String) -> Result<(), String> {
-    let row = state.fleet.store.decision_row(&decision_id)?;
-    let detail = state.fleet.store.decision_detail(&decision_id)?;
-    let _ = state.fleet.store.resolve_decision(&decision_id, &answer)?;
-    if let Some((kind, detail)) = detail {
-        if kind == "budget" {
-            if let Some((task_id, _)) = row {
-                if let Some(limit) = answer.trim().replace(',', "").parse::<u64>().ok().filter(|n| *n > 0) {
-                    if let Some(mut task) = state.fleet.get_task(&task_id)? {
-                        let mut budget = task.budget.clone().unwrap_or_default();
-                        budget.max_tokens = Some(limit);
-                        task.budget = Some(budget);
-                        task.reject_reason = None;
-                        let _ = state.fleet.store.update_task(&task);
-                        let _ = state.fleet.resume_task(&task_id);
-                    }
-                }
-            }
-        }
-        if kind == "security" {
-            if let (Some(host), Some(detail)) = (&state.pihost, detail) {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&detail) {
-                    if let Some(ask_id) = parsed.get("askId").and_then(|v| v.as_str()) {
-                        let allow = answer.trim().to_lowercase().starts_with("allow") || answer.trim() == "允许";
-                        let _ = host.security_answer(ask_id, allow).await;
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Tasks with pending decisions — the inbox jump target.
-#[tauri::command]
-pub async fn fleet_pending_decision_tasks(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    Ok(json!(state.fleet.store.pending_decision_tasks()?))
-}
-
-/// Pending decision count across tasks — the sidebar "needs you" badge.
-#[tauri::command]
-pub async fn fleet_pending_decisions(state: State<'_, Arc<AppState>>) -> Result<u32, String> {
-    state.fleet.store.pending_decision_count()
-}
-
-/// Paged event feed: newest page, or everything after `after_id`.
-#[tauri::command]
-pub async fn fleet_list_events_paged(state: State<'_, Arc<AppState>>, task_id: String, after_id: Option<i64>, limit: Option<usize>) -> Result<Value, String> {
-    let events = state.fleet.store.list_events_limited(&task_id, after_id, limit.unwrap_or(600))?;
-    serde_json::to_value(events).map_err(|e| e.to_string())
-}
-
-/// Hide a task from the board (ledger + workspace intact).
-#[tauri::command]
-pub async fn fleet_archive_task(state: State<'_, Arc<AppState>>, task_id: String, archived: Option<bool>) -> Result<(), String> {
-    // Archiving a live task would hide it while it keeps burning tokens.
-    if archived.unwrap_or(true) {
-        if let Some(task) = state.fleet.get_task(&task_id)? {
-            if !matches!(
-                task.status,
-                crate::core::fleet::types::FleetTaskStatus::Done
-                    | crate::core::fleet::types::FleetTaskStatus::Failed
-                    | crate::core::fleet::types::FleetTaskStatus::Canceled
-            ) {
-                return Err("任务仍在进行，先取消或等它结束后再归档".into());
-            }
-        }
-    }
-    state.fleet.store.archive_task(&task_id, archived.unwrap_or(true))
-}
-
-/// Retry one node by hand (failed / skipped / rework → queued).
-#[tauri::command]
-pub async fn fleet_retry_subtask(state: State<'_, Arc<AppState>>, task_id: String, subtask_id: String) -> Result<(), String> {
-    state.fleet.retry_subtask(&task_id, &subtask_id).await
-}
-
-/// Re-run a task with the same intake and agent scope.
-#[tauri::command]
-pub async fn fleet_clone_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.clone_task(&task_id)?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-/// Remove a task from the ledger (the workspace directory stays as evidence).
-#[tauri::command]
-pub async fn fleet_delete_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<(), String> {
-    state.fleet.delete_task(&task_id)
-}
-
-/// Human signs off the delivery: awaiting-deliverable-approval → done.
-#[tauri::command]
-pub async fn fleet_deliver(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.deliver(&task_id)?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-// ---- fleet drive commands: the real loop — clarify/plan/approve/review ----
-
-#[tauri::command]
-pub async fn fleet_step_clarify(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let outcome = state.fleet.step_clarify(&task_id).await?;
-    serde_json::to_value(outcome).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_answer_clarify(state: State<'_, Arc<AppState>>, task_id: String, text: String) -> Result<(), String> {
-    state.fleet.answer_clarify(&task_id, &text).await
-}
-
-#[tauri::command]
-pub async fn fleet_step_plan(state: State<'_, Arc<AppState>>, task_id: String) -> Result<(), String> {
-    state.fleet.step_plan(&task_id).await
-}
-
-/// Reject the plan with a reason — the leader re-plans incorporating the operator's objection.
-#[tauri::command]
-pub fn fleet_reject_plan(state: State<'_, Arc<AppState>>, task_id: String, reason: String) -> Result<Value, String> {
-    let task = state.fleet.reject_plan(&task_id, &reason)?;
-    serde_json::to_value(&task).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_approve_plan(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.approve_plan(&task_id).await?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_run_review(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let result = state.fleet.run_review(&task_id).await?;
-    serde_json::to_value(result).map_err(|e| e.to_string())
-}
-
-/// Cancel a fleet task — terminal state, workers wind down on next settlement tick.
-#[tauri::command]
-pub async fn fleet_cancel_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.cancel_task(&task_id).await?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-/// Pause a running fleet task — dispatch frozen until resumed.
-#[tauri::command]
-pub async fn fleet_pause_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.pause_task(&task_id).await?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-/// Resume a paused fleet task.
-#[tauri::command]
-pub async fn fleet_resume_task(state: State<'_, Arc<AppState>>, task_id: String) -> Result<Value, String> {
-    let task = state.fleet.resume_task(&task_id)?;
-    serde_json::to_value(task).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_skip_subtask(state: State<'_, Arc<AppState>>, task_id: String, subtask_id: String) -> Result<(), String> {
-    state.fleet.skip_subtask(&task_id, &subtask_id).await
-}
-
 
 // ---- 数字员工（company）----
 
@@ -1293,19 +800,6 @@ pub async fn company_memory_accept(state: State<'_, Arc<AppState>>, pending_id: 
 }
 
 // ---- pi session interaction commands ----
-
-/// Read the migrated v1 agent-profiles.json — the persona archive (女娲/翻译官/…).
-/// Returns the agents array verbatim; missing/corrupt file degrades to empty, never fatal.
-#[tauri::command]
-pub async fn agent_profiles_list(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    let path = state.user_data_dir.join("agent-profiles.json");
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(r) => r,
-        Err(_) => return Ok(json!({ "agents": [] })),
-    };
-    let parsed: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
-    Ok(json!({ "agents": parsed.get("agents").cloned().unwrap_or(json!([])) }))
-}
 
 #[tauri::command]
 pub async fn pi_spawn_session(state: State<'_, Arc<AppState>>, session_id: String, cwd: String, session_file: Option<String>, model: Option<String>, system_prompt: Option<String>, thinking_level: Option<String>) -> Result<Value, String> {
@@ -1481,7 +975,6 @@ pub async fn pi_rekey_session(state: State<'_, Arc<AppState>>, old_id: String, n
 pub async fn pi_security_answer(state: State<'_, Arc<AppState>>, ask_id: String, allowed: bool) -> Result<Value, String> {
     let out = state.require_host()?.security_answer(&ask_id, allowed).await;
     // The approval layer and the decision card are two doors to the same ask.
-    let _ = state.fleet.store.resolve_decision_by_ask(&ask_id, if allowed { "允许" } else { "拒绝" });
     out
 }
 
@@ -1608,105 +1101,6 @@ pub async fn terminal_close(state: State<'_, Arc<AppState>>, id: String) -> Resu
     state.terminal.close(&id)
 }
 
-/// Create or update a fleet team (role squad preset).
-#[tauri::command]
-pub fn fleet_upsert_team(
-    state: State<'_, Arc<AppState>>,
-    id: String,
-    name: String,
-    roles: Vec<String>,
-    model_chain: Option<Vec<Value>>,
-) -> Result<(), String> {
-    use crate::core::fleet::types::FleetTeam;
-    let now = crate::core::fleet::store::now_ms();
-    if name.trim().is_empty() {
-        return Err("team name is required".into());
-    }
-    let existing = if id.is_empty() { None } else { state.fleet.store.list_teams().ok().and_then(|ts| ts.into_iter().find(|t| t.id == id)) };
-    let team = FleetTeam {
-        id: if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id },
-        name: name.trim().to_string(),
-        roles,
-        model_chain: serde_json::from_value(Value::Array(model_chain.unwrap_or_default())).unwrap_or_default(),
-        created_at: existing.as_ref().map(|t| t.created_at).unwrap_or(now),
-        updated_at: now,
-    };
-    state.fleet.store.upsert_team(&team)
-}
-
-/// Remove a team preset.
-#[tauri::command]
-pub fn fleet_delete_team(state: State<'_, Arc<AppState>>, team_id: String) -> Result<(), String> {
-    state.fleet.store.delete_team(&team_id)
-}
-
-/// Remove a non-builtin agent from the roster.
-#[tauri::command]
-pub fn fleet_delete_agent(state: State<'_, Arc<AppState>>, agent_id: String) -> Result<(), String> {
-    state.fleet.store.delete_agent(&agent_id)
-}
-
-/// Create or update a fleet agent. New agents (empty id) get a fresh identity and zeroed
-/// service record; updates preserve stats/created_at from the stored row — the operator
-/// edits identity and doctrine, never the service history.
-#[tauri::command]
-pub fn fleet_upsert_agent(state: State<'_, Arc<AppState>>, agent: Value) -> Result<Value, String> {
-    use crate::core::fleet::types::{FleetAgent, FleetAgentStats};
-    let now = crate::core::fleet::store::now_ms();
-    let id = agent.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let existing = if id.is_empty() { None } else { state.fleet.store.list_agents().ok().and_then(|list| list.into_iter().find(|a| a.id == id)) };
-    let is_new = existing.is_none();
-    let prev = existing.clone().unwrap_or(FleetAgent {
-        id: if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id.clone() },
-        name: String::new(),
-        description: None,
-        role: String::new(),
-        system_prompt: String::new(),
-        model_chain: vec![],
-        permission_profile: "standard".into(),
-        knowledge_dir: String::new(),
-        builtin: false,
-        stats: FleetAgentStats::default(),
-        created_at: now,
-        updated_at: now,
-    });
-    let merged = FleetAgent {
-        id: prev.id.clone(),
-        name: agent.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
-        description: agent.get("description").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        role: agent.get("role").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
-        system_prompt: agent.get("systemPrompt").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        model_chain: serde_json::from_value(agent.get("modelChain").cloned().unwrap_or_else(|| serde_json::json!([]))).unwrap_or_else(|_| prev.model_chain.clone()),
-        permission_profile: agent.get("permissionProfile").and_then(|v| v.as_str()).unwrap_or("standard").to_string(),
-        knowledge_dir: prev.knowledge_dir.clone(),
-        builtin: prev.builtin,
-        stats: prev.stats.clone(),
-        created_at: prev.created_at,
-        updated_at: now,
-    };
-    if merged.name.is_empty() || merged.role.is_empty() {
-        return Err("name and role are required".into());
-    }
-    state.fleet.store.upsert_agent(&merged)?;
-    let mut v = serde_json::to_value(&merged).map_err(|e| e.to_string())?;
-    v.as_object_mut().map(|o| o.insert("isNew".into(), serde_json::json!(is_new)));
-    Ok(v)
-}
-
-#[tauri::command]
-pub async fn fleet_list_agents(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    let agents = state.fleet.store.list_agents()?;
-    serde_json::to_value(agents).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn fleet_list_teams(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    let teams = state.fleet.store.list_teams()?;
-    serde_json::to_value(teams).map_err(|e| e.to_string())
-}
-
-// ---- git commands ----
-
 #[tauri::command]
 pub async fn git_is_repo(cwd: String) -> Result<bool, String> {
     Ok(crate::core::git::GitService::is_repo(std::path::Path::new(&cwd)).await)
@@ -1788,44 +1182,6 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                         let _ = app_clone.emit("pihost://event", json!({"sessionId": session_id, "payload": payload}));
                     }
                     Ok(PiHostEvent::SecurityAsk { session_id, ask_id, tool, detail, level }) => {
-                        // Workers are unattended: waiting the gate's 5-minute timeout
-                        // would wedge the node. Deny immediately, record the attempt.
-                        let runtime = state_bridge.fleet_runtime.lock().map(|r| r.clone()).unwrap_or_default();
-                        // "deny" keeps unattended runs unblocked; "ask" forwards the
-                        // ask to the approval layer and waits for the operator.
-                        let auto_deny = session_id.starts_with("fw-")
-                            && runtime.auto_deny_worker_approvals
-                            && runtime.worker_approval_mode != "ask";
-                        if auto_deny {
-                            if let Some(host) = &state_bridge.pihost {
-                                let _ = host.security_answer(&ask_id, false).await;
-                                // Orca doctrine: a deny carries a reason so the worker can
-                                // find another way instead of stalling or retrying blindly.
-                                let _ = host
-                                    .steer(
-                                        &session_id,
-                                        "该动作被安全策略拒绝（无人值守模式）。请换一种不需要它的做法继续完成任务；如果必须使用，请在最终总结里说明原因。",
-                                        vec![],
-                                    )
-                                    .await;
-                            }
-                            if let Ok(Some(task_id)) = state_bridge.fleet.store.task_id_for_session(&session_id) {
-                                let _ = state_bridge.fleet.store.append_event(
-                                    &task_id,
-                                    crate::core::fleet::types::FleetEventType::ApprovalRequested,
-                                    &json!({
-                                        "sessionId": session_id,
-                                        "tool": tool,
-                                        "detail": detail,
-                                        "level": level,
-                                        "decision": "denied",
-                                        "reason": "unattended worker"
-                                    }),
-                                );
-                            }
-                            let _ = app_clone.emit("fleet://changed", ());
-                            continue;
-                        }
                         #[cfg(debug_assertions)]
                         {
                             use std::io::Write;
@@ -1833,46 +1189,17 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
                                 let _ = writeln!(f, "[bridge] SECURITY-ASK tool={} sid={}", tool, session_id);
                             }
                         }
-                        // Decision gate (Orca doctrine): the ask blocks until a human
-                        // answers, and the answer path forwards allow/deny to the host.
-                        if let Ok(Some(task_id)) = state_bridge.fleet.store.task_id_for_session(&session_id) {
-                            let _ = state_bridge.fleet.store.insert_decision(
-                                &task_id,
-                                None,
-                                "security",
-                                "工人请求执行高危动作，等待你的决定",
-                                Some(&json!({ "askId": ask_id, "tool": tool, "detail": detail, "level": level }).to_string()),
-                            );
-                        }
-                        // Fleet workers surface the ask as a decision card only —
-                        // showing both the global approval layer and the card is noise.
-                        if !session_id.starts_with("fw-") {
-                            let _ = app_clone.emit(
-                                "pihost://security-ask",
-                                json!({"sessionId": session_id, "askId": ask_id, "tool": tool, "detail": detail, "level": level}),
-                            );
-                        }
-                        let _ = app_clone.emit("fleet://changed", ());
+                        // 审批只走全局浮层：ask 阻塞到人回答，allow/deny 由 security_answer 送回 host
+                        let _ = app_clone.emit(
+                            "pihost://security-ask",
+                            json!({"sessionId": session_id, "askId": ask_id, "tool": tool, "detail": detail, "level": level}),
+                        );
                     }
                     Ok(PiHostEvent::SecurityAskExpired { session_id, ask_id }) => {
                         let _ = app_clone.emit("pihost://security-ask-expired", json!({"sessionId": session_id, "askId": ask_id}));
                     }
                     Ok(PiHostEvent::HostExited { clean }) => {
                         let _ = app_clone.emit("pihost://event", json!({"type": "host_exited", "clean": clean}));
-                        // A dead host takes every worker session with it. Without this
-                        // sweep the subtasks stay "running" forever and the task hangs.
-                        let fleet = Arc::clone(&state_bridge.fleet);
-                        let app_sweep = app_clone.clone();
-                        tokio::spawn(async move {
-                            if let Ok(running) = fleet.store.list_running_subtasks() {
-                                for st in running {
-                                    let _ = fleet
-                                        .handle_worker_done(&st.id, false, "pi-host 进程退出，工人会话失联", None)
-                                        .await;
-                                }
-                            }
-                            let _ = app_sweep.emit("fleet://changed", ());
-                        });
                     }
                     Ok(PiHostEvent::Log { level, message }) => {
                         let _ = app_clone.emit("pihost://event", json!({"type": "host_log", "level": level, "message": message}));
@@ -1884,24 +1211,6 @@ pub fn start_event_bridge(app: AppHandle, state: Arc<AppState>) {
         });
     }
 
-    // Agent profiles watcher — the forge persona (女娲) writes the archive
-    // mid-conversation; the roster must reflect it within a breath, exactly as
-    // her contract promises. mtime poll: zero extra deps, honest, cheap.
-    {
-        let app_clone = app.clone();
-        let profiles_path = state.user_data_dir.join("agent-profiles.json");
-        tokio::spawn(async move {
-            let mut last = std::fs::metadata(&profiles_path).and_then(|m| m.modified()).ok();
-            loop {
-                tokio::time::sleep(Duration::from_millis(1200)).await;
-                let cur = std::fs::metadata(&profiles_path).and_then(|m| m.modified()).ok();
-                if cur != last {
-                    last = cur;
-                    let _ = app_clone.emit("agents://changed", json!({}));
-                }
-            }
-        });
-    }
 }
 
 /// Security level switching — the composer mode control. The policy file is the

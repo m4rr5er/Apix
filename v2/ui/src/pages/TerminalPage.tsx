@@ -46,7 +46,7 @@ export function TerminalPage() {
         <div className="term-tabs">
           {tabs.map((tab, i) => (
             <button key={tab.key} className={`term-tab${tab.key === activeKey ? " active" : ""}`} onClick={() => setActiveKey(tab.key)}>
-              <span className="term-tab-label fleet-mono">{tab.shell || `终端 ${i + 1}`}</span>
+              <span className="term-tab-label num-mono">{tab.shell || `终端 ${i + 1}`}</span>
               {tabs.length > 1 && (
                 <span
                   className="term-tab-close"

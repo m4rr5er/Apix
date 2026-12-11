@@ -231,8 +231,6 @@ const en: Record<string, string> = {
   "Amazon Bedrock Converse 流式协议": "Amazon Bedrock Converse streaming protocol",
   "Pi 自定义消息协议——仅高级配置使用": "Pi custom messages protocol — advanced configurations only",
   // sidebar chrome
-  "智能体": "Agents",
-  "多智能体任务": "Fleet tasks",
   "扩展中心": "Extensions",
   "笔记文档": "Notes",
   "活跃": "Active",

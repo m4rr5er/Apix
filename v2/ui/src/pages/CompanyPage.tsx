@@ -667,7 +667,7 @@ export function CompanyPage() {
 							)}
 
 							{inspectorTab === "runs" && (
-								<div className="co-hint">{ct("任务视图随 P2 接入 fleet 台账。")}</div>
+								<div className="co-hint">{ct("任务视图=该员工的回合记录（群聊/私聊都在这里落账）。")}</div>
 							)}
 						</div>
 					</aside>

@@ -8,8 +8,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { bindSessionAgent, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionAgentBinding, sessionAgentBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionAgent, type QueuedMessage, type TimelineEntry } from "../atoms";
-import { bridge, onPiHostEvent, type AgentProfile, type FetchedModel, type SessionModelState } from "../bridge";
+import { bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
+import { avatarUriCached, companyApi, type Employee } from "../company";
 import { MIcon } from "../components/MIcon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { UserBubble } from "../components/UserBubble";
@@ -109,7 +110,7 @@ export function SessionDetailPage() {
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const notify = useSetAtom(toastAtom);
   const modelRevision = useRef(0);
-  const [openMenu, setOpenMenu] = useState<"workspace" | "model" | "thinking" | "plus" | "mode" | "phrases" | "agent" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"workspace" | "model" | "thinking" | "plus" | "mode" | "phrases" | "identity" | null>(null);
   // security mode — the gate resolves defaultLevelId from the shared policy
   // snapshot and hot-reloads it within 2s, so switching here is live for every
   // session without restart
@@ -118,9 +119,9 @@ export function SessionDetailPage() {
   // + menu payloads: skills insert as /tokens, an agent persona becomes the
   // spawn-time system prompt (pi_spawn_session already carries the channel)
   const [arsenalSkills, setArsenalSkills] = useState<{ name: string; description?: string }[]>([]);
-  const [agentList, setAgentList] = useState<AgentProfile[]>([]);
-  const [activeAgentId, setActiveAgentId] = useState<string>(() => localStorage.getItem("apix.agent") ?? "");
-  const [agentRespawning, setAgentRespawning] = useState(false);
+  const [employeeList, setEmployeeList] = useState<Employee[]>([]);
+  const [employeesLoaded, setEmployeesLoaded] = useState(false);
+  const [identityRespawning, setAgentRespawning] = useState(false);
   // quick phrases — operator-authored snippets inserted at the caret
   const [phrases, setPhrases] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("apix.phrases") ?? "[]"); } catch { return []; }
@@ -128,7 +129,7 @@ export function SessionDetailPage() {
   const [phraseDraft, setPhraseDraft] = useState("");
   const [phraseConfirmIdx, setPhraseConfirmIdx] = useState<number | null>(null);
   // workspace creation inline form inside the workspace menu
-  const [plusSection, setPlusSection] = useState<null | "skills" | "agents">(null);
+  const [plusSection, setPlusSection] = useState<null | "skills" | "employees">(null);
   // model pool — flattened provider/id entries from pi's own config files
   // (qoder cache fast path + models.json), hidden entries filtered out.
   // Cheap backend file reads, so refresh on every menu open: what you see
@@ -171,7 +172,15 @@ export function SessionDetailPage() {
       bridge.securityGetLevel().then((r) => { setSecLevel(r.level); setSecLevels(r.levels); }).catch(() => {});
     }
     if (openMenu === "plus") bridge.arsenalScan().then((r) => setArsenalSkills(r.skills as never)).catch(() => {});
-    if (openMenu === "plus" || openMenu === "agent") bridge.agentProfilesList().then((r) => setAgentList(r.agents)).catch(() => {});
+    if (openMenu === "plus" || openMenu === "identity") {
+      // 数字员工是身份的唯一数据源：取公司库，顺手灌进缓存供 spawn 拼人格
+      companyApi.listEmployees().then((list) => {
+        refreshEmployeeCache(list);
+        pruneEmployeeBindings(list.map((e) => e.id));
+        setEmployeeList(list);
+        setEmployeesLoaded(true);
+      }).catch(() => {});
+    }
   }, [openMenu]);
 
   const persistPhrases = useCallback((next: string[]) => {
@@ -722,7 +731,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         try {
           const model = readModelPref();
           const level = readThinkingPref();
-          const spawnPrompt = sessionAgentBindings.get(sessionId)?.systemPrompt ?? "";
+          const spawnPrompt = employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId));
           let state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, model || undefined, spawnPrompt || undefined, level || undefined).catch((err: unknown) => {
             // A tab can outlive its view. Read the existing runtime instead of
             // replacing its model with another tab's last-used preference.
@@ -739,7 +748,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           if (!sessionPath && piId && piId !== sessionId) {
             try {
               await bridge.piRekeySession(sessionId, piId);
-              rekeySessionAgentBinding(sessionId, piId);
+              rekeySessionEmployeeBinding(sessionId, piId);
               // The composer is keyed by session id, and adoption CHANGES the
               // id: without carrying the stash the operator loses whatever they
               // typed while pi was booting (the restore is unconditional now, so
@@ -759,12 +768,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           // …or bind a persona: pi boot takes seconds, the + menu pick takes one.
           // the spawn captured whatever binding existed at launch — if it drifted
           // since, destroy + respawn once so the identity genuinely governs.
-          if (!cancelled && (sessionAgentBindings.get(sessionId)?.systemPrompt ?? "") !== spawnPrompt) {
+          if (!cancelled && (employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId))) !== spawnPrompt) {
             spawnedRef.current = false;
             try { await bridge.piDestroySession(sessionId); } catch { /* host may have lost it already */ }
             if (cancelled) return;
             try {
-              state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, latest || undefined, sessionAgentBindings.get(sessionId)?.systemPrompt, readThinkingPref() || undefined);
+              state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, latest || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId)), readThinkingPref() || undefined);
               spawnedRef.current = true;
             } catch { /* degraded: the next natural respawn carries the binding */ }
           }
@@ -1288,7 +1297,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // once more. anything else is a real error and surfaces honestly.
         if (!String(e).includes("unknown session")) throw e;
         if (liveRun.current !== run) return;
-        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
         if (liveRun.current !== run) return;
         return bridge.piPrompt(session.id, text, imgs);
       });
@@ -1317,7 +1326,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     void (async () => {
       try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
       try {
-        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
         spawnedRef.current = true;
       } catch { /* degraded: the next natural respawn carries the binding */ }
       setAgentRespawning(false);
@@ -1337,12 +1346,40 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [working, queue.length]);
 
-  // persona pick — shared by the + cascade and the composer's identity chip.
-  const pickAgent = (a: AgentProfile | null) => {
+  // 员工名单是身份的唯一来源：进会话取一次，之后跟着公司库版本重取。
+  // ① 重启后已绑定的会话靠它回填缓存（cache 空 → spawn 的 prompt 会变空）；
+  // ② 员工改了人格/岗位，下一次 spawn 立即生效，不留过期 prompt。
+  const employeesRev = useAtomValue(employeesRevisionAtom);
+  useEffect(() => {
+    let live = true;
+    companyApi.listEmployees()
+      .then((list) => {
+        if (!live) return;
+        // 全量重建：员工被删/改名后，缓存里不会留下过期人格
+        refreshEmployeeCache(list);
+        // 绑定指向已删除员工的会话，身份直接作废（UI 不该显示查无此人的身份）
+        pruneEmployeeBindings(list.map((e) => e.id));
+        setEmployeeList(list);
+        setEmployeesLoaded(true);
+      })
+      .catch(() => {
+        if (live) setEmployeesLoaded(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [employeesRev]);
+
+  // 身份选择 —— + 菜单与工具行身份 pill 共用。人格不进 localStorage：
+  // 绑定只记 employeeId，spawn 时从员工缓存现取，员工改了人格立即生效。
+  const pickEmployee = (emp: Employee | null) => {
     if (!session) return;
-    if (a) bindSessionAgent(session.id, { agentId: a.id, name: a.name, icon: a.icon, systemPrompt: a.systemPrompt });
-    else unbindSessionAgent(session.id);
-    setActiveAgentId(a?.id ?? "");
+    if (emp) {
+      cacheEmployee(emp);
+      bindSessionEmployee(session.id, { employeeId: emp.id, name: emp.name });
+    } else {
+      unbindSessionEmployee(session.id);
+    }
     setOpenMenu(null);
     if (!spawnedRef.current) return;
     if (working) bindRespawnPending.current = true;
@@ -2061,9 +2098,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           <h1 className="page-title detail-title" data-tip={label}>
             {label}
           </h1>
-          {sessionAgentBindings.get(session.id) && (
-            <span className="agent-binding-chip" data-tip="智能体注入：本会话以该智能体的 system prompt 启动">
-              {sessionAgentBindings.get(session.id)?.icon} {sessionAgentBindings.get(session.id)?.name}
+          {sessionEmployeeBindings.get(session.id) && (
+            <span className="employee-binding-chip" data-tip="数字员工身份：本会话以该员工的人格层启动">
+              {sessionEmployeeBindings.get(session.id)?.name}
             </span>
           )}
         </div>
@@ -2286,7 +2323,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   onClick={() => {
                     void (async () => {
                       try {
-                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(session.id)?.systemPrompt, readThinkingPref() || undefined);
+                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
                       } catch {
                         // respawn failure surfaces through normal error paths
                       }
@@ -2349,7 +2386,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                           onClick={() => void retargetWorkspace(p.path)}
                         >
                           <span className="composer-menu-item-label">{p.name}</span>
-                          <span className="composer-menu-item-detail fleet-mono">{p.path}</span>
+                          <span className="composer-menu-item-detail num-mono">{p.path}</span>
                         </button>
                       ))}
                     </div>
@@ -2376,7 +2413,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                     composerRef.current?.focus();
                   }}
                 >
-                  <span className="slash-item-label fleet-mono">{item.label}</span>
+                  <span className="slash-item-label num-mono">{item.label}</span>
                   <span className="slash-item-detail">{item.detail.length > 60 ? item.detail.slice(0, 60) + "…" : item.detail}</span>
                 </button>
               ))}
@@ -2391,7 +2428,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   onMouseEnter={() => setMentionIndex(i)}
                   onClick={() => applyMention(item)}
                 >
-                  <span className="slash-item-label fleet-mono">{item.label}</span>
+                  <span className="slash-item-label num-mono">{item.label}</span>
                   <span className="slash-item-detail">{item.isDir ? "目录" : "文件"}</span>
                 </button>
               ))}
@@ -2482,9 +2519,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             placeholder={
               working
                 ? "pi 正在工作…"
-                : shiftSends
-                  ? "输入消息，Shift+Enter 发送，Enter 换行"
-                  : "输入消息，Enter 发送，Shift+Enter 换行"
+                : sessionEmployeeBindings.get(session?.id ?? "")
+                  ? `以「${sessionEmployeeBindings.get(session?.id ?? "")?.name}」的身份回答…`
+                  : shiftSends
+                    ? "输入消息，Shift+Enter 发送，Enter 换行"
+                    : "输入消息，Enter 发送，Shift+Enter 换行"
             }
             value={draft}
             onChange={(e) => {
@@ -2609,12 +2648,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             />
           </div>
           <div className="composer-controls">
-            {/* + menu — skills insert as /tokens at the caret; an agent persona
-                binds to the draft and becomes the spawn-time system prompt */}
+            {/* + 菜单 — 技能按 / 命令插到光标处；数字员工把身份绑到会话上，
+                成为 spawn 时的人格层（改员工人格 → 下次 spawn 自动生效） */}
             <div className="composer-picker">
               <button
                 className="composer-ctl composer-ctl-icononly"
-                data-tip="添加——技能 / 智能体"
+                data-tip="添加——技能 / 数字员工"
                 onClick={() => { const n = openMenu === "plus" ? null : "plus"; setOpenMenu(n); if (n === "plus") setPlusSection(null); }}
               >
                 <MIcon name="add_heavy" size={20} />
@@ -2630,9 +2669,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                         <span className="composer-menu-item-label">skills</span>
                         <span className="composer-menu-item-detail">插入 / 命令到光标处</span>
                       </button>
-                      <button className="composer-menu-item plus-entry" onClick={() => setPlusSection("agents")}>
-                        <span className="composer-menu-item-label">智能体</span>
-                        <span className="composer-menu-item-detail">AI 将用身份工作和回答</span>
+                      <button className="composer-menu-item plus-entry" onClick={() => setPlusSection("employees")}>
+                        <span className="composer-menu-item-label">数字员工</span>
+                        <span className="composer-menu-item-detail">AI 将用该员工的身份工作和回答</span>
                       </button>
                     </>
                   )}
@@ -2652,20 +2691,30 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       </div>
                     </>
                   )}
-                  {plusSection === "agents" && (
+                  {plusSection === "employees" && (
                     <>
                       <button className="composer-menu-item plus-back" onClick={() => setPlusSection(null)}>
                         <span className="composer-menu-item-label">← 返回</span>
                       </button>
-                      {agentList.length === 0 && <div className="composer-menu-empty">暂无智能体</div>}
+                      {session && sessionEmployeeBindings.get(session.id) && (
+                        <button className="composer-menu-item" onClick={() => pickEmployee(null)}>
+                          <span className="composer-menu-item-label">解除身份</span>
+                          <span className="composer-menu-item-detail">回到通用助手</span>
+                        </button>
+                      )}
+                      {employeeList.length === 0 && <div className="composer-menu-empty">{employeesLoaded ? "还没有数字员工——去「数字员工」页招纳" : "加载中…"}</div>}
                       <div className="composer-menu-scroll">
-                        {agentList.map((a) => {
-                          const bound = sessionAgentBindings.get(session.id)?.agentId === a.id;
+                        {employeeList.map((e) => {
+                          const bound = sessionEmployeeBindings.get(session.id)?.employeeId === e.id;
+                          const uri = avatarUriCached(e.avatar);
                           return (
-                            <button key={a.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={a.description || a.name}
-                              onClick={() => pickAgent(bound ? null : a)}>
-                              <span className="composer-menu-item-label">{a.icon ? a.icon + " " : ""}{a.name}</span>
-                              {bound && <span className="composer-menu-item-detail">已启用</span>}
+                            <button key={e.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={e.purpose || e.role}
+                              onClick={() => pickEmployee(bound ? null : e)}>
+                              <span className="composer-menu-item-label ident-item">
+                                {uri ? <img className="ident-av" src={uri} alt="" /> : <span className="ident-av ident-av-fallback">{e.name.slice(0, 1)}</span>}
+                                {e.name}
+                              </span>
+                              <span className="composer-menu-item-detail">{bound ? "已启用" : e.role}</span>
                             </button>
                           );
                         })}
@@ -2675,6 +2724,63 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 </div>
               )}
             </div>
+
+            {/* 身份 pill —— 绑定数字员工后出现在 + 右边：头像 + 名字 + 解除。
+                与整行同为 26px 盒高，落在同一条基线上 */}
+            {session && sessionEmployeeBindings.get(session.id) && (
+              <div className="composer-picker">
+                <button
+                  className={"composer-identity-pill" + (identityRespawning ? " is-respawning" : "")}
+                  aria-expanded={openMenu === "identity"}
+                  data-tip={identityRespawning ? "正在注入身份——人格随会话运行时重建，几秒钟" : `回答身份：${sessionEmployeeBindings.get(session.id)?.name}——点击更换或解除`}
+                  onClick={() => setOpenMenu(openMenu === "identity" ? null : "identity")}
+                >
+                  {(() => {
+                    const boundId = sessionEmployeeBindings.get(session.id)?.employeeId;
+                    const emp = employeeList.find((x) => x.id === boundId);
+                    const uri = emp ? avatarUriCached(emp.avatar) : null;
+                    return uri
+                      ? <img className="ident-av" src={uri} alt="" />
+                      : <span className="ident-av ident-av-fallback">{(sessionEmployeeBindings.get(session.id)?.name ?? "?").slice(0, 1)}</span>;
+                  })()}
+                  <span className="composer-identity-name">{sessionEmployeeBindings.get(session.id)?.name}</span>
+                  <span
+                    className="composer-identity-x"
+                    role="button"
+                    tabIndex={-1}
+                    data-tip="解除身份"
+                    onClick={(ev) => { ev.stopPropagation(); pickEmployee(null); }}
+                  >
+                    ✕
+                  </span>
+                </button>
+                {openMenu === "identity" && (
+                  <div className="composer-menu composer-menu-up composer-identity-menu">
+                    <button className="composer-menu-item" onClick={() => pickEmployee(null)}>
+                      <span className="composer-menu-item-label">解除身份</span>
+                      <span className="composer-menu-item-detail">回到通用助手</span>
+                    </button>
+                    {employeeList.length === 0 && <div className="composer-menu-empty">{employeesLoaded ? "还没有数字员工——去「数字员工」页招纳" : "加载中…"}</div>}
+                    <div className="composer-menu-scroll">
+                      {employeeList.map((e) => {
+                        const bound = sessionEmployeeBindings.get(session.id)?.employeeId === e.id;
+                        const uri = avatarUriCached(e.avatar);
+                        return (
+                          <button key={e.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={e.purpose || e.role}
+                            onClick={() => pickEmployee(bound ? null : e)}>
+                            <span className="composer-menu-item-label ident-item">
+                              {uri ? <img className="ident-av" src={uri} alt="" /> : <span className="ident-av ident-av-fallback">{e.name.slice(0, 1)}</span>}
+                              {e.name}
+                            </span>
+                            <span className="composer-menu-item-detail">{bound ? "已启用" : e.role}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* security mode — writes the shared policy snapshot, the gate
                 hot-reloads within 2s; live for every session without restart */}
@@ -2759,46 +2865,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 </div>
               )}
             </div>
-
-            <span className="composer-controls-spacer" />
-
-            {/* bound persona — the answering identity stands beside the model it
-                speaks through, in the same accent language as the title chip.
-                click opens its own anchored menu: unbind up top, switch below */}
-            {session && sessionAgentBindings.get(session.id) && (
-              <div className="composer-picker">
-                <button
-                  className={"composer-ctl composer-agent-chip" + (agentRespawning ? " is-respawning" : "")}
-                  aria-expanded={openMenu === "agent"}
-                  data-tip={agentRespawning ? "正在注入身份——人格随会话运行时重建，几秒钟" : `当前身份：${sessionAgentBindings.get(session.id)?.name}——点击更换或解除`}
-                  onClick={() => setOpenMenu(openMenu === "agent" ? null : "agent")}
-                >
-                  <span className="composer-agent-chip-icon">{sessionAgentBindings.get(session.id)?.icon}</span>
-                  <span className="composer-ctl-label">{sessionAgentBindings.get(session.id)?.name}</span>
-                </button>
-                {openMenu === "agent" && (
-                  <div className="composer-menu composer-menu-up composer-agent-menu">
-                    <button className="composer-menu-item" onClick={() => pickAgent(null)}>
-                      <span className="composer-menu-item-label">解除身份</span>
-                      <span className="composer-menu-item-detail">回到通用助手</span>
-                    </button>
-                    {agentList.length === 0 && <div className="composer-menu-empty">暂无智能体</div>}
-                    <div className="composer-menu-scroll">
-                      {agentList.map((a) => {
-                        const bound = sessionAgentBindings.get(session.id)?.agentId === a.id;
-                        return (
-                          <button key={a.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={a.description || a.name}
-                            onClick={() => pickAgent(bound ? null : a)}>
-                            <span className="composer-menu-item-label">{a.icon ? a.icon + " " : ""}{a.name}</span>
-                            {bound && <span className="composer-menu-item-detail">已启用</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* model picker — pref applies at spawn; on a live session the same
                 choice hot-switches via pi_set_model, no restart needed */}
@@ -2917,7 +2983,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
 
             {working ? (
               <button className="composer-send is-stop" onClick={() => void abort()} data-tip="中断" aria-label="中断">
-                <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor"><path d="M320-320h320v-320H320v320ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>
+                {/* 谷歌 Material Symbols · stop（实心圆角方块） */}
+                <MIcon name="stop" size={16} />
               </button>
             ) : (
               <button className="composer-send" onClick={() => void send()} disabled={!draft.trim() && images.length === 0} data-tip="发送" aria-label="发送">
@@ -2927,7 +2994,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           </div>
         </div>
               {stats?.tokens && railTurns.length > 0 && (
-          <div className="composer-stats fleet-mono">
+          <div className="composer-stats num-mono">
             <span>{railTurns.length} 轮</span>
             <span className="composer-stats-sep">|</span>
             <span>缓存命中 {Math.round(((stats.tokens.cacheRead ?? 0) / Math.max((stats.tokens.input ?? 0) + (stats.tokens.cacheRead ?? 0), 1)) * 100)}%</span>

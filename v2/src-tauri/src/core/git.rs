@@ -98,7 +98,7 @@ impl GitService {
         run_git(&["rev-parse", "--is-inside-work-tree"], cwd).await.map(|o| o.stdout.trim() == "true").unwrap_or(false)
     }
 
-    /// Repo root for a cwd inside a work tree — fleet workspace + panel both anchor on this.
+    /// Repo root for a cwd inside a work tree — the git panel anchors on this.
     pub async fn repo_root(cwd: &Path) -> Result<String, String> {
         let out = run_git(&["rev-parse", "--show-toplevel"], cwd).await?;
         Ok(out.stdout.trim().to_string())

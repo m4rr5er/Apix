@@ -308,7 +308,7 @@ let (event_tx, _) = broadcast::channel(8192);
     }
 
     /// Full spawn surface: per-session system prompt injection + model slot + tool allowlist
-    /// (fleet runtimes). `tools` empty array = toolless text completion (leader doctrine:
+    /// (编排运行时). `tools` empty array = toolless text completion (leader doctrine:
     /// "你没有任何工具"); None = pi default tool set.
     pub async fn spawn_session_full(
         &self,
@@ -350,7 +350,7 @@ let (event_tx, _) = broadcast::channel(8192);
         self.call(json!({"cmd": "prompt", "sessionId": session_id, "message": message, "images": images})).await
     }
 
-    /// Interrupt the in-flight turn of a session (fleet timeouts/manual stops).
+    /// Interrupt the in-flight turn of a session.
     pub async fn abort(&self, session_id: &str) -> Result<Value, String> {
         self.call(json!({"cmd": "abort", "sessionId": session_id})).await
     }

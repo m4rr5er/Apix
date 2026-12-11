@@ -39,54 +39,8 @@ pub struct Settings {
     /// corner-cutting). Default ON — the escape hatch exists for open-ended
     /// creative roaming, where rigid scope discipline works against the task.
     pub boundary_constraint: bool,
-    /// Multi-agent runtime guardrails (concurrency, worker security, delivery gate).
-    pub fleet: FleetRuntimeSettings,
-    /// 「数字员工」模式：true = 侧栏用「数字员工 / 活跃·消息·项目」，
-    /// false = 退回旧的「智能体 / 多智能体任务」导航。默认 ON（P0 已验收），
-    /// 留这个开关是为了出问题能一键回退到旧界面，不需要回滚二进制。
-    pub company_mode_enabled: bool,
 }
 
-/// Fleet runtime guardrails. Defaults are the safe side: bounded concurrency,
-/// workers pinned to the constrained security level, unattended approvals denied.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct FleetRuntimeSettings {
-    /// Per-task worker cap when the plan card carries no budget.concurrencyCap.
-    pub concurrency_default: u32,
-    /// How many tasks may hold worker slots at once (global worker budget =
-    /// max_concurrent_tasks × concurrency_default).
-    pub max_concurrent_tasks: u32,
-    /// Security level pinned onto every worker session.
-    pub worker_security_level: String,
-    /// Deny (instead of waiting for a human) when a worker trips the security gate.
-    pub auto_deny_worker_approvals: bool,
-    /// When true, a passing review stops at awaiting-deliverable-approval.
-    pub require_deliverable_approval: bool,
-    /// Rework rounds a node may take before the leader is consulted for a new
-    /// approach (0 = never consult, rework unbounded).
-    pub max_rework_rounds: u32,
-    /// Worker security asks: "deny" (unattended, fail-closed) or "ask" (forward
-    /// to the approval layer and wait for the operator).
-    pub worker_approval_mode: String,
-    /// Optional leader persona id (agent role/name) injected into leader prompts.
-    pub leader_persona: String,
-}
-
-impl Default for FleetRuntimeSettings {
-    fn default() -> Self {
-        Self {
-            concurrency_default: 3,
-            max_concurrent_tasks: 2,
-            worker_security_level: "fleet-worker".into(),
-            auto_deny_worker_approvals: true,
-            require_deliverable_approval: false,
-            max_rework_rounds: 3,
-            worker_approval_mode: "deny".into(),
-            leader_persona: String::new(),
-        }
-    }
-}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -102,8 +56,6 @@ impl Default for Settings {
             autostart: false,
             language: "zh".into(),
             boundary_constraint: true,
-            fleet: FleetRuntimeSettings::default(),
-            company_mode_enabled: true,
     }
     }
 }
@@ -167,21 +119,13 @@ impl SettingsStore {
     }
 }
 
-/// Files migrated verbatim from PiDeck-dev (v2 uses them unchanged), as relative
-/// paths — fleet.db lives in the fleet/ subdirectory in BOTH versions (the root-level
-/// fleet.db in old userData dirs is a 0-byte stray artifact, not real data).
-/// SQLite WAL companions travel together: copying the .db alone loses everything
-/// still in the write-ahead log.
+/// Files migrated verbatim from PiDeck-dev (v2 uses them unchanged), as relative paths。
+/// 旧的编排库与智能体档案已不再迁移——对应的子系统都已下线。
 const VERBATIM_MIGRATIONS: &[&str] = &[
     "session-catalog.json",
-    "agent-profiles.json",
-    "fleet/fleet.db",
-    "fleet/fleet.db-wal",
-    "fleet/fleet.db-shm",
 ];
 
 /// Migration marker file content version — bump when migration logic changes.
-/// v2: fleet.db path fix (fleet/ subdirectory + WAL companions).
 /// v3: projects.json transform migration (fleet tasks reference v1 project ids).
 /// v4: projects merge semantics — clobber-or-nothing skipped whenever v2 already had projects.
 pub const MIGRATION_VERSION: u32 = 4;
@@ -312,21 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn company_mode_defaults_on_and_roundtrips() {
-        // 缺字段的老配置必须落到「开」——否则升级后界面会退回旧导航
-        let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        assert!(legacy.company_mode_enabled, "老配置缺字段时应默认为开");
-
-        // 显式关掉要能存住并读回
-        let dir = temp_dir("company-mode");
-        let mut store = SettingsStore::load(dir.clone());
-        store.settings.company_mode_enabled = false;
-        store.save().unwrap();
-        let reloaded = SettingsStore::load(dir);
-        assert!(!reloaded.settings.company_mode_enabled);
-    }
-
-    #[test]
     fn settings_roundtrip() {
         let dir = temp_dir("settings");
         let store = SettingsStore::load(dir.clone());
@@ -352,9 +281,6 @@ mod tests {
         let apix = temp_dir("apix");
         // seed legacy data
         fs::write(pideck.join("session-catalog.json"), r#"{"sessions":[]}"#).unwrap();
-        fs::write(pideck.join("agent-profiles.json"), r#"{"agents":[]}"#).unwrap();
-        fs::create_dir_all(pideck.join("fleet")).unwrap();
-        fs::write(pideck.join("fleet").join("fleet.db"), b"sqlite-bytes").unwrap();
         fs::write(
             pideck.join("settings.json"),
             r#"{"theme":"dark","accent":"default","sendShortcut":"ctrl-enter","logoStyle":"classic","themeSkin":"x"}"#,
@@ -362,11 +288,8 @@ mod tests {
         .unwrap();
 
         let report = migrate_from_pideck(&apix, &pideck).unwrap();
-        assert_eq!(report.copied.len(), 3);
+        assert_eq!(report.copied.len(), 1);
         assert!(!report.already_done);
-        assert!(apix.join("fleet").join("fleet.db").exists());
-        // legacy content untouched
-        assert!(pideck.join("fleet").join("fleet.db").exists());
 
         let store = SettingsStore::load(apix.clone());
         // ctrl shapes are retired — load-time migration rewrites to the

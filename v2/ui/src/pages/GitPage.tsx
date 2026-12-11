@@ -106,7 +106,7 @@ export function GitPage() {
         </header>
         <div className="state-block">
           <div className="state-title">当前项目不是 Git 仓库</div>
-          <div className="state-detail fleet-mono">{cwd}</div>
+          <div className="state-detail num-mono">{cwd}</div>
         </div>
       </div>
     );
@@ -116,7 +116,7 @@ export function GitPage() {
     <div className="page git-page">
       <header className="page-header">
         <h1 className="page-title">Git</h1>
-        <div className="git-branch-strip fleet-mono">{branch || "…"}</div>
+        <div className="git-branch-strip num-mono">{branch || "…"}</div>
         <div className="git-remote-actions">
           <button
             className="git-remote-btn"
@@ -193,10 +193,10 @@ export function GitPage() {
         <div className="git-history">
           {commits.map((c) => (
             <div key={c.hash} className="git-commit-row">
-              <span className="git-commit-hash fleet-mono">{c.shortHash}</span>
+              <span className="git-commit-hash num-mono">{c.shortHash}</span>
               <span className="git-commit-subject">{c.subject}</span>
               <span className="git-commit-author">{c.author}</span>
-              <span className="git-commit-time fleet-mono">{formatRel(c.timestamp)}</span>
+              <span className="git-commit-time num-mono">{formatRel(c.timestamp)}</span>
             </div>
           ))}
         </div>
@@ -250,8 +250,8 @@ function ChangeGroup({
     <div className="git-group">
       <div className="git-group-head">
         <span className={`git-group-title tone-${tone}`}>{title}</span>
-        <span className="git-group-count fleet-mono">{entries.length}</span>
-        <button className="git-group-action fleet-mono" onClick={() => void stageAll()}>
+        <span className="git-group-count num-mono">{entries.length}</span>
+        <button className="git-group-action num-mono" onClick={() => void stageAll()}>
           {isStaged ? "全部移出" : "全部暂存"}
         </button>
       </div>
@@ -266,7 +266,7 @@ function ChangeGroup({
             if (ev.key === "Enter") onSelect(e);
           }}
         >
-          <span className={`git-file-xy tone-${tone} fleet-mono`}>{xyLetter(e.xy)}</span>
+          <span className={`git-file-xy tone-${tone} num-mono`}>{xyLetter(e.xy)}</span>
           <span className="git-file-path">{e.path}</span>
           <span className="git-file-actions" onClick={(ev) => ev.stopPropagation()}>
             <button
@@ -332,7 +332,7 @@ function DiffView({ diff, path }: { diff: string; path: string }) {
   const lines = diff.split("\n");
   return (
     <div className="git-diff-scroll">
-      <div className="git-diff-path fleet-mono">{path}</div>
+      <div className="git-diff-path num-mono">{path}</div>
       <pre className="git-diff-pre">
         {lines.map((line, i) => {
           let cls = "diff-ctx";

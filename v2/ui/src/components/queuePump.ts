@@ -14,7 +14,7 @@
 // its normal send path (optimistic echo + working latch); otherwise the pump
 // sends directly, so delivery never depends on what the operator is looking at.
 import { getDefaultStore } from "jotai";
-import { messageQueueFamily, openTabsAtom, sessionAgentBindings, sessionsAtom, type QueuedMessage } from "../atoms";
+import { employeeSpawnPrompt, messageQueueFamily, openTabsAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
 import { bridge, onPiHostEvent } from "../bridge";
 import { composeQueueWire } from "./queueWire";
 import { readModelPref, readThinkingPref } from "./modelPref";
@@ -73,7 +73,7 @@ function armProbe(sessionId: string, delay: number): void {
 async function probe(sessionId: string, seqAtArm: number): Promise<void> {
 	// anything arrived after arming: the run is alive, that event re-arms
 	if (trackOf(sessionId).seq !== seqAtArm) return;
-	// nothing queued → nothing to verify. every session (fleet workers included)
+	// nothing queued → nothing to verify. every session (legacy worker sessions included)
 	// hits agent_settled, and an unconditional probe would spend one RPC per
 	// turn plus a recheck loop whenever a runtime looks busy for minutes.
 	if (getDefaultStore().get(messageQueueFamily(sessionId)).length === 0) return;
@@ -175,7 +175,7 @@ async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boole
 	try {
 		// the persona is spawn-time payload: dropping it here would silently turn
 		// a forged identity into a generic assistant for the rest of the session
-		await bridge.piSpawnSession(sessionId, meta.cwd, meta.path || undefined, readModelPref() || undefined, sessionAgentBindings.get(sessionId)?.systemPrompt, readThinkingPref() || undefined);
+		await bridge.piSpawnSession(sessionId, meta.cwd, meta.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId)), readThinkingPref() || undefined);
 		await bridge.piPrompt(sessionId, text, images);
 		return true;
 	} catch (error) {

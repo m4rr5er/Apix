@@ -868,3 +868,86 @@ Start-Process "$env:LOCALAPPDATA\Apix2pix.exe"
 交付物卡 · 审批卡（含浮层去重）· 转交行 · typing · 失败重试 · 只停这一个 · 加载更早 ·
 @ 选择器（含所有人）· 模型/回复模式 chip · 抽屉（成员/记忆/文件 + 拉人进群）·
 房间设置（回复/接力/并发/归档）· 空态 · i18n 走 `ct()`
+
+---
+
+## 23. 2026-12 清理批次（智能体下线 · 输入框统一 · 编排系统下线）
+
+### 23.1 智能体（agent profile）系统整体删除
+
+「智能体」是 v1/PiDeck 时代的会话人格档案（`agent-profiles.json` + 市场页 + 蒸馏向导）。
+公司域上线后它被数字员工取代，v2 侧已整段删除：
+
+| 删除项 | 说明 |
+|---|---|
+| `ui/src/pages/RosterPage.tsx` | 智能体/团队页（497 行） |
+| `.roster-*` 18 个样式块、`.agent-*` 15 个样式块、`.composer-agent-chip*` | 专用样式随页面一起删 |
+| `AgentProfile` / `agentProfilesList` / Rust `agent_profiles_list` | 契约与命令 |
+| `rosterTabAtom` / `useAgentSessionAtom` / i18n `"智能体"` | 死代码 |
+| `agent-profiles.json` 的 1.2s 轮询 watcher | 每 1.2 秒 stat 一次、emit 无人监听的事件，整块删除 |
+| 旧 localStorage 键 `apix.agentBindings` / `apix.agent` | 启动时一次性清理 |
+
+### 23.2 身份改由数字员工承担（方案 A）
+
+- 绑定只存 `{ employeeId, name }`（`localStorage: apix.employeeBindings`），**人格不落盘**。
+- spawn 时用 `employeeSpawnPrompt(binding)` 现取：员工 `system_prompt` 优先，否则「岗位 + 职责」，
+  上限 8000 字；**缓存未就绪时兜底「你是「名字」。」**，不让身份静默变回通用助手。
+- 员工名单在启动时预热，`company://changed(kind=employees)` 时重建缓存并剪掉失效绑定。
+- 纯策略抽到 `ui/src/employeeIdentity.ts`，测试 `tests/apixV2EmployeeIdentity.test.mjs`（10 项）。
+
+### 23.3 会话输入框工具行统一
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 行对齐 | `align-items:flex-end` + 两处 `translateY(4.75/5.75px)` | 全部子项盒高 26px + `align-items:center`，零位移魔法数 |
+| 图标 | 20/18/17px 混排 | 统一 16px；纯图标控件 26×26 |
+| 分隔 | 4px 圆点 + `margin-bottom` 凑位置 | 1px 细线，贴行中线 |
+| 发送/停止 | 28px 圆钮 | 26px（与整行等高） |
+| 停止图标 | `stop_circle` + 暗红渐变 | 谷歌 `stop`（实心圆角方块，官方 path）+ 红底白块 `#c0392b`，**亮色主题显式补规则**（否则被 `html[data-theme=light] .composer-send` 覆盖成白瓷钮） |
+| 身份 | 右侧 `composer-agent-chip` | `+` 右边的身份 pill（头像 + 名字 + hover ✕），placeholder 变「以「X」的身份回答…」 |
+| `+` 菜单 | 技能 / 智能体 | skills / **数字员工**（列出员工 + 岗位，已绑定显示「已启用」） |
+
+### 23.4 会话标签条常显
+
+标签条代表「我开着的项目会话」，不再是某个页面的一部分：任何页面都显示，
+不在会话页时整条变暗（`.session-tabs.is-away`，opacity .55，hover 恢复）、不高亮任何标签，
+点一下直接回到那个会话。
+
+### 23.5 多智能体任务（编排系统）下线
+
+- Rust：`core/fleet/` 15 文件 **7849 行** + 34 个 `fleet_*` IPC 命令 + 注册 + 相关后台任务
+  （boot 恢复、租约心跳、worker 结算泵）全部删除；`settings.fleet` 护栏字段删除。
+- 前端：`FleetPage` / `WarRoom` / `FlowEdges` / `fleet-demo.css` / 「团队」段 / fleet 提示器 /
+  设置页「多智能体」面板 / `PageId "fleet"` / 34 个 IPC 封装 全部删除。
+- **保留**：`.fleet-mono` 工具类改名 `.num-mono`（全应用在用的等宽数字样式）；
+  `SessionRecord.legacy_internal`（原 `fleet_internal`）历史会话过滤——老编排会话不再出现在列表；
+  `SecurityApprovalLayer`（pi 工具级审批，与编排无关）。
+- 测试基线：`cargo test --lib` **183 → 107**（76 项 fleet 测试随之删除）。
+
+### 23.6 `seed.rs` 删除
+
+首启迁移（fleet agents + `agent-profiles.json` → 员工）整文件删除：两个数据源都已下线，
+且公司库已有员工（幂等本来就直接跳过）。`settings.rs` 的迁移清单同步去掉 `agent-profiles.json`。
+
+### 23.7 质量门禁结果
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit`（v2/ui） | ✅ |
+| `npm run build`（v2/ui） | ✅ 首包 **421 → 约 390 KB**（删 RosterPage + fleet 页面） |
+| `cargo test --lib`（v2） | ✅ 107 passed |
+| `tests/apixV2*.mjs` | 9/11 通过（2 个历史红灯：`NuwaForge.tsx` 早已删除） |
+| `tests/apixV2EmployeeIdentity.test.mjs` | ✅ 10/10（新增） |
+| v1 `tsc --noEmit` | ✅ 0 错误（v1 智能体系统本轮**未动**，见 23.8） |
+
+### 23.8 遗留：v1（PiDeck）智能体系统未删
+
+v1 的智能体档案被**两处 v1 核心链路**共用，删它不是"删垃圾"而是"改功能"：
+
+- `src/main/fleet/{fleetRosterSync,FleetLeaderRuntime}.ts` —— 编排花名册与主控人格来自 `AgentProfileStore`；
+- `src/main/pi/enhance/EnhancePromptService.ts` —— 增强侧车用 `shared/types/agentProfile` 的类型。
+
+要删得同时改这两条链路（花名册改内置兜底、增强换类型），并做真机验证（编排跑一轮 + 增强跑一次）。
+已摸清的替换点：`syncWorkerProfiles` 调用（index.ts）、`agents: {...}` 注入块、
+`resolveSessionAgentInstruction/Key`、MCP 的 6 个 agent 工具与 `allowAgentWrite`、preload 的
+`agentProfiles` 命名空间、renderer `components/agents/market/**`。

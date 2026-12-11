@@ -2,7 +2,7 @@
 //!
 //! 边界：本域只负责「谁在哪个房间里说了什么、接下来谁该动」；
 //! 员工的真实执行仍然交给 pi（`PiHostManager::spawn_session_full` + `prompt`），
-//! 与 fleet 的分工是「通讯 vs 任务台账」。
+//! 与旧任务台账的分工是「通讯 vs 任务记录」。
 //!
 //! 分层（自下而上，纯逻辑优先，便于 node 之外的单测）：
 //! - `types`      契约结构（serde）
@@ -19,7 +19,6 @@ pub mod memory;
 pub mod mentions;
 pub mod recipients;
 pub mod scheduler;
-pub mod seed;
 pub mod service;
 pub mod store;
 pub mod types;

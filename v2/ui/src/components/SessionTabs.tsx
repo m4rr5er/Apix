@@ -1,7 +1,7 @@
 // SessionTabs — the multi-open switcher strip. Quiet chrome anatomy:
 // active tab = lighter surface connecting to the content below, inactive tabs
 // recede. Working/approval dots reuse the tree's live atoms — the strip reads
-// fleet state without opening anything.
+// live session state without opening anything.
 //
 // Drag reorder is pointer-based floating-follow: the dragged tab rides the
 // cursor (free translateX, no layout cost), the others slide aside with a
@@ -48,7 +48,7 @@ export function SessionTabs() {
   const tabs = useAtomValue(openTabsAtom);
   const setTabs = useSetAtom(openTabsAtom);
   const [active, setActive] = useAtom(openSessionAtom);
-  const [, setPage] = useAtom(pageAtom);
+  const [page, setPage] = useAtom(pageAtom);
   const closeTab = useSetAtom(closeSessionTabAtom);
   const activity = useAtomValue(sessionActivityAtom);
   const asks = useAtomValue(securityAsksAtom);
@@ -61,6 +61,10 @@ export function SessionTabs() {
   const suppressClickRef = useRef(false);
 
   if (tabs.length === 0) return null;
+
+  // 离开会话页时标签条只「变暗」，既不隐藏也不高亮：它们是开着的对话，
+  // 而不是当前所在的位置。点一下仍在原地回到那个会话（见 onActivate）。
+  const away = page !== "sessions";
 
   /// Insertion geometry, chrome-spec: the dragged tab's LEADING EDGE crossing
   /// a neighbor's midpoint commits the slot — right edge traveling rightward,
@@ -187,12 +191,12 @@ export function SessionTabs() {
   };
 
   return (
-    <div className={`session-tabs${committing ? " is-committing" : ""}`} role="tablist">
+    <div className={`session-tabs${committing ? " is-committing" : ""}${away ? " is-away" : ""}`} role="tablist">
       {tabs.map((tab, index) => (
         <TabRow
           key={tab.id}
           tab={tab}
-          isActive={active?.id === tab.id}
+          isActive={!away && active?.id === tab.id}
           working={activity[tab.id] === true}
           pendingAsk={asks.some((a) => a.sessionId === tab.id)}
           tint={tabColors[tab.id] ?? null}

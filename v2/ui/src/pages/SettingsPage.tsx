@@ -52,7 +52,7 @@ export function SettingsPage() {
       <header className="page-header">
         <h1 className="page-title">设置</h1>
         <div className="page-header-actions">
-          <span className={`settings-saved fleet-mono${savedFlash ? " show" : ""}`}>已保存</span>
+          <span className={`settings-saved num-mono${savedFlash ? " show" : ""}`}>已保存</span>
         </div>
       </header>
 
@@ -110,25 +110,7 @@ export function SettingsPage() {
 
         <section className="settings-section">
           <div className="settings-section-title">界面</div>
-          <SettingRow
-            label="数字员工模式"
-            hint="开启：左侧是「数字员工」+ 活跃/消息/项目（群聊、私聊、全局记忆）。关闭：回到旧的「智能体 / 多智能体任务」界面。随时可切回，数据不丢。"
-          >
-            <div className="settings-segmented">
-              {[
-                [true, "开启"],
-                [false, "关闭"],
-              ].map(([v, label]) => (
-                <button
-                  key={String(v)}
-                  className={`settings-seg${(settings.company_mode_enabled !== false) === v ? " active" : ""}`}
-                  onClick={() => void update({ company_mode_enabled: v as boolean })}
-                >
-                  {label as string}
-                </button>
-              ))}
-            </div>
-          </SettingRow>
+          
         </section>
 
         <section className="settings-section">
@@ -153,14 +135,14 @@ export function SettingsPage() {
             <div className="settings-number">
               <input
                 type="number"
-                className="settings-number-input fleet-mono"
+                className="settings-number-input num-mono"
                 min={60}
                 max={3600}
                 step={60}
                 value={settings.agent_idle_timeout_secs}
                 onChange={(e) => void update({ agent_idle_timeout_secs: Math.max(60, Number(e.target.value) || 300) })}
               />
-              <span className="settings-number-unit fleet-mono">秒</span>
+              <span className="settings-number-unit num-mono">秒</span>
             </div>
           </SettingRow>
         </section>
@@ -170,11 +152,11 @@ export function SettingsPage() {
           <div className="settings-about">
             <div className="settings-about-row">
               <span className="settings-about-label">Apix v2</span>
-              <span className="fleet-mono settings-about-value">Tauri/Rust 重写</span>
+              <span className="num-mono settings-about-value">Tauri/Rust 重写</span>
             </div>
             <div className="settings-about-row">
               <span className="settings-about-label">迁移版本</span>
-              <span className="fleet-mono settings-about-value">{settings.migration_version}</span>
+              <span className="num-mono settings-about-value">{settings.migration_version}</span>
             </div>
           </div>
         </section>
