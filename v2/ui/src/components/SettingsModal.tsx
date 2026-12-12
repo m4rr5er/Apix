@@ -7,13 +7,15 @@ import { loadSettingsAtom, projectsAtom, settingsAtom, settingsOpenAtom, toastAt
 import type { AppSettings } from "../bridge";
 import { useT } from "../i18n";
 import { ModelTab } from "./settings/ModelTab";
+import { NotebookLocation } from "./settings/NotebookLocation";
 import { ArchiveTab } from "./settings/ArchiveTab";
 
-type TabId = "general" | "appearance" | "models" | "shortcuts" | "runtime" | "archive" | "about";
+type TabId = "notebook" | "general" | "appearance" | "models" | "shortcuts" | "runtime" | "archive" | "about";
 
 const TAB_KEYS: { id: TabId; label: string }[] = [
   { id: "general", label: "通用" },
   { id: "appearance", label: "外观" },
+  { id: "notebook", label: "笔记本" },
   { id: "models", label: "模型" },
   { id: "shortcuts", label: "快捷键" },
   { id: "runtime", label: "运行时" },
@@ -232,6 +234,7 @@ export function SettingsModal() {
                 </section>
               ) : null}
 
+              {tab === "notebook" && <NotebookLocation />}
               {tab === "models" ? <ModelTab /> : null}
 
               {tab === "shortcuts" ? (

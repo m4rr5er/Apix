@@ -8,12 +8,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const win = getCurrentWindow();
 
-export function TitleBar({ children }: { children?: ReactNode }) {
+export function TitleBar({ children, notebook = false, trailing }: { children?: ReactNode; notebook?: boolean; trailing?: ReactNode }) {
   const [maximized, setMaximized] = useState(false);
   const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
 
   // Ctrl+B — the muscle-memory sidebar toggle (VSCode discipline)
   useEffect(() => {
+    if (notebook) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
@@ -22,7 +23,7 @@ export function TitleBar({ children }: { children?: ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [collapsed, setCollapsed]);
+  }, [collapsed, setCollapsed, notebook]);
 
   useEffect(() => {
     void win.isMaximized().then(setMaximized).catch(() => {});
@@ -41,7 +42,7 @@ export function TitleBar({ children }: { children?: ReactNode }) {
         data-tauri-drag-region
         onDoubleClick={() => void win.toggleMaximize().catch(() => {})}
       />
-      <button
+      {!notebook && <button
         className="titlebar-btn titlebar-sidebar-toggle"
         data-tip={collapsed ? "展开侧栏 (Ctrl+B)" : "收起侧栏 (Ctrl+B)"}
         aria-label="切换侧栏"
@@ -54,13 +55,14 @@ export function TitleBar({ children }: { children?: ReactNode }) {
             ? "M500-640v320l160-160-160-160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"
             : "M660-320v-320L500-480l160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"} />
         </svg>
-      </button>
+      </button>}
       {children}
       <div
         className="titlebar-drag titlebar-drag-fill"
         data-tauri-drag-region
         onDoubleClick={() => void win.toggleMaximize().catch(() => {})}
       />
+      {trailing}
       <div className="titlebar-controls">
         <button className="titlebar-btn" data-tip="最小化" onClick={() => void win.minimize().catch(() => {})}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>

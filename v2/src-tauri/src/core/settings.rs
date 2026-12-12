@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     pub theme: String,
+    pub notebook_dir: Option<PathBuf>,
     pub accent: String,
     pub send_shortcut: String,
     pub agent_idle_timeout_secs: u64,
@@ -46,6 +47,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "dark".into(),
+            notebook_dir: None,
             accent: "default".into(),
             send_shortcut: "enter-send".into(),
             agent_idle_timeout_secs: 300,

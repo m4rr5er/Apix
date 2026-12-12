@@ -23,6 +23,7 @@ use crate::core::terminal::TerminalManager;
 pub struct AppState {
     pub user_data_dir: PathBuf,
     pub settings: Mutex<SettingsStore>,
+    pub notebook_io: Mutex<()>,
     pub projects: Mutex<ProjectStore>,
     /// None when pi is not installed — commands needing it fail with a clean error,
     /// the shell itself must still boot (pi-less machines can browse/migrate).
@@ -158,6 +159,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
     let state = Arc::new(AppState {
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
+        notebook_io: Mutex::new(()),
         projects: Mutex::new(projects),
         pihost,
         terminal: Arc::new(TerminalManager::new()),
@@ -212,10 +214,12 @@ pub async fn settings_get(state: State<'_, Arc<AppState>>) -> Result<Value, Stri
 
 #[tauri::command]
 pub async fn settings_set(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, settings: Value) -> Result<(), String> {
-    let parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
+    let mut parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
     crate::apply_autostart(&app, parsed.autostart);
     let mut store = state.settings.lock().await;
-    store.settings = parsed.clone();
+    // Only the native picker can grant a new notebook directory.
+    parsed.notebook_dir = store.settings.notebook_dir.clone();
+    store.settings = parsed;
     let saved = store.save();
     drop(store);
     saved

@@ -1,6 +1,6 @@
 import { useEffect , useRef} from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
+import { notebookOpenAtom, loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
 import { Sidebar } from "./components/Sidebar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 
@@ -40,7 +40,6 @@ const PAGE_META: Record<string, { title: string; note: string }> = {
   terminal: { title: "终端", note: "PTY 终端面板——portable-pty 驱动。" },
   git: { title: "Git", note: "Git 面板 + GitHub 身份连接器。" },
   usage: { title: "用量", note: "今日 token 消耗与成本分布。" },
-  docs: { title: "文档", note: "内置文档与指南。" },
   settings: { title: "设置", note: "应用设置与偏好。" },
 };
 
@@ -54,13 +53,13 @@ function RoutePage({ page }: { page: PageId }) {
     case "settings": return <SettingsPage />;
     case "extensions": return <ArsenalPage />;
     case "usage": return <UsagePage />;
-    case "docs": return <DocsPage />;
     default: return <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />;
   }
 }
 
 export function App() {
   const page = useAtomValue(pageAtom);
+  const [notebook, setNotebook] = useAtom(notebookOpenAtom);
   const splashPhase = useAtomValue(splashPhaseAtom);
   const [, loadProjects] = useAtom(loadProjectsAtom);
   const [, loadSessions] = useAtom(loadSessionsAtom);
@@ -77,7 +76,8 @@ export function App() {
   useEffect(() => {
     const legacy = (page as string) === "agents" || (page as string) === "fleet";
     if (legacy) setPage("company");
-  }, [page, setPage]);
+    if (page === "docs") { setPage("sessions"); setNotebook(true); }
+  }, [page, setPage, setNotebook]);
 
   // 公司域用非 hook 翻译器（页面里 ct("文案")），语言变化从这里推一次
   const langSetting = useAtomValue(settingsAtom)?.language;
@@ -191,12 +191,12 @@ export function App() {
     <div className="app-root">
       <Splash />
       <TooltipLayer />
-      <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`}>
+      <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`} style={notebook ? {display:"none"} : undefined}>
         <Sidebar />
         <div className="app-col">
           {/* 标签条常显：它代表「我开着的项目会话」，不是当前页面的一部分。
               在别的页面只变暗、不高亮，点一下直接回到那个会话。 */}
-          <TitleBar><SessionTabs /></TitleBar>
+          {!notebook && <TitleBar><SessionTabs /></TitleBar>}
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping
                 away and back flips visibility instead of teardown+rescan+rerender */}
@@ -215,6 +215,7 @@ export function App() {
           </main>
         </div>
       </div>
+      {notebook && <Suspense fallback={<div className="page-suspense" />}><DocsPage /></Suspense>}
       <SecurityApprovalLayer />
       <WindowResizeHandles />
     </div>

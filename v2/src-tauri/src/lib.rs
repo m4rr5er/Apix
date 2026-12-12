@@ -278,6 +278,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            core::notebook::notebook_choose,
+            core::notebook::notebook_load,
+            core::notebook::notebook_save,
+            core::notebook::notebook_export,
             ipc::settings_get,
             ipc::settings_set,
             ipc::projects_list,

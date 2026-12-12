@@ -275,6 +275,7 @@ export interface QoderSetupResult {
 // ---- commands ----
 
 export interface AppSettings {
+  notebook_dir?: string | null;
   theme: string;
   accent: string;
   send_shortcut: string;

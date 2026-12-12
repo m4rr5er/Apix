@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useT } from "../i18n";
 import {
+  notebookOpenAtom,
   activeProjectIdAtom,
   collapsedProjectsAtom,
   createDraftInActiveProjectAtom,
@@ -71,6 +72,7 @@ export function Sidebar() {
   const t = useT();
   const pendingCount = useAtomValue(companyAsksAtom).length + useAtomValue(pendingMemoriesAtom).length;
   const [page, setPage] = useAtom(pageAtom);
+  const openNotebook = useSetAtom(notebookOpenAtom);
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
   const [collapsed] = useAtom(sidebarCollapsedAtom);
@@ -128,7 +130,7 @@ export function Sidebar() {
           <button
             key={item.id}
             className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
-            onClick={() => setPage(item.id)}
+            onClick={() => item.id === "docs" ? openNotebook(true) : setPage(item.id)}
           >
             {item.icon}
             <span>{t(item.label)}</span>{item.id === "approvals" && pendingCount > 0 && <span className="staff-count">{pendingCount}</span>}

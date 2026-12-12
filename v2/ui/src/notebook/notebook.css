@@ -1,0 +1,33 @@
+@config "../../tailwind.notebook.cjs";
+@tailwind utilities;
+
+/* The utilities are scoped to descendants; only the workspace root needs the shell tokens. */
+#notebook {
+  @apply flex min-h-0 flex-1 flex-col overflow-hidden;
+  --note-width: 788px;
+  --note-size: 16px;
+  --note-action: #3269e8;
+  --note-link: #90b5ff;
+  --note-folder: #daa44f;
+  --note-selection: color-mix(in srgb,var(--note-action) 24%,var(--bg-2));
+  --note-tint: color-mix(in srgb,var(--note-action) 13%,var(--bg-2));
+  --note-side: var(--bg-3);
+  color: var(--fg-100);
+  background: var(--bg-2);
+}
+html[data-theme="light"] #notebook {
+  --note-link: var(--note-action);
+  --note-selection: color-mix(in srgb,var(--note-link) 12%,var(--bg-2));
+  --note-tint: color-mix(in srgb,var(--note-link) 7%,var(--bg-2));
+  --note-side: color-mix(in srgb,var(--bg-0) 80%,var(--note-tint));
+}
+#notebook[data-width="wide"] { --note-width: 1150px; }
+#notebook[data-size="大"] { --note-size: 18px; }
+#notebook[data-size="小"] { --note-size: 14px; }
+html.theme-animating #notebook,html.theme-animating #notebook :is(aside,main,header,footer,dialog,button,article) {
+  transition: color 400ms var(--ease),background-color 400ms var(--ease),border-color 400ms var(--ease);
+}
+@media print {
+  html:has(#notebook),body:has(#notebook),#root:has(#notebook),.app-root:has(#notebook),#notebook {height:auto;overflow:visible;display:block;}
+  #notebook .titlebar {display:none;}
+}

@@ -16,6 +16,8 @@ export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
 /// Settings is a modal overlay, not a page — the sidebar gear toggles this.
 export const settingsOpenAtom = atom(false);
+// Overlay, not a navigation replacement: keep the previous route and unsent drafts mounted.
+export const notebookOpenAtom = atom(false);
 
 // Transient global toast (e.g. "设置更新已保存") — ToastHost in App.tsx renders
 // and auto-dismisses it; null means idle.

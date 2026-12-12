@@ -2,6 +2,7 @@ pub mod arsenal;
 pub mod company;
 pub mod files;
 pub mod git;
+pub mod notebook;
 pub mod pastefiles;
 pub mod pihost;
 pub mod projects;
