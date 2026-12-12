@@ -34,6 +34,8 @@ pub struct AppState {
     pub session_cwds: Mutex<std::collections::HashSet<PathBuf>>,
     /// 数字员工：房间 / 回合 / 记忆（旧 fleet 任务台账已下线）。
     pub company: Arc<crate::core::company::CompanyService>,
+    /// HR 招聘写工具的本地端点；起不来就是 None（HR 照常能聊，只是没有招聘工具）
+    pub hr_endpoint: Option<Arc<crate::core::company::hr_endpoint::HrEndpoint>>,
 }
 
 impl AppState {
@@ -119,11 +121,21 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
             node_exe: install.node_exe,
             pi_sdk_path: install.sdk_entry,
             idle_timeout: Duration::from_secs(300),
+            hr_config_path: Some(crate::core::company::hr_endpoint::HrEndpoint::config_path(&user_data_dir)),
         })
     });
 
     // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
-    let company_store = crate::core::company::CompanyStore::open(&user_data_dir.join("company").join("company.db"))?;
+    let company_db = user_data_dir.join("company").join("company.db");
+    let company_store = crate::core::company::CompanyStore::open(&company_db)?;
+    // HR 招聘写工具的本地端点（只承载 hire_employee 一条写路由）；起不来只是没工具
+    let hr_endpoint = match crate::core::company::hr_endpoint::start(&company_db, &user_data_dir) {
+        Ok(ep) => Some(ep),
+        Err(err) => {
+            eprintln!("[hr] endpoint disabled: {err}");
+            None
+        }
+    };
     let memory_root = crate::core::company::experience_root();
     let boundary = SettingsStore::load(user_data_dir.clone()).settings.boundary_constraint;
     let company = crate::core::company::CompanyService::new(
@@ -136,6 +148,10 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     );
 
     // 记忆索引补齐 + 空闲会话回收（都是「开机一次、后台常驻」的维护任务）
+    // 内置 HR 必须在册（幂等）：它是「招人 / 改员工」的唯一入口
+    if let Err(err) = company.ensure_hr() {
+        eprintln!("[company] HR seed failed: {err}");
+    }
     company.backfill_memory_index();
     company.backfill_room_cwd();
     company.start_idle_reaper();
@@ -147,6 +163,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         terminal: Arc::new(TerminalManager::new()),
         session_cwds: Mutex::new(std::collections::HashSet::new()),
         company,
+        hr_endpoint,
         user_data_dir,
     });
 
@@ -690,6 +707,10 @@ pub async fn company_upsert_employee(state: State<'_, Arc<AppState>>, employee: 
 
 #[tauri::command]
 pub async fn company_delete_employee(state: State<'_, Arc<AppState>>, employee_id: String) -> Result<(), String> {
+    // 内置员工（HR）不允许删除：它是招聘入口，删了就没法再招人
+    if employee_id == crate::core::company::types::HR_EMPLOYEE_ID {
+        return Err("内置员工不能移除".to_string());
+    }
     state.company.delete_employee(&employee_id)
 }
 
@@ -773,6 +794,17 @@ pub async fn company_mark_read(state: State<'_, Arc<AppState>>, room_id: String)
 }
 
 #[tauri::command]
+pub async fn company_pending_memories(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    serde_json::to_value(state.company.pending_memories()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_patch_profile(state: State<'_, Arc<AppState>>, employee_id: String, patch: Value) -> Result<Value, String> {
+    let patch = serde_json::from_value(patch).map_err(|e| e.to_string())?;
+    serde_json::to_value(state.company.patch_profile(&employee_id, patch)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn company_memory_counts(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
     let pairs = state.company.memory_counts()?;
     let map: std::collections::HashMap<String, u32> = pairs.into_iter().collect();
@@ -790,6 +822,11 @@ pub async fn company_memory_write(state: State<'_, Arc<AppState>>, employee_id: 
 }
 
 #[tauri::command]
+pub async fn company_archive_facts(state: State<'_, Arc<AppState>>, employee_id: String, change: Option<(String, bool)>) -> Result<Vec<String>, String> {
+    state.company.archive_facts(&employee_id, change)
+}
+
+#[tauri::command]
 pub async fn company_memory_delete(state: State<'_, Arc<AppState>>, employee_id: String, index: usize) -> Result<Value, String> {
     serde_json::to_value(state.company.memory_delete(&employee_id, index)?).map_err(|e| e.to_string())
 }
@@ -797,6 +834,56 @@ pub async fn company_memory_delete(state: State<'_, Arc<AppState>>, employee_id:
 #[tauri::command]
 pub async fn company_memory_accept(state: State<'_, Arc<AppState>>, pending_id: String, accept: bool) -> Result<(), String> {
     state.company.memory_accept(&pending_id, accept)
+}
+
+// ---- HR（招聘助手）----
+
+/// HR 会话的固定 id / 工作目录。它是内置会话，不是员工：不进名册。
+const HR_SESSION_ID: &str = "apix-hr";
+
+/// 招聘助手的人格：三件事问清楚 → 一句话确认 → 调一次 hire_employee。
+/// 技能清单来自现有员工，保证标签一致；模型链只在操作者点名时填写。
+fn hr_persona(skills: &[String]) -> String {
+    let catalog = if skills.is_empty() {
+        "（还没有员工挂过技能，按岗位自己起短标签，2–6 个字）".to_string()
+    } else {
+        skills.join(" / ")
+    };
+    format!(
+        "你是这家公司的 HR，负责把老板的一句需求变成一名数字员工。
+
+工作方式：
+1. 先问清楚三件事，缺一件就不要建档：① 这个人做什么（一句话）② 长期跟着项目还是只做这一件事 ③ 要挂哪些技能。
+2. 问清楚后，用**一段话**把岗位说明复述给老板确认（姓名 / 岗位 / 职责 / 人格 / 技能），老板点头再动手。
+3. 建档只调一次 `hire_employee` 工具，参数就是确认过的岗位卡；一轮只招一个人。
+4. 招完用一句话回报（谁入职了、挂了哪几项技能），不要继续问下一个需求，等老板开口。
+
+约束：
+- 不要编造老板没提过的职责；不确定的就问。
+- 技能优先复用现有标签：{catalog}。确实需要新技能时，起 2–6 个字的中文短标签。
+- 模型链只在老板点名要求时填写（provider/model），否则留空跟随默认通道。
+- 人格层（persona）写这个人**怎么做事**的一条准则即可，不要写长篇设定。
+- 不要自己改库、不要建议老板手动填表 —— 建档就是你的工作。"
+    )
+}
+
+/// 确保 HR 会话存在（幂等）。返回 sessionId，UI 用它发消息、订阅事件。
+#[tauri::command]
+pub async fn company_hr_ensure(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let host = state.require_host()?;
+    let cwd = state.user_data_dir.join("company").join("hr");
+    std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+    let boundary = state.settings.lock().await.settings.boundary_constraint;
+    let persona = hr_persona(&state.company.skill_catalog());
+    match host
+        .spawn_session_ex(HR_SESSION_ID, &cwd.to_string_lossy(), None, Some(&persona), None, None, None, boundary, true)
+        .await
+    {
+        Ok(_) => Ok(json!({ "sessionId": HR_SESSION_ID, "hrTool": true })),
+        // 已经起过：host 对重复 spawn 直接报错，这里当成「已在运行」
+        Err(err) if err.contains("already exists") => Ok(json!({ "sessionId": HR_SESSION_ID, "hrTool": true })),
+        Err(err) => Err(err),
+    }
 }
 
 // ---- pi session interaction commands ----

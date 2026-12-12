@@ -1,0 +1,347 @@
+//! core/company/hr_endpoint — HR 招聘写工具的本地端点（唯一用途）。
+//!
+//! 背景：HR 是一个真会话（内置员工），它通过 `hire_employee` 工具把候选人
+//! 建进公司库。agent 不能直接写宿主数据库，所以给这一个动作开一个**单点**端点：
+//!
+//! - 只绑定 `127.0.0.1`，端口由系统分配（0），每次启动随机 token；
+//! - 只接受 `POST` + `x-apix-hr-token` 头，只承载「建档」这一条路由；
+//! - 配置写在 `<userData>/company/hr-endpoint.json`，由 host 子进程的
+//!   `APIX_HR_CONFIG` 指向；扩展读不到配置就不注册工具（fail-safe）；
+//! - 入参逐字段校验（长度 / 模型引用形状 / 技能条数），任何不合规 → 400 且不写库。
+//!
+//! 禁止扩展成通用宿主控制通道：这里不做文件、shell、任意 HTTP、会话/模型操作。
+
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::store::{now_ms, CompanyStore};
+use super::types::Employee;
+
+const MAX_BODY_BYTES: usize = 32 * 1024;
+const TOKEN_HEADER: &str = "x-apix-hr-token";
+
+/// 端点的两个事实：监听 url 与本轮 token。token 只落在 userData 的配置文件里。
+pub struct HrEndpoint {
+    url: String,
+    token: String,
+}
+
+impl HrEndpoint {
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// 配置文件路径 —— host 子进程通过 `APIX_HR_CONFIG` 读它。
+    pub fn config_path(user_data_dir: &Path) -> std::path::PathBuf {
+        user_data_dir.join("company").join("hr-endpoint.json")
+    }
+}
+
+/// 启动端点。失败不致命：招聘工具只是不出现（HR 会话照常能聊）。
+/// `db_path` 是自己的连接：SQLite 允许多连接，招聘写库极少，用 busy timeout 兜住并发写。
+pub fn start(db_path: &Path, user_data_dir: &Path) -> Result<Arc<HrEndpoint>, String> {
+    let store = Arc::new(std::sync::Mutex::new(CompanyStore::open_with_busy(db_path)?));
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("hr endpoint bind failed: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let token = uuid::Uuid::new_v4().to_string();
+    let endpoint = Arc::new(HrEndpoint {
+        url: format!("http://127.0.0.1:{port}/hire"),
+        token: token.clone(),
+    });
+
+    // 配置落盘：host 子进程按路径读；token 不进任何命令行/日志
+    let dir = user_data_dir.join("company");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let cfg = json!({ "url": endpoint.url, "token": token });
+    std::fs::write(HrEndpoint::config_path(user_data_dir), cfg.to_string()).map_err(|e| e.to_string())?;
+
+    let token_for_loop = token.clone();
+    tauri::async_runtime::spawn(async move {
+        let listener = match TcpListener::from_std(listener) {
+            Ok(l) => l,
+            Err(err) => {
+                eprintln!("[hr] listener adopt failed: {err}");
+                return;
+            }
+        };
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    let store = Arc::clone(&store);
+                    let token = token_for_loop.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(err) = serve_one(stream, &store, &token).await {
+                            // 协议层错误只记一句，不打断端点
+                            eprintln!("[hr] request failed: {err}");
+                        }
+                    });
+                }
+                Err(err) => {
+                    eprintln!("[hr] accept failed: {err}");
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                }
+            }
+        }
+    });
+
+    Ok(endpoint)
+}
+
+async fn serve_one(mut stream: TcpStream, store: &std::sync::Mutex<CompanyStore>, token: &str) -> io::Result<()> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    // 读到 header 结束
+    let header_end = loop {
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        if buf.len() > MAX_BODY_BYTES {
+            return respond(&mut stream, 413, &json!({ "error": "body too large" })).await;
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+
+    let mut content_length = 0usize;
+    let mut header_token = String::new();
+    for line in lines {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        if key == "content-length" {
+            content_length = val.parse::<usize>().unwrap_or(0);
+        } else if key == TOKEN_HEADER {
+            header_token = val.to_string();
+        }
+    }
+    if content_length > MAX_BODY_BYTES {
+        return respond(&mut stream, 413, &json!({ "error": "body too large" })).await;
+    }
+
+    if method != "POST" || !path.starts_with("/hire") {
+        return respond(&mut stream, 404, &json!({ "error": "not found" })).await;
+    }
+    if !constant_time_eq(header_token.as_bytes(), token.as_bytes()) {
+        return respond(&mut stream, 401, &json!({ "error": "bad token" })).await;
+    }
+
+    // 读完 body
+    let body_start = header_end + 4;
+    let mut body = buf[body_start..].to_vec();
+    while body.len() < content_length {
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+        if body.len() > MAX_BODY_BYTES {
+            return respond(&mut stream, 413, &json!({ "error": "body too large" })).await;
+        }
+    }
+    body.truncate(content_length);
+
+    let result = {
+        let guard = store.lock().map_err(|_| io::Error::other("store poisoned"))?;
+        hire(&guard, &body)
+    };
+    match result {
+        Ok(employee) => {
+            respond(&mut stream, 200, &json!({ "employeeId": employee.id, "name": employee.name })).await
+        }
+        Err(err) => respond(&mut stream, 400, &json!({ "error": err })).await,
+    }
+}
+
+/// 建档：所有字段在这里收口校验，校验不过一律不写库。
+fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid json: {e}"))?;
+    let name = field(&v, "name", 40)?;
+    let role = field(&v, "role", 60)?;
+    let purpose = field(&v, "purpose", 2000)?;
+    let persona = optional_field(&v, "persona", 8000);
+    let skills = string_list(&v, "skills", 8, 24)?;
+    let chain = string_list(&v, "modelChain", 4, 200)?;
+    for m in &chain {
+        // 模型引用必须 provider/model —— 空链表示跟随默认，但写了就得是合法引用
+        if !m.contains('/') || m.starts_with('/') || m.ends_with('/') || m.contains(char::is_whitespace) {
+            return Err(format!("invalid model ref: {m}"));
+        }
+    }
+    let now = now_ms();
+    let employee = Employee {
+        id: uuid::Uuid::new_v4().to_string(),
+        name,
+        role,
+        purpose,
+        model_chain: chain,
+        avatar: None,
+        status: Default::default(),
+        task: String::new(),
+        system_prompt: persona,
+        skills,
+        builtin: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.upsert_employee(&employee)?;
+    Ok(employee)
+}
+
+fn field(v: &Value, key: &str, max: usize) -> Result<String, String> {
+    let s = v
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{key} is required"))?;
+    if s.chars().count() > max {
+        return Err(format!("{key} is too long (max {max})"));
+    }
+    if s.contains('\u{0}') {
+        return Err(format!("{key} contains control characters"));
+    }
+    Ok(s.to_string())
+}
+
+fn optional_field(v: &Value, key: &str, max: usize) -> String {
+    v.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(|s| s.chars().take(max).collect::<String>())
+        .unwrap_or_default()
+}
+
+fn string_list(v: &Value, key: &str, max_items: usize, max_len: usize) -> Result<Vec<String>, String> {
+    let Some(arr) = v.get(key) else { return Ok(Vec::new()) };
+    let arr = arr.as_array().ok_or_else(|| format!("{key} must be an array"))?;
+    if arr.len() > max_items {
+        return Err(format!("{key} has too many items (max {max_items})"));
+    }
+    let mut out = Vec::new();
+    for item in arr {
+        let s = item.as_str().unwrap_or("").trim();
+        if s.is_empty() {
+            continue;
+        }
+        if s.chars().count() > max_len {
+            return Err(format!("{key} item is too long (max {max_len})"));
+        }
+        out.push(s.to_string());
+    }
+    Ok(out)
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn respond(stream: &mut TcpStream, status: u16, body: &Value) -> io::Result<()> {
+    let payload = body.to_string();
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        payload.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(payload.as_bytes()).await?;
+    stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> CompanyStore {
+        CompanyStore::open_memory().expect("memory store")
+    }
+
+    fn body(v: Value) -> Vec<u8> {
+        v.to_string().into_bytes()
+    }
+
+    #[test]
+    fn hire_creates_employee_with_validated_fields() {
+        let store = store();
+        let emp = hire(
+            &store,
+            &body(json!({
+                "name": "协议逆向工程师",
+                "role": "逆向 · iOS 协议",
+                "purpose": "还原 iOS 请求链路",
+                "persona": "先给结论再给证据",
+                "modelChain": ["openrouter/anthropic/claude-sonnet-4"],
+                "skills": ["协议逆向", "TLS 指纹"],
+            })),
+        )
+        .expect("hire ok");
+        assert_eq!(emp.name, "协议逆向工程师");
+        assert_eq!(emp.model_chain.len(), 1);
+        assert_eq!(emp.skills, vec!["协议逆向".to_string(), "TLS 指纹".to_string()]);
+        let listed = store.list_employees().expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, emp.id);
+    }
+
+    #[test]
+    fn hire_rejects_blank_name_and_bad_model_ref() {
+        let store = store();
+        assert!(hire(&store, &body(json!({ "name": "  ", "role": "r", "purpose": "p" }))).is_err());
+        let err = hire(
+            &store,
+            &body(json!({ "name": "甲", "role": "r", "purpose": "p", "modelChain": ["no-provider-slash"] })),
+        )
+        .unwrap_err();
+        assert!(err.contains("invalid model ref"), "{err}");
+        assert!(store.list_employees().unwrap().is_empty(), "拒绝时不得落库");
+    }
+
+    #[test]
+    fn hire_rejects_oversized_payload_fields() {
+        let store = store();
+        let long = "甲".repeat(41);
+        assert!(hire(&store, &body(json!({ "name": long, "role": "r", "purpose": "p" }))).is_err());
+        let many: Vec<String> = (0..9).map(|i| format!("s{i}")).collect();
+        assert!(hire(&store, &body(json!({ "name": "甲", "role": "r", "purpose": "p", "skills": many }))).is_err());
+    }
+
+    #[test]
+    fn token_compare_is_exact() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+}

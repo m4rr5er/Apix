@@ -40,6 +40,21 @@ PiDeck 是 Electron 桌面应用，在多个项目目录间管理和运行 pi RP
 - **智能体一次性调用（划词工具 / 智能体）复用同一侧车协议，但必须独立实例**：装配层为 `src/main/agents/AgentInvokeService.ts` 注入**另一个** `EnhancePromptService` 实例（logger 命名空间 `agent-invoke`，退出清理登记名 `agent-invoke`），因为该服务的单飞语义是「新 run 打断旧 run」——共用实例会让划词翻译打断输入框增强。入口 `agent-profiles:invoke` / `agent-profiles:invoke-cancel` / `agent-profiles:invoke-event`（`src/main/ipc/agentInvokeIpc.ts`）。边界：`systemPrompt` 只能由主进程按 `agentId` 从 `AgentProfileStore`（`<userData>/agent-profiles.json`）解析，**渲染层不得直接传 systemPrompt**（只传短 instruction、目标语言与 provider/modelId）；一次性、无工具、不碰会话文件；事件按 runId 配对，`started|delta|done|aborted|error` 终态恰好一次。禁止把该通道做成任意 systemPrompt 直通。智能体本身是 PiDeck 层预设：会话与智能体的绑定存 `AgentMarketSettings.sessionAgentBindings`（只能经 `agent-profiles:bind-session` 改），发送时由 `sessionIpc` 调 `composeAgentInstruction` 把角色设定拼进 `SendPromptInput.agentMessage`（Pi 拒绝该通道，退化为可见前缀），PiDeck 不替 pi 写系统提示。**系统级划词**（`src/main/selection/`）目前隐藏且默认关闭：`SYSTEM_SELECTION_TOOL_ENABLED=false`、默认设置 `systemSelectionEnabled=false`，设置页与快捷键页不展示，复制监听/原生捕获/快捷键全部不启动；恢复后才按“Windows UIAutomation 选区优先、模拟复制兜底”启用。
 - **输入预测（回合结束后的下一句建议）复用同一 sidecar，但必须是第三个独立实例**（logger / 退出清理名 `prompt-suggestion`）：三个消费者共享「新 run 打断旧 run」的单飞语义，共用实例会让预测打断增强或划词。入口 `suggest:run` / `suggest:cancel` / `suggest:event`（`src/main/ipc/promptSuggestionIpc.ts`）；`systemPrompt` / `userText` 由主进程常量（`src/main/pi/enhance/promptSuggestion.ts`）注入，**渲染层禁传**，并带 `purpose: "suggest"` 让宿主不再追加「只改写最后一条草稿」约束。触发与展示全在渲染层（`usePromptSuggestion`）：只在回合 `isTurnActive` 落回 false、草稿为空、开关开且目标模型可解析时发起，上下文用 `collectPromptEnhanceContext` 有界快照；ghost 文案是绝对定位的视觉层，**不得写进 ProseMirror 文档**（不参与撤销/发送判定），Tab / → 采纳时整体回填草稿，Esc 忽略，失败静默（后台功能不弹 toast）。开关 `settings.promptSuggestionEnabled`（缺省开，只有字面 false 能关）。
 
+**例外七：HR 招聘写工具（`apix-hr.ts` + 本地端点，只允许「建一名数字员工」）**
+
+- 扩展 `v2/pi-host/extensions/hr/apix-hr.ts` 自包含，只注册一个工具 `hire_employee`；
+  **只注入给 HR 会话**（`host.mjs` 里 `cmd.hrTool === true` 才追加该路径），普通会话拿不到。
+- 端点 `v2/src-tauri/src/core/company/hr_endpoint.rs`：只绑 `127.0.0.1`、端口由系统分配、
+  每次启动随机 token、**只承载一条 `POST /hire` 路由**；逐字段校验（姓名/岗位/职责长度、
+  模型引用必须 `provider/model`、技能条数上限）后写 `company.db`，任何不合规 → 400 且不落库。
+  配置写 `<userData>/company/hr-endpoint.json`，host 子进程经 `APIX_HR_CONFIG` 指向它。
+- fail-safe：端点起不来 → 扩展不注册工具（HR 会话照常能聊，只是没有招聘能力）；
+  token 不符 → 401；扩展抛错只影响这一次招聘，不影响会话。
+- 禁止扩展成通用宿主控制通道：不接受任意 `systemPrompt` 直通（`persona` 只是岗位卡里的
+  受限字段）、不开放文件 / shell / 任意 HTTP / 会话与模型控制。新增写工具必须逐条列进本节。
+- HR 会话固定 id `apix-hr`、cwd `<userData>/company/hr`，在会话扫描里按内部会话过滤（不进侧栏）。
+- 测试：`cargo test --lib company::hr_endpoint`（落库 / 拒绝空名与非法模型引用 / 拒绝超长字段 / token 精确比较）。
+
 **例外五：运行时控制扩展（`pi-deck-runtime.ts`，只允许 `/reload`）**
 
 - RPC 模式不执行 pi 的 builtin `/reload`，也没有原生 reload RPC；pi 只把 `ctx.reload()` 暴露给扩展命令。内部扩展 `resources/extensions/pi-deck-runtime.ts` 只注册一个 `reload` 命令：`ctx.isIdle()` 时调用 `ctx.reload()`，不注册工具、不提供其他宿主控制。
@@ -266,6 +281,24 @@ src/
 5. 不 kill 不认识的进程、不占他人 dev 端口、不清理 `.git/` 下不认识的文件（可能是别人的 checkpoint）；自己的工作文件不放 `.git/`。
 6. 提交前 `git diff --cached --stat` 自查只含本任务文件，混入立即按路径精确 unstage。
 7. 任务收尾时工作树应只剩他人改动——自己的全部已提交；带着未提交改动离开视为事故。
+
+### 进程卫生（硬性）
+
+> 背景：2026-12 一轮构建/部署收尾后，机器上残留 6–7 个 `conhost.exe` 空转，用户任务管理器里
+> 看到 CPU 快被吃满。根因三条：①`nohup powershell … &` 起的后台构建没人收尾；②为了"每 55 秒看一次
+> 构建日志"反复新建一次性 `powershell -Command`（每次新建都带一个 conhost）；③构建工具
+> （cargo/rustc/makensis）子进程各自带控制台。父进程退出后 conhost 会继续留着。
+
+1. **后台长任务必须可收尾**：用 `Start-Process -WindowStyle Hidden` 或 `powershell -WindowStyle Hidden -File …`，
+   记下 PID，结束时结束**自己的进程树**（`Stop-Process -Id <pid>` / `taskkill /T /F /PID`）。
+2. **轮询不要新建进程**：等待与检查放进同一个进程（`Start-Sleep` + 读日志），
+   禁止"每轮一个新 `powershell -Command`"——每建一个就多一个 conhost。
+3. **每次长流程收尾跑孤儿检查**：
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/killOrphanConsoles.ps1`，
+   并在回复里报告清掉几个。脚本只杀「父进程已退出」的 conhost，活父进程（mysqld / vmos /
+   Apix 的 pi-host / 用户终端）一个都不动。
+4. **含中文的 `.ps1` 必须存成 UTF-8 with BOM**：Windows PowerShell 5.1 按 ANSI 读无 BOM 文件，
+   中文字符串会让解析器直接报语法错误。
 
 ### 长期重构纪律
 

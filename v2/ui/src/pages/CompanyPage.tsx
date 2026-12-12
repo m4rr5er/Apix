@@ -1,1093 +1,623 @@
-// CompanyPage — 数字员工：名册 / 检查器（常驻）/ 招纳 / 头像编辑。
-// 视觉基准 apix_company_demo.html；数据全部来自 company:* IPC。
-import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useState, useEffect } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { MIcon } from "../components/MIcon";
-import { ct } from "../companyCopy";
-import { toastAtom, currentRoomIdAtom, pageAtom } from "../atoms";
+import { companyApi, companyRevisionAtom, relativeTime, randomAvatar, type Employee, type Room } from "../company";
 import {
-	AgentAvatar,
-	Employee,
-	AVATAR_BG,
-	AVATAR_STYLES,
-	buildAvatarUri,
-	avatarUriCached,
-	companyApi,
-	companyRevisionAtom,
-	loadStyleProps,
-	propLabel,
-	propValueLabel,
-	randomAvatar,
-	statusDotClass,
-	type Room,
-	type StyleProp,
-	type Turn,
-} from "../company";
+	companyActionAtom,
+	companyAsksAtom,
+	currentRoomIdAtom,
+	pageAtom,
+	roomDraftsAtom,
+	selectedEmployeeAtom,
+	toastAtom,
+	pendingMemoriesAtom,
+} from "../atoms";
+import { ct } from "../companyCopy";
+import { MIcon } from "../components/MIcon";
+import { Avatar, AvatarSheet } from "./EmployeeAvatar";
+import { StaffMemory, Runs } from "./StaffActivity";
+import { StaffInbox } from "./StaffInbox";
+import { B, Search, Sheet, Details, ChainConfig, SkillConfig, ModelRows, type Close } from "./StaffControls";
 
-const STATUS_TEXT: Record<Employee["status"], string> = {
-	idle: "空闲",
-	working: "工作中",
-	ask: "待你确认",
-	paused: "已暂停",
-};
-
-/** 头像：缓存命中就同步出图，否则先渲染首字母再异步补。 */
-export function Avatar({
-	avatar,
-	name,
-	size = "s32",
-	hue,
-}: {
-	avatar: AgentAvatar | null;
-	name?: string;
-	size?: string;
-	hue?: string;
-}) {
-	const key = avatar ? `${avatar.style}|${avatar.seed}|${JSON.stringify(avatar.options ?? {})}` : "";
-	const [uri, setUri] = useState<string | null>(() => avatarUriCached(avatar));
-	useEffect(() => {
-		let live = true;
-		const cached = avatarUriCached(avatar);
-		if (cached) {
-			setUri(cached);
-			return;
-		}
-		setUri(null);
-		if (!avatar) return;
-		void buildAvatarUri(avatar).then((u) => {
-			if (live) setUri(u);
-		});
-		return () => {
-			live = false;
-		};
-		// key 覆盖 style/seed/options 的全部变化
-	}, [key, avatar]);
+const HR = "builtin-hr";
+const statuses = { idle: "空闲", working: "工作中", ask: "待确认", paused: "已暂停" };
+const sorts = ["默认排序", "最近活跃", "姓名排序", "记忆数量"];
+const tabs = ["概览", "全局记忆", "任务"];
+type Panel = "actions" | "details" | "edit" | "chain" | "avatar" | "skills" | "delete" | "join" | "group" | "dm" | "archive";
+type Open = (kind: Panel, p?: Employee) => void;
+type Enter = (room: Room) => void;
+function Face({ p, size = "s36" }: { p: Employee; size?: string }) {
+	return <Avatar avatar={p.avatar} name={p.name} size={size} />;
+}
+function Status({ p }: { p: Employee }) {
+	return <span className={"status " + p.status}>{ct(statuses[p.status])}</span>;
+}
+function Tags({ p, compact = false }: { p: Employee; compact?: boolean }) {
 	return (
-		<span className={`co-av ${size}`} style={{ "--hue": hue ?? "#8e8e93" } as CSSProperties}>
-			{uri ? <img src={uri} alt="" draggable={false} /> : (name ?? "?").slice(0, 1)}
-		</span>
+		<div className={"tags " + (compact ? "sk" : "wrap")} title={p.skills.join(" · ")}>
+			{p.skills.slice(0, compact ? 2 : undefined).map((s, i) => (
+				<span key={s + i}>{s}</span>
+			))}
+			{compact && p.skills.length > 2 && <small>+{p.skills.length - 2}</small>}
+			{!p.skills.length && <small>{compact ? "—" : ct("暂无技能")}</small>}
+		</div>
 	);
 }
 
-type Tab = "overview" | "memory" | "runs";
-
-type MemoryState = {
-	facts: string[];
-	topics: string[];
-	archived: number;
-	pending: { id: string; text: string }[];
-};
-
+/** Bind every editor to a stable employee id, independent of sorting and live status changes. */
 export function CompanyPage() {
-	const setToast = useSetAtom(toastAtom);
-	const revision = useAtomValue(companyRevisionAtom);
-	const [page, setPage] = useAtom(pageAtom);
-	const [, setRoomId] = useAtom(currentRoomIdAtom);
-
-	const [employees, setEmployees] = useState<Employee[]>([]);
-	const [memCounts, setMemCounts] = useState<Record<string, number>>({});
-	const [newGroup, setNewGroup] = useState<{ picked: string[] } | null>(null);
-	/** 正在「拉进群聊」的员工（弹层列出可加入的群） */
-	const [addToRoom, setAddToRoom] = useState<{ employeeId: string; rooms: Room[] } | null>(null);
-	const [query, setQuery] = useState("");
-	/** 非空 = 正在编辑已有员工（表单复用招纳单） */
-	const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
-	const [selected, setSelected] = useState<string | null>(null);
-	const [inspectorTab, setInspectorTab] = useState<Tab>("overview");
-	const [tab, setTab] = useState<"roster" | "recruit">("roster");
-	const [memory, setMemory] = useState<MemoryState | null>(null);
-	const [memDraft, setMemDraft] = useState("");
-	const [editing, setEditing] = useState<{ employeeId: string | null } | null>(null);
-
-	// 招纳单
-	const [draft, setDraft] = useState({
-		name: "",
-		role: "",
-		purpose: "",
-		models: "",
-		avatar: randomAvatar() as AgentAvatar,
-	});
-
-	const load = useCallback(async () => {
-		try {
-			const list = await companyApi.listEmployees();
-			setEmployees(list);
-			setSelected((cur) => cur ?? list[0]?.id ?? null);
-			// 一次 IPC 拿全部计数（原先每位员工一次 memory()：7 人 = 7 个 IPC + 7 次读盘，每次事件都重来）
-			const counts = await companyApi.memoryCounts().catch(() => ({}) as Record<string, number>);
-			setMemCounts(counts);
-		} catch (err) {
-			setToast(`读取员工失败：${String(err)}`);
-		}
-	}, [setToast]);
-
+	const [page, setPage] = useAtom(pageAtom),
+		[action, setAction] = useAtom(companyActionAtom),
+		setRoom = useSetAtom(currentRoomIdAtom),
+		toast = useSetAtom(toastAtom);
+	const revision = useAtomValue(companyRevisionAtom),
+		asks = useAtomValue(companyAsksAtom),
+		pending = useAtomValue(pendingMemoriesAtom);
+	const [people, setPeople] = useState<Employee[]>([]),
+		[rooms, setRooms] = useState<Room[]>([]),
+		[counts, setCounts] = useState<Record<string, number>>({});
+	const [panel, setPanel] = useState<{ kind: Panel; id?: string } | null>(null),
+		[error, fail] = useState(""),
+		[loaded, ready] = useState(false),
+		[refresh, bump] = useState(0);
+	const close = () => {
+		setPanel(null);
+		bump((v) => v + 1);
+	};
+	const show: Open = (kind, p) => setPanel({ kind, id: p?.id });
 	useEffect(() => {
-		void load();
-	}, [load, revision]);
-
-	const current = useMemo(() => employees.find((e) => e.id === selected) ?? null, [employees, selected]);
-
-	useEffect(() => {
-		if (!current) {
-			setMemory(null);
-			return;
+		if (action) {
+			setPanel({ kind: action });
+			setAction(null);
 		}
+	}, [action, setAction]);
+	useEffect(() => {
 		let live = true;
-		void companyApi
-			.memory(current.id)
-			.then((m) => {
-				if (live) setMemory({ facts: m.facts, topics: m.topics, archived: m.archived, pending: m.pending });
+		void Promise.all([companyApi.listEmployees(), companyApi.listRooms(true), page === "company" ? companyApi.memoryCounts() : {}])
+			.then(([emps, rs, cs]) => {
+				if (live) {
+					setPeople(emps.map((p) => ({ ...p, skills: [...new Set(p.skills)], model_chain: [...new Set(p.model_chain)] })));
+					setRooms(rs);
+					setCounts(cs);
+					fail("");
+					ready(true);
+				}
 			})
-			.catch(() => live && setMemory(null));
+			.catch((e) => {
+				if (live) fail(String(e));
+			});
 		return () => {
 			live = false;
 		};
-	}, [current?.id, revision]);
-
-	const working = employees.filter((e) => e.status === "working").length;
-	const asks = employees.filter((e) => e.status === "ask").length;
-
-	const openDm = async (employeeId: string) => {
-		try {
-			const rooms = await companyApi.listRooms();
-			const existing = rooms.find((r) => r.kind === "dm" && r.employee_ids[0] === employeeId);
-			const room = existing ?? (await companyApi.createRoom({ kind: "dm", title: employees.find((e) => e.id === employeeId)?.name ?? "私聊", employeeIds: [employeeId] }));
-			setRoomId(room.id);
-			setPage("room");
-		} catch (err) {
-			setToast(`打开私聊失败：${String(err)}`);
-		}
+	}, [revision, page, refresh]);
+	const enter: Enter = (r) => {
+		setRoom(r.id);
+		setPage("room");
 	};
-
-	const hire = async () => {
-		if (!draft.name.trim()) {
-			setToast(ct("先给他起个名字"));
-			return;
-		}
-		const editingId = editingEmployee?.id;
+	const active = rooms.filter((r) => !r.archived);
+	const target = people.find((x) => x.id === panel?.id);
+	async function dm(p: Employee) {
 		try {
-			const saved = await companyApi.upsertEmployee({
-				...(editingId ? { id: editingId } : {}),
-				name: draft.name.trim(),
-				role: draft.role.trim() || "新员工",
-				purpose: draft.purpose.trim(),
-				model_chain: draft.models.split(",").map((s) => s.trim()).filter(Boolean),
-				avatar: draft.avatar,
-				status: editingEmployee?.status ?? "idle",
-				task: editingEmployee?.task ?? "",
-				system_prompt: editingEmployee?.system_prompt ?? "",
-				skills: editingEmployee?.skills ?? [],
-				builtin: editingEmployee?.builtin ?? false,
-			});
-			setDraft({ name: "", role: "", purpose: "", models: "", avatar: randomAvatar() });
-			setEditingEmployee(null);
-			setSelected(saved.id);
-			setTab("roster");
-			setToast(editingId ? `${saved.name} 已更新` : `${saved.name} 已入职`);
-			void load();
-		} catch (err) {
-			setToast(editingId ? `保存失败：${String(err)}` : `招纳失败：${String(err)}`);
+			const existing = rooms.find((r) => r.kind === "dm" && r.employee_ids[0] === p.id);
+			if (existing?.archived) await companyApi.archiveRoom(existing.id, false);
+			enter(existing ?? (await companyApi.createRoom({ kind: "dm", title: p.name, employeeIds: [p.id] })));
+		} catch (e) {
+			toast(String(e));
 		}
-	};
-
-	const addMemory = async () => {
-		if (!current || !memDraft.trim()) return;
-		try {
-			const snap = await companyApi.memoryWrite(current.id, memDraft.trim());
-			setMemory({ facts: snap.facts, topics: snap.topics, archived: snap.archived, pending: snap.pending });
-			setMemDraft("");
-		} catch (err) {
-			setToast(`写入记忆失败：${String(err)}`);
-		}
-	};
-
-	const removeMemory = async (index: number) => {
-		if (!current) return;
-		try {
-			const snap = await companyApi.memoryDelete(current.id, index);
-			setMemory({ facts: snap.facts, topics: snap.topics, archived: snap.archived, pending: snap.pending });
-		} catch (err) {
-			setToast(`删除失败：${String(err)}`);
-		}
-	};
-
+	}
+	const awaiting = new Set(pending.map((m) => m.employee_id));
+	for (const a of asks) {
+		const r = rooms.find((r) => a.sessionId.startsWith(`company-${r.id}-`));
+		if (r) awaiting.add(a.sessionId.slice(r.id.length + 9));
+	}
+	const list = people.map((p) => (awaiting.has(p.id) ? { ...p, status: "ask" as const } : p));
 	return (
-		<div className="co-root">
-			<div className="co-head">
-				<div className="co-head-main">
-					<div className="co-title">{ct("数字员工")}</div>
-					<div className="co-sub">
-						你是这家公司的老板 —— {employees.length} 名员工在岗，{working} 名正在工作，{asks} 项等你确认
-					</div>
-				</div>
-				<div className="co-actions">
-					<label className="co-search">
-						<MIcon name="search" size={13} />
-						<input placeholder={ct("搜索员工")} value={query} onChange={(e) => setQuery(e.target.value)} />
-					</label>
-					<button className="co-btn" onClick={() => setNewGroup({ picked: employees.slice(0, 2).map((e) => e.id) })}>
-						<MIcon name="group" size={13} />
-						发起群聊
-					</button>
-					<button className="co-btn is-primary" onClick={() => setTab("recruit")}>
-						<MIcon name="person_add" size={13} />
-						招纳新员工
-					</button>
-				</div>
-			</div>
-
-			<div className="co-tabs">
-				<div className="co-seg" style={{ width: 344 }}>
-					<span
-						className="co-seg-thumb"
-						style={{ transform: `translateX(${tab === "roster" ? "0%" : "100%"})` }}
-					/>
-					<button className={tab === "roster" ? "on" : ""} onClick={() => setTab("roster")}>
-						已招纳的员工 {employees.length}
-					</button>
-					<button className={tab === "recruit" ? "on" : ""} onClick={() => setTab("recruit")}>
-						招纳新员工
-					</button>
-				</div>
-			</div>
-
-			<div className="co-body">
-				<div className="co-pane">
-					<div className="co-pad">
-						{tab === "roster" ? (
-							<>
-								<div className="co-stats">
-									<div className="co-stat">
-										<div className="co-stat-k">{ct("在岗员工")}</div>
-										<div className="co-stat-v">
-											{employees.length}
-											<small>{ct("名")}</small>
-										</div>
-									</div>
-									<div className="co-stat">
-										<div className="co-stat-k">
-											<span className="co-dot is-work" />
-											正在工作
-										</div>
-										<div className="co-stat-v">
-											{working}
-											<small>{ct("名")}</small>
-										</div>
-									</div>
-									<div className="co-stat">
-										<div className="co-stat-k">
-											<span className="co-dot is-ask" />
-											待你确认
-										</div>
-										<div className="co-stat-v" style={asks > 0 ? { color: "var(--warn)" } : undefined}>
-											{asks}
-											<small style={asks > 0 ? { color: "var(--warn)", opacity: 0.7 } : undefined}>{ct("项")}</small>
-										</div>
-									</div>
-									<div className="co-stat">
-										<div className="co-stat-k">{ct("进行中的群聊")}</div>
-										<div className="co-stat-v">
-											<RoomCount />
-											<small>{ct("个")}</small>
-										</div>
-									</div>
-								</div>
-
-								<div className="co-roster">
-									{employees.length === 0 && (
-										<div className="co-empty">
-											<div className="t">{ct("还没有员工")}</div>
-											<div className="s">{ct("从「招纳新员工」开始 —— 选个岗位模板，或自己写职责。")}</div>
-										</div>
-									)}
-									{employees
-										.filter((e) => {
-											const q = query.trim().toLowerCase();
-											return !q || e.name.toLowerCase().includes(q) || e.role.toLowerCase().includes(q);
-										})
-										.map((e) => (
-										<div
-											key={e.id}
-											className={`co-emp${selected === e.id ? " on" : ""}`}
-											role="button"
-											tabIndex={0}
-											onClick={() => {
-												setSelected(e.id);
-												setInspectorTab("overview");
-											}}
-											onKeyDown={(ev) => {
-												if (ev.key === "Enter") setSelected(e.id);
-											}}
-										>
-											<Avatar avatar={e.avatar} name={e.name} size="s32" />
-											<span className="co-emp-main">
-												<span className="co-emp-name">{e.name}</span>
-												<span className="co-emp-sub">{e.role}</span>
-											</span>
-											<span className="co-emp-right">
-												<span className="co-chain">
-													{e.model_chain.slice(0, 2).map((m, i) => (
-														<span key={m + i} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-															{i > 0 && <span className="ar">→</span>}
-															<span className="m">{m}</span>
-														</span>
-													))}
-												</span>
-												<span className="co-mem">
-													<b>{memCounts[e.id] ?? 0}</b> 条记忆
-												</span>
-												<span className={`co-status ${e.status === "ask" ? "is-ask" : ""}`}>
-													<span className={`co-dot ${statusDotClass(e.status)}`} />
-													{STATUS_TEXT[e.status]}
-												</span>
-												<span className="co-row-actions">
-													<button
-														className="co-btn is-ghost is-sm"
-														title={ct("私聊")}
-														onClick={(ev) => {
-															ev.stopPropagation();
-															void openDm(e.id);
-														}}
-													>
-														<MIcon name="forum" size={12} />
-													</button>
-													<button
-														className="co-btn is-ghost is-sm"
-														title={ct("拉进群聊")}
-														onClick={async (ev) => {
-															ev.stopPropagation();
-															try {
-																const rooms = (await companyApi.listRooms()).filter(
-																	(r) => r.kind === "group" && !r.employee_ids.includes(e.id),
-																);
-																if (!rooms.length) {
-																	setToast(ct("没有可加入的群聊 —— 先发起一个群聊"));
-																	return;
-																}
-																setAddToRoom({ employeeId: e.id, rooms });
-															} catch (err) {
-																setToast(`读取群聊失败：${String(err)}`);
-															}
-														}}
-													>
-														<MIcon name="group" size={12} />
-													</button>
-													<button
-														className="co-btn is-ghost is-sm"
-														title={ct("编辑员工")}
-														onClick={(ev) => {
-															ev.stopPropagation();
-															setEditingEmployee(e);
-															setDraft({
-																name: e.name,
-																role: e.role,
-																purpose: e.purpose,
-																models: e.model_chain.join(","),
-																avatar: e.avatar ?? randomAvatar(),
-															});
-															setTab("recruit");
-														}}
-													>
-														<MIcon name="edit" size={12} />
-													</button>
-													<button
-														className="co-btn is-ghost is-sm"
-														title={ct("移除员工")}
-														onClick={async (ev) => {
-															ev.stopPropagation();
-															if (!window.confirm(`把「${e.name}」从公司移除？记忆文件会保留在磁盘上。`)) return;
-															try {
-																await companyApi.deleteEmployee(e.id);
-																setSelected(null);
-																setToast(`${e.name} 已移除`);
-																void load();
-															} catch (err) {
-																setToast(`移除失败：${String(err)}`);
-															}
-														}}
-													>
-														<MIcon name="delete" size={12} />
-													</button>
-												</span>
-											</span>
-										</div>
-									))}
-								</div>
-							</>
-						) : (
-							<div className="co-recruit">
-								<div>
-									<div className="co-sub-head" style={{ marginTop: 0 }}>
-										岗位模板
-									</div>
-									<div className="co-tgrid">
-										{TEMPLATES.map((t) => (
-											<button
-												key={t.name}
-												className={`co-tcard${draft.role === t.role ? " on" : ""}`}
-												onClick={() =>
-													setDraft((d) => ({ ...d, role: t.role, purpose: t.purpose, models: t.models }))
-												}
-											>
-												<div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-													<span className="co-appicon" style={{ "--hue": t.hue } as CSSProperties}>
-														<MIcon name={t.icon} size={19} />
-													</span>
-													<span className="co-tcard-name">{t.name}</span>
-												</div>
-												<div className="co-tcard-desc">{t.purpose}</div>
-												<div className="co-tcard-meta">
-													<span className="co-chain" style={{ width: "auto" }}>
-														<span className="m">{t.models}</span>
-													</span>
-												</div>
-											</button>
-										))}
-									</div>
-								</div>
-
-								<div className="co-form">
-									<div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-										<button
-											className="co-av-btn"
-											title={ct("编辑头像")}
-											onClick={() => setEditing({ employeeId: null })}
-										>
-											<Avatar avatar={draft.avatar} name={draft.name || "新"} size="s56" />
-											<span className="co-av-pen">
-												<MIcon name="edit" size={11} />
-											</span>
-										</button>
-										<div style={{ flex: 1, minWidth: 0 }}>
-											<div style={{ fontSize: 12.5, fontWeight: 600 }}>{ct("头像")}</div>
-											<div className="co-hint" style={{ marginTop: 2 }}>
-												入职时随机生成，之后随时可改
-											</div>
-											<div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-												<button
-													className="co-btn is-sm"
-													onClick={() => setDraft((d) => ({ ...d, avatar: randomAvatar() }))}
-												>
-													换一个
-												</button>
-												<button className="co-btn is-sm" onClick={() => setEditing({ employeeId: null })}>
-													自定义
-												</button>
-											</div>
-										</div>
-									</div>
-									<div style={{ height: 1, background: "var(--line-subtle)" }} />
-									{editingEmployee && (
-										<div className="co-hint" style={{ color: "var(--info)" }}>
-											正在编辑「{editingEmployee.name}」—— 改完点保存
-										</div>
-									)}
-									<div className="co-field">
-										<label>{ct("姓名")}</label>
-										<input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder={ct("例如：日志分析师")} />
-									</div>
-									<div className="co-field">
-										<label>{ct("岗位")}</label>
-										<input value={draft.role} onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))} placeholder={ct("例如：逆向 · 日志分析")} />
-									</div>
-									<div className="co-field">
-										<label>{ct("职责")}</label>
-										<textarea value={draft.purpose} onChange={(e) => setDraft((d) => ({ ...d, purpose: e.target.value }))} />
-									</div>
-									<div className="co-field">
-										<label>{ct("模型链")}</label>
-										<input
-											value={draft.models}
-											placeholder={ct("留空 = 用默认模型，可填 provider/model")}
-											onChange={(e) => setDraft((d) => ({ ...d, models: e.target.value }))}
-										/>
-										<div className="co-hint">{ct("主模型失败时自动降级到下一个；留空表示跟随 pi 的默认模型")}</div>
-									</div>
-									<button className="co-btn is-primary" style={{ height: 30 }} onClick={() => void hire()}>
-										<MIcon name={editingEmployee ? "check" : "person_add"} size={13} />
-										{editingEmployee ? "保存修改" : "招纳入职"}
-									</button>
-									{editingEmployee && (
-										<button
-											className="co-btn is-ghost"
-											style={{ height: 28 }}
-											onClick={() => {
-												setEditingEmployee(null);
-												setDraft({ name: "", role: "", purpose: "", models: "", avatar: randomAvatar() });
-												setTab("roster");
-											}}
-										>
-											取消编辑
-										</button>
-									)}
-								</div>
-							</div>
-						)}
-					</div>
-				</div>
-
-				{tab === "roster" && current && (
-					<aside className="co-inspector">
-						<div className="co-insp-head">
-							<button className="co-av-btn" title={ct("编辑头像")} onClick={() => setEditing({ employeeId: current.id })}>
-								<Avatar avatar={current.avatar} name={current.name} size="s72" />
-								<span className="co-av-pen">
-									<MIcon name="edit" size={11} />
-								</span>
-							</button>
-							<div className="co-insp-name">{current.name}</div>
-							<div className="co-insp-role">{current.role}</div>
-							<div className="co-insp-actions">
-								<button className="co-btn is-primary" onClick={() => void openDm(current.id)}>
-									<MIcon name="forum" size={13} />
-									{ct("私聊")}
-								</button>
-								<button
-									className="co-btn"
-									onClick={async () => {
-										try {
-											const rooms = (await companyApi.listRooms()).filter(
-												(r) => r.kind === "group" && !r.employee_ids.includes(current.id),
-											);
-											if (!rooms.length) {
-												setToast(ct("没有可加入的群聊 —— 先发起一个群聊"));
-												return;
-											}
-											setAddToRoom({ employeeId: current.id, rooms });
-										} catch (err) {
-											setToast(`读取群聊失败：${String(err)}`);
-										}
-									}}
-								>
-									<MIcon name="group" size={13} />
-									{ct("拉进群聊")}
-								</button>
-							</div>
-						</div>
-						<div className="co-insp-tabs">
-							{(
-								[
-									["overview", "概览"],
-									["memory", "全局记忆"],
-									["runs", "任务"],
-								] as Array<[Tab, string]>
-							).map(([id, label]) => (
-								<button key={id} className={`co-itab${inspectorTab === id ? " on" : ""}`} onClick={() => setInspectorTab(id)}>
-									{label}
-								</button>
-							))}
-							<span className="grow" />
-						</div>
-						<div className="co-insp-body">
-							{inspectorTab === "overview" && (
-								<>
-									<div className="co-kv">
-										<div className="co-kv-k">{ct("状态")}</div>
-										<div className="co-kv-v">
-											<span className={`co-status ${current.status === "ask" ? "is-ask" : ""}`} style={{ width: "auto" }}>
-												<span className={`co-dot ${statusDotClass(current.status)}`} />
-												{STATUS_TEXT[current.status]}
-											</span>
-											{current.task && <span className="co-hint">{current.task}</span>}
-										</div>
-									</div>
-									<div className="co-kv">
-										<div className="co-kv-k">{ct("模型链")}</div>
-										<div className="co-kv-v">
-											<span className="co-chain" style={{ width: "auto", justifyContent: "flex-start" }}>
-												{current.model_chain.map((m, i) => (
-													<span key={m + i} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-														{i > 0 && <span className="ar">→</span>}
-														<span className="m">{m}</span>
-													</span>
-												))}
-											</span>
-										</div>
-									</div>
-									<div className="co-kv">
-										<div className="co-kv-k">{ct("职责")}</div>
-										<div className="co-kv-v" style={{ display: "block", lineHeight: 1.55, color: "var(--fg-70)", fontSize: 12 }}>
-											{current.purpose || "尚未填写"}
-										</div>
-									</div>
-									<div className="co-sub-head">
-										<span className="grow">{ct("全局记忆")}</span>
-										<button className="co-btn is-ghost is-sm" onClick={() => setInspectorTab("memory")}>
-											查看
-										</button>
-									</div>
-									<div className="co-hint">
-										{memory ? `${memory.facts.length} 条事实 · ${memory.topics.length} 个主题 · 归档 ${memory.archived}` : "读取中…"}
-									</div>
-								</>
-							)}
-
-							{inspectorTab === "memory" && (
-								<>
-									{(memory?.facts ?? []).map((f, i) => (
-										<div className="co-fact" key={f + i}>
-											<span style={{ color: "var(--fg-30)" }}>·</span>
-											<span className="txt">{f.replace(/^- /, "")}</span>
-											<button className="co-btn is-ghost is-sm del" title={ct("删除")} onClick={() => void removeMemory(i)}>
-												<MIcon name="close" size={11} />
-											</button>
-										</div>
-									))}
-									{memory && memory.facts.length === 0 && <div className="co-hint">{ct("还没有记忆，边做边学。")}</div>}
-									<div className="co-mem-add">
-										<input
-											value={memDraft}
-											placeholder={ct("让他记住一件事…")}
-											onChange={(e) => setMemDraft(e.target.value)}
-											onKeyDown={(e) => {
-												if (e.key === "Enter") void addMemory();
-											}}
-										/>
-										<button className="co-btn is-sm" onClick={() => void addMemory()}>
-											记下
-										</button>
-									</div>
-									{memory && memory.topics.length > 0 && (
-										<>
-											<div className="co-sub-head">{ct("主题文件")}</div>
-											{memory.topics.map((t) => (
-												<div className="co-fact" key={t}>
-													<span style={{ color: "var(--fg-30)" }}>·</span>
-													<span className="txt" style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}>
-														memory/topics/{t}
-													</span>
-												</div>
-											))}
-										</>
-									)}
-									<div className="co-hint" style={{ marginTop: 14, lineHeight: 1.55 }}>
-										记忆跟着员工走，不跟着会话走 —— 私聊、群聊里学到的都会落在这里。
-									</div>
-								</>
-							)}
-
-							{inspectorTab === "runs" && (
-								<div className="co-hint">{ct("任务视图=该员工的回合记录（群聊/私聊都在这里落账）。")}</div>
-							)}
-						</div>
-					</aside>
-				)}
-			</div>
-
-			{addToRoom && (
-				<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && setAddToRoom(null)}>
-					<div className="co-sheet narrow">
-						<div className="co-sheet-head">
-							<div className="co-sheet-title">{ct("拉进群聊")}</div>
-							<div className="co-sheet-sub">{ct("选一个群，把他加进去。")}</div>
-						</div>
-						<div className="co-sheet-body" style={{ overflowY: "auto", padding: "0 12px 10px" }}>
-							{addToRoom.rooms.map((r) => (
-								<button
-									key={r.id}
-									className="co-pick"
-									onClick={async () => {
-										try {
-											await companyApi.updateRoom(r.id, { employeeIds: [...r.employee_ids, addToRoom.employeeId] });
-											setAddToRoom(null);
-											setToast(ct("已加入群聊"));
-											void load();
-										} catch (err) {
-											setToast(`加入失败：${String(err)}`);
-										}
-									}}
-								>
-									<MIcon name="group" size={16} />
-									<span className="txt">
-										<span className="n">{r.title}</span>
-										<br />
-										<span className="s">
-											{r.employee_ids.length} {ct("位员工")}
-										</span>
-									</span>
-								</button>
-							))}
-						</div>
-						<div className="co-sheet-foot">
-							<button className="co-btn" onClick={() => setAddToRoom(null)}>
-								{ct("取消")}
-							</button>
-						</div>
-					</div>
+		<div className="co-root staff">
+			{error && (
+				<div className="row red">
+					{error}
+					<B i="undo" onClick={() => bump((n) => n + 1)}>
+						{ct("重试")}
+					</B>
 				</div>
 			)}
-
-			{newGroup && (
-				<div className="co-scrim" onClick={(ev) => ev.target === ev.currentTarget && setNewGroup(null)}>
-					<div className="co-sheet narrow">
-						<div className="co-sheet-head">
-							<div className="co-sheet-title">{ct("发起群聊")}</div>
-							<div className="co-sheet-sub">{ct("勾选要拉进来的员工。群里 @ 到谁，谁就用自己的全局记忆作答。")}</div>
-						</div>
-						<div className="co-sheet-body" style={{ overflowY: "auto", padding: "0 12px 10px" }}>
-							{employees.map((e) => {
-								const on = newGroup.picked.includes(e.id);
-								return (
-									<button
-										key={e.id}
-										className="co-pick"
-										onClick={() =>
-											setNewGroup((g) =>
-												g
-													? { picked: on ? g.picked.filter((x) => x !== e.id) : [...g.picked, e.id] }
-													: g,
-											)
-										}
-									>
-										<Avatar avatar={e.avatar} name={e.name} size="s28" />
-										<span className="txt">
-											<span className="n">{e.name}</span>
-											<br />
-											<span className="s">{e.role}</span>
-										</span>
-										<span className={`co-check${on ? " on" : ""}`}>
-											<MIcon name="check" size={11} />
-										</span>
-									</button>
-								);
-							})}
-						</div>
-						<div className="co-sheet-foot">
-							<button className="co-btn" onClick={() => setNewGroup(null)}>
-								取消
-							</button>
-							<button
-								className="co-btn is-primary"
-								disabled={newGroup.picked.length === 0}
-								onClick={async () => {
-									try {
-										const picked = employees.filter((e) => newGroup.picked.includes(e.id));
-										const room = await companyApi.createRoom({
-											kind: "group",
-											title: picked.length <= 2 ? picked.map((p) => p.name).join(" 和 ") : `${picked[0]?.name ?? "新"}的小队`,
-											employeeIds: newGroup.picked,
-										});
-										setNewGroup(null);
-										setRoomId(room.id);
-										setPage("room");
-										setToast(ct("群聊已创建"));
-									} catch (err) {
-										setToast(`创建失败：${String(err)}`);
-									}
+			{page === "approvals" ? (
+				<StaffInbox people={people} rooms={rooms} enter={enter} />
+			) : !loaded ? (
+				<div className="empty">{!error && ct("加载中…")}</div>
+			) : page === "recruit" ? (
+				<Recruit hr={people.find((p) => p.id === HR)} rooms={active} enter={enter} />
+			) : (
+				<Directory people={list} counts={counts} show={show} dm={dm} rooms={active} enter={enter} />
+			)}
+			{loaded && panel && (
+				<StaffPanels key={panel.kind + panel.id} kind={panel.kind} p={target} people={people} rooms={rooms} show={show} close={close} enter={enter} dm={dm} />
+			)}
+		</div>
+	);
+}
+function Directory({
+	people,
+	counts,
+	show,
+	dm,
+	rooms,
+	enter,
+}: {
+	people: Employee[];
+	counts: Record<string, number>;
+	show: Open;
+	dm: (p: Employee) => void;
+	rooms: Room[];
+	enter: Enter;
+}) {
+	const [selected, select] = useAtom(selectedEmployeeAtom),
+		[peek, setPeek] = useState(false),
+		[filter, setFilter] = useState("all"),
+		[q, search] = useState(""),
+		[order, sort] = useState(0),
+		[tab, setTab] = useState(0),
+		setPage = useSetAtom(pageAtom);
+	const list = people.filter(
+		(p) => (filter === "all" || filter === p.status) && [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.trim().toLowerCase()),
+	);
+	list.sort((a, b) =>
+		order === 1
+			? b.updated_at - a.updated_at
+			: order === 2
+				? a.name.localeCompare(b.name, "zh")
+				: order === 3
+					? (counts[b.id] ?? 0) - (counts[a.id] ?? 0)
+					: Number(b.builtin) - Number(a.builtin) || a.created_at - b.created_at,
+	);
+	const p = list.find((x) => x.id === selected) ?? list.find((x) => !x.builtin) ?? list[0];
+	function choose(x: Employee, i = 0) {
+		select(x.id);
+		setTab(i);
+		setPeek(true);
+	}
+	return (
+		<div className="work">
+			<section className="directory">
+				<header className="heading">
+					<h1>{ct("数字员工")}</h1>
+					<div className="row">
+						<B c="outline" i="group" onClick={() => show("group")}>
+							{ct("发起群聊")}
+						</B>
+						<B i="person_add" c="primary" onClick={() => setPage("recruit")}>
+							{ct("招聘员工")}
+						</B>
+					</div>
+				</header>
+				<div className="tools">
+					<div className="filters">
+						{(["all", "working", "ask", "idle", "paused"] as const).map((f) => {
+							const n = people.filter((p) => f === "all" || p.status === f).length;
+							return f === "paused" && !n && filter !== f ? null : (
+								<B
+									key={f}
+									c={filter === f ? "chosen" : ""}
+									onClick={() => {
+										setFilter(f);
+										setTab(0);
+									}}
+								>
+									{ct(f === "all" ? "全部" : statuses[f])}
+									<small>{n}</small>
+								</B>
+							);
+						})}
+					</div>
+					<div className="row">
+						<Search value={q} change={search} />
+						<label className={"sort " + (order ? "chosen" : "")} title={ct(sorts[order])}>
+							<MIcon name="tune" />
+							<select aria-label={ct("排序")} value={order} onChange={(e) => sort(+e.target.value)}>
+								{sorts.map((t, i) => (
+									<option key={t} value={i}>
+										{ct(t)}
+									</option>
+								))}
+							</select>
+						</label>
+					</div>
+				</div>
+				<div className="grid head">
+					<span>{ct("员工 / 岗位")}</span>
+					<span>{ct("状态")}</span>
+					<span className="sk">Skills</span>
+					<span className="mn">{ct("记忆")}</span>
+					<span className="last">{ct("最近活跃")}</span>
+				</div>
+				<div className="scroll grow rows">
+					{list.map((x) => (
+						<div
+							key={x.id}
+							className={"grid emp " + (x === p ? "sel" : "")}
+							tabIndex={0}
+							role="button"
+							onClick={() => choose(x)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" && e.target === e.currentTarget) choose(x);
+							}}
+							onContextMenu={(e) => {
+								e.preventDefault();
+								show("actions", x);
+							}}
+						>
+							<div className="row ident">
+								<Face p={x} />
+								<div className="cut" title={x.name}>
+									<b>{x.name}</b>
+									{x.builtin && <em>{ct("内置")}</em>}
+									<small className="cut">{x.role}</small>
+								</div>
+							</div>
+							<Status p={x} />
+							<Tags compact p={x} />
+							<B
+								c="mn"
+								t={ct("查看记忆")}
+								onClick={(e) => {
+									e.stopPropagation();
+									choose(x, 1);
 								}}
 							>
-								创建群聊（{newGroup.picked.length}）
-							</button>
+								{String(counts[x.id] ?? 0)}
+							</B>
+							<small className="last">{relativeTime(x.updated_at)}</small>
+							<B
+								i="more_vert"
+								t={ct("员工操作")}
+								onClick={(e) => {
+									e.stopPropagation();
+									show("actions", x);
+								}}
+							/>
+						</div>
+					))}
+					{!list.length && (
+						<div className="empty">
+							{ct("没有匹配的员工")}
+							<B
+								c="outline"
+								onClick={() => {
+									search("");
+									setFilter("all");
+								}}
+							>
+								{ct("清空筛选")}
+							</B>
+						</div>
+					)}
+				</div>
+			</section>
+			{p && (
+				<aside className={"profile " + (peek ? "peek" : "")} key={p.id}>
+					<div className="between">
+						<Status p={p} />
+						<div className="row">
+							<B i="more_vert" t={ct("员工操作")} onClick={() => show("actions", p)} />
+							<B c="mobile" i="close" t={ct("关闭")} onClick={() => setPeek(false)} />
 						</div>
 					</div>
-				</div>
-			)}
-
-			{editing && (
-				<AvatarSheet
-					initial={editing.employeeId ? employees.find((e) => e.id === editing.employeeId)?.avatar ?? randomAvatar() : draft.avatar}
-					onCancel={() => setEditing(null)}
-					onSave={async (avatar) => {
-						if (editing.employeeId) {
-							await companyApi.setAvatar(editing.employeeId, avatar);
-							setToast(ct("头像已更新"));
-							void load();
-						} else {
-							setDraft((d) => ({ ...d, avatar }));
-						}
-						setEditing(null);
-					}}
-				/>
+					<div className="center hero">
+						<B c="photo" t={ct("编辑头像")} disabled={p.builtin} onClick={() => show("avatar", p)}>
+							<Face p={p} size="s72" />
+							{!p.builtin && (
+								<i>
+									<MIcon name="edit" size={14} />
+								</i>
+							)}
+						</B>
+						<B c="personName" disabled={p.builtin} onClick={() => show("edit", p)}>
+							{p.name}
+							{!p.builtin && <MIcon name="edit" />}
+						</B>
+						<small>{p.role}</small>
+					</div>
+					<div className="row split">
+						<B c="primary" i="forum" onClick={() => dm(p)}>
+							{ct("私聊")}
+						</B>
+						<B c="surface" i="group" onClick={() => show("join", p)}>
+							{ct("拉进群聊")}
+						</B>
+					</div>
+					<div className="tabs">
+						{tabs.map((t, i) => (
+							<B key={t} c={tab === i ? "chosen" : ""} onClick={() => setTab(i)}>
+								{ct(t)}
+							</B>
+						))}
+					</div>
+					<div className="scroll info" key={tab}>
+						{tab === 0 ? (
+							<>
+								{p.status === "ask" ? (
+									<B c="area doing" i="check_circle" onClick={() => setPage("approvals")}>
+										{ct("待我确认")}
+									</B>
+								) : (
+									p.task && (
+										<B c="area doing" i="work" onClick={() => setTab(2)}>
+											{p.task}
+										</B>
+									)
+								)}
+								<div className="between">
+									<b>{ct("模型链")}</b>
+									<B i="tune" c="link" onClick={() => show("chain", p)}>
+										{ct("配置")}
+									</B>
+								</div>
+								<ModelRows items={p.model_chain} open={() => show("chain", p)} />
+								<div className="between">
+									<b>Skills</b>
+									{!p.builtin && <B i="add" t={ct("配置技能")} onClick={() => show("skills", p)} />}
+								</div>
+								<Tags p={p} />
+								<div className="between">
+									<b>{ct("岗位职责")}</b>
+									<B c="link" onClick={() => show("details", p)}>
+										{ct("员工详情")}
+										<MIcon name="chevron_right" />
+									</B>
+								</div>
+								<p>{p.purpose || "—"}</p>
+								<B c="area" i="psychology" onClick={() => setTab(1)}>
+									{ct("全局记忆")}
+									<small>{counts[p.id] ?? 0}</small>
+									<MIcon name="chevron_right" />
+								</B>
+							</>
+						) : tab === 1 ? (
+							<StaffMemory p={p} />
+						) : (
+							<Runs p={p} rooms={rooms} enter={enter} />
+						)}
+					</div>
+				</aside>
 			)}
 		</div>
 	);
 }
 
-/** 任务 tab：这个员工最近的回合（跨房间）。 */
-function EmployeeRuns({ employeeId }: { employeeId: string }) {
-	const revision = useAtomValue(companyRevisionAtom);
-	const [turns, setTurns] = useState<Turn[]>([]);
-	useEffect(() => {
-		let live = true;
-		void companyApi
-			.listEmployeeTurns(employeeId)
-			.then((list) => live && setTurns(list))
-			.catch(() => live && setTurns([]));
-		return () => {
-			live = false;
-		};
-	}, [employeeId, revision]);
-
-	if (turns.length === 0) return <div className="co-hint">{ct("还没跑过回合")}</div>;
-	const tone = (st: Turn["status"]) =>
-		st === "done" ? "var(--ok)" : st === "failed" ? "var(--err)" : st === "running" ? "var(--info)" : "var(--fg-50)";
+function Recruit({ hr, rooms, enter }: { hr?: Employee; rooms: Room[]; enter: Enter }) {
+	const [q, search] = useState(""),
+		[busy, set] = useState(false),
+		toast = useSetAtom(toastAtom),
+		draft = useSetAtom(roomDraftsAtom);
+	const items = rooms.filter((r) => r.employee_ids.includes(HR) && (r.title + " " + (r.last_preview ?? "")).toLowerCase().includes(q.toLowerCase()));
+	async function start(role = "") {
+		if (busy || !hr) return;
+		set(true);
+		try {
+			const room = await companyApi.createRoom({ kind: "group", title: ct("招聘") + " · " + (role || new Date().toLocaleDateString()), employeeIds: [HR] });
+			if (role) draft((prev) => ({ ...prev, [room.id]: ct("招一名") + role + "，" + ct("负责") }));
+			enter(room);
+		} catch (e) {
+			toast(String(e));
+			set(false);
+		}
+	}
 	return (
-		<>
-			{turns.map((t) => (
-				<div className="co-fact" key={t.id} style={{ alignItems: "center" }}>
-					<span className="co-dot" style={{ background: tone(t.status), boxShadow: "none" }} />
-					<span className="txt" style={{ lineHeight: 1.45 }}>
-						{(t.output || t.error || t.status).slice(0, 60)}
-					</span>
-					<span style={{ fontSize: 11, color: "var(--fg-50)", whiteSpace: "nowrap" }}>
-						{t.tool_count > 0 ? `${t.tool_count} ${ct("个工具")} · ` : ""}
-						{t.duration_ms ? `${Math.round(t.duration_ms / 1000)}s` : t.status}
-					</span>
-				</div>
-			))}
-		</>
-	);
-}
-
-function RoomCount() {
-	const [n, setN] = useState(0);
-	const revision = useAtomValue(companyRevisionAtom);
-	useEffect(() => {
-		void companyApi
-			.listRooms()
-			.then((rooms) => setN(rooms.filter((r) => r.kind === "group").length))
-			.catch(() => setN(0));
-	}, [revision]);
-	return <>{n}</>;
-}
-
-const TEMPLATES = [
-	{ name: "逆向分析师", role: "逆向 · 二进制分析", purpose: "静态还原加载器与协议栈，产出调用链、伪代码与关键常量。", models: "", hue: "#5b9bd5", icon: "data_object" },
-	{ name: "协议工程师", role: "协议 · 加密还原", purpose: "把逆向结论落成可运行的协议实现，负责握手与重放验证。", models: "", hue: "#d99b5c", icon: "terminal" },
-	{ name: "前端工程师", role: "前端 · React", purpose: "控制台与调试面板的界面实现，产出可直接跑的页面。", models: "", hue: "#d97b8a", icon: "build" },
-	{ name: "风控对抗工程师", role: "对抗 · 环境伪装", purpose: "研究检测点，产出环境伪装与一致性方案。", models: "", hue: "#4fb3bf", icon: "shield_locked" },
-	{ name: "采集后端工程师", role: "后端 · 采集管道", purpose: "维护采集管道、调度与落地存储。", models: "", hue: "#c69a72", icon: "insights" },
-	{ name: "代码审计员", role: "审计 · 变更复核", purpose: "按清单审计改动，产出风险等级与修复建议。", models: "", hue: "#a78bc7", icon: "verified_user" },
-];
-
-/** DiceBear playground 式编辑器（31 风格 + 种子 + 背景 + 参数）。 */
-function AvatarSheet({
-	initial,
-	onCancel,
-	onSave,
-}: {
-	initial: AgentAvatar;
-	onCancel: () => void;
-	onSave: (a: AgentAvatar) => Promise<void> | void;
-}) {
-	const [draft, setDraft] = useState<AgentAvatar>(initial);
-	const previewRef = useRef<string | null>(null);
-	const [preview, setPreview] = useState<string | null>(avatarUriCached(initial));
-	const [props, setProps] = useState<StyleProp[]>([]);
-
-	// 换风格就换一套参数（每个 style 的 schema 不同）
-	useEffect(() => {
-		let live = true;
-		void loadStyleProps(draft.style, draft.options ?? {}).then((list) => live && setProps(list));
-		return () => {
-			live = false;
-		};
-	}, [draft.style]);
-
-	const setOpt = (prop: string, value: unknown) =>
-		setDraft((d) => {
-			const next = { ...(d.options ?? {}) };
-			if (value === undefined || value === "") delete next[prop];
-			else next[prop] = value;
-			return { ...d, options: next };
-		});
-
-	useEffect(() => {
-		let live = true;
-		void buildAvatarUri(draft).then((u) => {
-			if (live) {
-				previewRef.current = u;
-				setPreview(u);
-			}
-		});
-		return () => {
-			live = false;
-		};
-	}, [draft]);
-
-	const bg = (draft.options?.backgroundColor as string[] | undefined)?.[0] ?? "transparent";
-
-	return (
-		<div className="co-scrim" onClick={(e) => e.target === e.currentTarget && onCancel()}>
-			<div className="co-sheet">
-				<div className="co-sheet-head">
-					<div className="co-sheet-title">{ct("员工头像")}</div>
-					<div className="co-sheet-sub">{ct("31 种风格 · 随机生成，也可以逐项调")}</div>
-				</div>
-				<div className="co-av-editor">
-					<div className="co-av-styles">
-						<div className="co-av-styles-head">
-							<span>{ct("风格")}</span>
-							<span>{AVATAR_STYLES.length}</span>
-						</div>
-						<div className="co-av-styles-list">
-							{AVATAR_STYLES.map((style) => (
-								<StyleRow
-									key={style}
-									style={style}
-									seed={draft.seed}
-									selected={draft.style === style}
-									onPick={() => setDraft((d) => ({ ...d, style }))}
-								/>
-							))}
-						</div>
+		<section className="hub scroll">
+			<header>
+				<h1>{ct("招聘中心")}</h1>
+				<B i="add" c="primary" disabled={busy || !hr} onClick={() => void start()}>
+					{ct("新建对话")}
+				</B>
+			</header>
+			<div className="recruit">
+				{hr && <Face p={hr} size="s72" />}
+				<div className="grow">
+					<h2>{ct("想招一位什么样的同事？")}</h2>
+					<p>{hr ? ct("与 HR 讨论岗位和职责，确认招聘后查看员工名册。") : ct("HR 暂不可用")}</p>
+					<div className="row wrap">
+						{["用户研究员", "数据工程师", "内容运营"].map((x) => (
+							<B c="surface" key={x} disabled={busy || !hr} onClick={() => void start(ct(x))}>
+								{ct(x)}
+								<MIcon name="chevron_right" />
+							</B>
+						))}
 					</div>
-					<div className="co-av-main">
-						<div className="co-av-preview">
-							<span className="co-av s72">
-								{preview ? <img src={preview} alt="" /> : ""}
-							</span>
-							<div className="co-av-preview-side">
-								<div className="co-seed-row">
-									<input
-										value={draft.seed}
-										spellCheck={false}
-										onChange={(e) => setDraft((d) => ({ ...d, seed: e.target.value || "x" }))}
-									/>
-									<button
-										className="co-btn is-sm"
-										onClick={() =>
-											setDraft((d) => ({ ...d, seed: Math.random().toString(36).slice(2, 8) }))
-										}
-									>
-										换一个
-									</button>
-								</div>
-								<div className="co-hint">{ct("种子决定随机结果 —— 同一颗种子永远是同一张脸")}</div>
-							</div>
-						</div>
-						<div className="co-av-controls">
-							<div className="co-opt" style={{ gridColumn: "1 / -1" }}>
-								<label>{ct("背景色")}</label>
-								<div className="co-swatches">
-									{AVATAR_BG.map((c) => (
-										<button
-											key={c}
-											className={`co-sw${c === "transparent" ? " transparent" : ""}${bg === c ? " on" : ""}`}
-											style={c === "transparent" ? undefined : { background: `#${c}` }}
-											onClick={() =>
-												setDraft((d) => ({ ...d, options: { ...(d.options ?? {}), backgroundColor: [c] } }))
-											}
-										/>
-									))}
-								</div>
-							</div>
-							<div className="co-opt">
-								<label>{ct("圆角")}</label>
-								<input
-									type="range"
-									min={0}
-									max={50}
-									value={Number(draft.options?.radius ?? 50)}
-									onChange={(e) => setDraft((d) => ({ ...d, options: { ...(d.options ?? {}), radius: Number(e.target.value) } }))}
-								/>
-							</div>
-							<div className="co-opt">
-								<label>{ct("缩放")}</label>
-								<input
-									type="range"
-									min={60}
-									max={150}
-									value={Number(draft.options?.scale ?? 100)}
-									onChange={(e) => setDraft((d) => ({ ...d, options: { ...(d.options ?? {}), scale: Number(e.target.value) } }))}
-								/>
-							</div>
-							{props.map((it) => {
-								if (it.kind === "enum") {
-									return (
-										<div className="co-opt" key={it.prop}>
-											<label>{propLabel(it.prop)}</label>
-											<select value={it.cur ?? ""} onChange={(e) => setOpt(it.prop, e.target.value ? [e.target.value] : undefined)}>
-												<option value="">{ct("随机")}</option>
-												{it.values.map((v) => (
-													<option key={v} value={v}>
-														{propValueLabel(v)}
-													</option>
-												))}
-											</select>
-										</div>
-									);
-								}
-								if (it.kind === "color") {
-									return (
-										<div className="co-opt" key={it.prop}>
-											<label>{propLabel(it.prop)}</label>
-											<input
-												type="color"
-												value={`#${it.cur ?? "888888"}`}
-												onChange={(e) => setOpt(it.prop, [e.target.value.replace(/^#/, "")])}
-											/>
-										</div>
-									);
-								}
-								if (it.kind === "range") {
-									return (
-										<div className="co-opt" key={it.prop}>
-											<label>
-												{propLabel(it.prop)} <span style={{ color: "var(--fg-30)" }}>{String((draft.options ?? {})[it.prop] ?? it.cur)}</span>
-											</label>
-											<input
-												type="range"
-												min={it.min}
-												max={it.max}
-												value={Number((draft.options ?? {})[it.prop] ?? it.cur)}
-												onChange={(e) => setOpt(it.prop, Number(e.target.value))}
-											/>
-										</div>
-									);
-								}
-								return (
-									<div className="co-opt" key={it.prop}>
-										<label>{propLabel(it.prop)}</label>
-										<select value={(draft.options ?? {})[it.prop] === true ? "1" : ""} onChange={(e) => setOpt(it.prop, e.target.value === "1" ? true : undefined)}>
-											<option value="">{ct("否")}</option>
-											<option value="1">{ct("是")}</option>
-										</select>
-									</div>
-								);
-							})}
-							<div className="co-credit">
-								头像由 DiceBear 生成 · 各风格授权见 dicebear.com/styles（CC0 / CC BY 4.0）
-							</div>
-						</div>
-					</div>
-				</div>
-				<div className="co-sheet-foot">
-					<button className="co-btn" onClick={onCancel}>
-						取消
-					</button>
-					<button className="co-btn is-primary" onClick={() => void onSave(draft)}>
-						完成
-					</button>
 				</div>
 			</div>
-		</div>
+			<div className="between">
+				<h2>{ct("与 HR 的对话")}</h2>
+				<Search value={q} change={search} placeholder={ct("搜索招聘记录")} />
+			</div>
+			{items.map((r) => (
+				<B key={r.id} c="area hrrow" i="forum" onClick={() => enter(r)}>
+					<div className="grow cut">
+						<b>{r.title}</b>
+						<small className="cut">{r.last_preview || ct("还没有消息")}</small>
+					</div>
+					<small>{relativeTime(r.last_message_at ?? r.created_at)}</small>
+					<MIcon name="chevron_right" />
+				</B>
+			))}
+			{!items.length && <div className="empty">{ct("没有相关会话")}</div>}
+		</section>
 	);
 }
 
-function StyleRow({
-	style,
-	seed,
-	selected,
-	onPick,
+function StaffPanels({
+	kind,
+	p,
+	people,
+	rooms,
+	show,
+	close,
+	enter,
+	dm,
 }: {
-	style: string;
-	seed: string;
-	selected: boolean;
-	onPick: () => void;
+	kind: Panel;
+	p?: Employee;
+	people: Employee[];
+	rooms: Room[];
+	show: Open;
+	close: Close;
+	enter: Enter;
+	dm: (p: Employee) => void;
 }) {
-	const [uri, setUri] = useState<string | null>(null);
-	useEffect(() => {
-		let live = true;
-		void buildAvatarUri({ style, seed, options: {} }).then((u) => live && setUri(u));
-		return () => {
-			live = false;
-		};
-	}, [style, seed]);
-	return (
-		<button className={`co-av-style${selected ? " on" : ""}`} onClick={onPick}>
-			<span className="co-av s24">{uri ? <img src={uri} alt="" /> : ""}</span>
-			<span className="n">{style}</span>
-		</button>
-	);
+	const [q, search] = useState(""),
+		[name, input] = useState(""),
+		[ids, pick] = useState<string[]>(p ? [p.id] : []),
+		toast = useSetAtom(toastAtom),
+		[avatar] = useState(() => p?.avatar ?? randomAvatar());
+	const run = async (fn: () => Promise<void>) => {
+		try {
+			await fn();
+		} catch (e) {
+			toast(String(e));
+		}
+	};
+	if (kind === "archive") {
+		const list = rooms.filter((r) => r.archived);
+		return (
+			<Sheet name={ct("归档会话")} close={close}>
+				{!list.length && ct("暂无归档会话")}
+				{list.map((r) => (
+					<B
+						key={r.id}
+						c="area"
+						onClick={() =>
+							void run(async () => {
+								await companyApi.archiveRoom(r.id, false);
+								enter(r);
+							})
+						}
+					>
+						{r.title}
+						<small>{ct("恢复并打开")}</small>
+					</B>
+				))}
+			</Sheet>
+		);
+	}
+	if (kind === "group" || kind === "dm") {
+		const group = kind === "group";
+		return (
+			<Sheet
+				name={ct(group ? "发起群聊" : "发起私聊")}
+				close={close}
+				off={ids.length < 2}
+				yes={ct("创建群聊") + ` (${ids.length})`}
+				save={
+					group
+						? async () => {
+								enter(
+									await companyApi.createRoom({
+										kind: "group",
+										title:
+											name.trim() ||
+											people
+												.filter((x) => ids.includes(x.id))
+												.map((x) => x.name)
+												.join("、")
+												.slice(0, 40),
+										employeeIds: ids,
+									}),
+								);
+							}
+						: undefined
+				}
+			>
+				{group && <input className="field" placeholder={ct("群聊名称（可选）")} value={name} onChange={(e) => input(e.target.value)} />}
+				<Search value={q} change={search} />
+				{people
+					.filter((x) => [x.name, x.role, ...x.skills].join(" ").includes(q))
+					.map((x) => (
+						<B c="area" key={x.id} onClick={() => (group ? pick(ids.includes(x.id) ? ids.filter((id) => id !== x.id) : [...ids, x.id]) : dm(x))}>
+							<Face p={x} />
+							{x.name}
+							<small>{x.role}</small>
+							{group && <MIcon name={ids.includes(x.id) ? "check_circle" : "radio_button_unchecked"} />}
+						</B>
+					))}
+			</Sheet>
+		);
+	}
+	if (!p)
+		return (
+			<Sheet name={ct("员工")} close={close}>
+				{ct("员工已移除")}
+			</Sheet>
+		);
+	switch (kind) {
+		case "chain":
+			return <ChainConfig p={p} close={close} />;
+		case "avatar":
+			return (
+				<AvatarSheet
+					initial={avatar}
+					onCancel={close}
+					onSave={(a) =>
+						run(async () => {
+							await companyApi.setAvatar(p.id, a);
+							close();
+						})
+					}
+				/>
+			);
+		case "details":
+		case "edit":
+			return <Details p={p} edit={kind === "edit"} close={close} />;
+		case "skills":
+			return <SkillConfig p={p} close={close} />;
+		case "delete":
+			return (
+				<Sheet name={ct("移除员工") + " · " + p.name} close={close} yes={ct("确认移除")} save={() => companyApi.deleteEmployee(p.id)}>
+					<p>{ct("此操作无法撤销，磁盘上的记忆文件会保留。")}</p>
+				</Sheet>
+			);
+		case "join":
+			return (
+				<Sheet name={ct("拉进群聊")} close={close}>
+					{rooms
+						.filter((r) => r.kind === "group" && !r.archived && !(r.employee_ids.length === 1 && r.employee_ids[0] === HR))
+						.map((r) => (
+							<B
+								c="area"
+								i="group"
+								key={r.id}
+								disabled={r.employee_ids.includes(p.id)}
+								onClick={() => void run(async () => enter(await companyApi.updateRoom(r.id, { employeeIds: [...r.employee_ids, p.id] })))}
+							>
+								{r.title}
+								<small>{r.employee_ids.includes(p.id) ? ct("已加入") : r.employee_ids.length}</small>
+							</B>
+						))}
+					<B i="add" c="area" onClick={() => show("group", p)}>
+						{ct("发起群聊")}
+					</B>
+				</Sheet>
+			);
+		case "actions":
+			return (
+				<Sheet name={p.name} close={close}>
+					<B c="area" i="forum" onClick={() => dm(p)}>
+						{ct("私聊")}
+					</B>
+					<B c="area" i="group" onClick={() => show("join", p)}>
+						{ct("拉进群聊")}
+					</B>
+					<B c="area" i="model" onClick={() => show("chain", p)}>
+						{ct("模型链")}
+					</B>
+					{!p.builtin && (
+						<>
+							<B c="area" i="edit" onClick={() => show("edit", p)}>
+								{ct("编辑员工")}
+							</B>
+							<B c="area red" i="delete" onClick={() => show("delete", p)}>
+								{ct("移除员工")}
+							</B>
+						</>
+					)}
+				</Sheet>
+			);
+	}
 }

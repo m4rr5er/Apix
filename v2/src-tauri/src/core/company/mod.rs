@@ -15,6 +15,7 @@
 //! - `service`    运行时编排（队列 → pi 回合 → 消息 → 接力）
 
 pub mod context;
+pub mod hr_endpoint;
 pub mod memory;
 pub mod mentions;
 pub mod recipients;

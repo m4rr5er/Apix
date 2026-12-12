@@ -108,6 +108,8 @@ export type MemorySnapshot = {
 // ---------------- IPC ----------------
 
 export const companyApi = {
+	pendingMemories: () => invoke<PendingMemory[]>("company_pending_memories"),
+	patchProfile: (employeeId: string, patch: Partial<Pick<Employee,"skills"|"name"|"role"|"purpose"|"system_prompt"|"model_chain">>) => invoke<Employee>("company_patch_profile", {employeeId,patch}),
 	listEmployees: () => invoke<Employee[]>("company_list_employees"),
 	upsertEmployee: (employee: Partial<Employee>) => invoke<Employee>("company_upsert_employee", { employee }),
 	deleteEmployee: (employeeId: string) => invoke<void>("company_delete_employee", { employeeId }),
@@ -133,6 +135,7 @@ export const companyApi = {
 	memoryCounts: () => invoke<Record<string, number>>("company_memory_counts"),
 	memory: (employeeId: string) => invoke<MemorySnapshot>("company_memory", { employeeId }),
 	memoryWrite: (employeeId: string, text: string) => invoke<MemorySnapshot>("company_memory_write", { employeeId, text }),
+	archiveFacts: (employeeId:string, change?: [string, boolean])=>invoke<string[]>("company_archive_facts", {employeeId,change:change??null}),
 	memoryDelete: (employeeId: string, index: number) => invoke<MemorySnapshot>("company_memory_delete", { employeeId, index }),
 	memoryAccept: (pendingId: string, accept: boolean) => invoke<void>("company_memory_accept", { pendingId, accept }),
 };

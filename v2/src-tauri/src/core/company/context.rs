@@ -66,6 +66,10 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
     if !i.employee.purpose.trim().is_empty() {
         out.push_str(&format!("你的职责：{}\n", i.employee.purpose.trim()));
     }
+    // Per-turn preferences keep reused rooms current. Pi still owns skill discovery and permissions.
+    if !i.employee.skills.is_empty() {
+        out.push_str(&format!("相关任务优先使用以下已启用的 Skills（若可用）：{}。\n", i.employee.skills.join("、")));
+    }
     if !i.employee.system_prompt.trim().is_empty() {
         out.push_str(i.employee.system_prompt.trim());
         out.push('\n');
@@ -182,7 +186,8 @@ mod tests {
 
     #[test]
     fn includes_identity_memory_digest_and_trigger() {
-        let e = emp();
+        let mut e = emp();
+        e.skills = vec!["design-review".into()];
         let r = room();
         let trigger = Message::new("r1", 11, AuthorKind::Owner, None, "@逆向分析师 看下 0x8f2a");
         let recent = vec![];
@@ -199,6 +204,7 @@ mod tests {
         });
         assert!(ctx.contains("逆向分析师"));
         assert!(ctx.contains("x-sig"));
+        assert!(ctx.contains("design-review"));
         assert!(ctx.contains("早前讨论了握手复现"));
         assert!(ctx.contains("0x8f2a"));
         assert!(ctx.contains("只回复与你职责相关的部分"));

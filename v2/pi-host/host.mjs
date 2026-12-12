@@ -18,6 +18,16 @@ import { DIAGRAM_APPEND } from "./prompts/diagram-append.mjs";
 
 // v1 pi-deck extension fleet, shipped as siblings in pi-host/extensions/.
 // Resolution is host-relative so it survives userData copies.
+/** HR 招聘工具的扩展文件 —— 只注入给 hrTool 的会话，普通会话不加载。 */
+function hrExtensionPaths() {
+  try {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), "extensions", "hr");
+    return readdirSync(dir).filter((f) => f.endsWith(".ts")).map((f) => join(dir, f));
+  } catch {
+    return [];
+  }
+}
+
 function piDeckExtensionPaths() {
   try {
     const dir = join(dirname(fileURLToPath(import.meta.url)), "extensions");
@@ -476,7 +486,11 @@ async function spawnSession(cmd) {
       // v1 behavioral parity fleet: the pi-deck-* extensions v1 injected into every
       // session (todo plans, vision bridge, trash guard, resilience patches…).
       // They are self-contained by design — pi loads the .ts files directly.
-      loaderOptions.additionalExtensionPaths = piDeckExtensionPaths();
+      loaderOptions.additionalExtensionPaths = [
+        ...piDeckExtensionPaths(),
+        // HR 会话额外带「招聘写工具」；其它会话一律没有这个工具
+        ...(cmd.hrTool === true ? hrExtensionPaths() : []),
+      ];
     }
     const loader = new sdk.DefaultResourceLoader(loaderOptions);
     // The loader's resources only resolve during the async reload — the SDK does this

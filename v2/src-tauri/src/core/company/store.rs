@@ -287,6 +287,18 @@ impl CompanyStore {
         Self::init(conn)
     }
 
+    /// 端点/侧车用的独立连接：WAL 已开，再给一把 busy timeout，
+    /// 让「招聘写库」与正在跑的回合错开而不是立刻 database is locked。
+    pub fn open_with_busy(path: &Path) -> Result<Self, String> {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let conn = Connection::open(path).map_err(|e| format!("company.db open: {e}"))?;
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+        Self::init(conn)
+    }
+
     pub fn open_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| format!("company.db memory: {e}"))?;
         Self::init(conn)
@@ -733,9 +745,14 @@ impl CompanyStore {
     }
 
     pub fn list_pending(&self, employee_id: &str) -> Result<Vec<PendingMemory>, String> {
+        self.pending_for(Some(employee_id))
+    }
+
+    /// Inbox only includes current employees. Keep per-employee history intact on removal.
+    pub fn pending_for(&self, employee_id: Option<&str>) -> Result<Vec<PendingMemory>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id,employee_id,text,room_id,turn_id,created_at FROM memory_pending WHERE employee_id=?1 AND status='pending' ORDER BY created_at ASC")
+            .prepare("SELECT id,employee_id,text,room_id,turn_id,created_at FROM memory_pending WHERE status='pending' AND (employee_id=?1 OR (?1 IS NULL AND employee_id IN (SELECT id FROM employees))) ORDER BY created_at ASC")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![employee_id], |r| {
@@ -755,7 +772,7 @@ impl CompanyStore {
     pub fn get_pending(&self, id: &str) -> Result<Option<PendingMemory>, String> {
         self.conn
             .query_row(
-                "SELECT id,employee_id,text,room_id,turn_id,created_at FROM memory_pending WHERE id=?1",
+                "SELECT id,employee_id,text,room_id,turn_id,created_at FROM memory_pending WHERE id=?1 AND status='pending'",
                 params![id],
                 |r| {
                     Ok(PendingMemory {
@@ -939,8 +956,13 @@ mod tests {
         };
         s.insert_pending(&p).unwrap();
         assert_eq!(s.list_pending("e1").unwrap().len(), 1);
+        assert!(s.pending_for(None).unwrap().is_empty());
+        s.upsert_employee(&emp("e1", "Alice")).unwrap();
+        assert_eq!(s.pending_for(None).unwrap().len(), 1);
         s.set_pending_status("p1", "accepted").unwrap();
         assert!(s.list_pending("e1").unwrap().is_empty());
+        assert!(s.pending_for(None).unwrap().is_empty());
+        assert!(s.get_pending("p1").unwrap().is_none());
     }
 
     #[test]

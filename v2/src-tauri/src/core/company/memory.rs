@@ -141,6 +141,47 @@ impl MemoryStore {
         out
     }
 
+    pub fn archive_facts(&self, id: &str) -> Result<Vec<String>, String> {
+        self.read_document(&self.archive_path(id)).map(|s| parse_facts(&s))
+    }
+
+    fn read_document(&self, path: &Path) -> Result<String, String> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => Ok(s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Write destination first. If the second write fails, retrying cannot lose a fact.
+    pub fn move_fact(&self, id: &str, fact: &str, restore: bool) -> Result<(), String> {
+        let core = self.core_path(id);
+        let archive = self.archive_path(id);
+        let (from, to) = if restore { (archive, core) } else { (core, archive) };
+        let src = self.read_document(&from)?;
+        let mut dest = self.read_document(&to)?;
+        let mut found = false;
+        let mut remaining = String::new();
+        for line in src.split_inclusive('\n') {
+            if !found && line.trim().strip_prefix("- ").is_some_and(|s| format!("- {}", s.trim()) == fact) {
+                found = true;
+            } else {
+                remaining.push_str(line);
+            }
+        }
+        if !found { return Err("memory changed, refresh and retry".into()); }
+        let existing = parse_facts(&dest);
+        if !existing.iter().any(|s| s == fact) {
+            if restore && existing.len() >= CORE_CAP { return Err("memory full".into()); }
+            if !restore { dest.push_str(&format!("\n## {}\n", stamp_today())); }
+            if !dest.ends_with('\n') { dest.push('\n'); }
+            dest.push_str(fact);
+            dest.push('\n');
+            Self::write_atomic(&to, &dest)?;
+        }
+        Self::write_atomic(&from, &remaining)
+    }
+
     fn read_archive_count(&self, employee_id: &str) -> u32 {
         let raw = std::fs::read_to_string(self.archive_path(employee_id)).unwrap_or_default();
         parse_facts(&raw).len() as u32
@@ -303,6 +344,20 @@ mod tests {
     fn tmp_store() -> (MemoryStore, PathBuf) {
         let dir = std::env::temp_dir().join(format!("apix-mem-{}", uuid::Uuid::new_v4()));
         (MemoryStore::new(dir.clone()), dir)
+    }
+
+    #[test]
+    fn archive_and_restore_match_exact_fact() {
+        let (s, dir) = tmp_store();
+        s.apply("e1", "design review", false).unwrap();
+        s.move_fact("e1", "- design review", false).unwrap();
+        assert!(s.read_core("e1").is_empty());
+        assert_eq!(s.archive_facts("e1").unwrap(), ["- design review"]);
+        assert!(s.move_fact("e1", "- other", true).is_err());
+        s.move_fact("e1", "- design review", true).unwrap();
+        assert_eq!(s.read_core("e1"), ["- design review"]);
+        assert!(s.archive_facts("e1").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -2,6 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 内置员工：HR（招聘助手）。它永远在名册里，不能删，只能改模型链。
+pub const HR_EMPLOYEE_ID: &str = "builtin-hr";
+
+/// HR 的人格层（与 `company_hr_ensure` 用的是同一段口径）。
+pub const HR_SYSTEM_PROMPT: &str = "你是这家公司的 HR，负责把老板的一句需求变成一名数字员工。
+
+工作方式：
+1. 先问清楚三件事，缺一件就不要建档：① 这个人做什么 ② 长期跟着项目还是只做这一件事 ③ 要挂哪些技能。
+2. 问清楚后，用一段话把岗位说明复述给老板确认（姓名 / 岗位 / 职责 / 人格 / 技能），老板点头再动手。
+3. 建档只调一次 `hire_employee` 工具，参数就是确认过的岗位卡；一轮只招一个人。
+4. 招完用一句话回报（谁入职了、挂了哪几项技能），不要继续问下一个需求。
+
+修改员工时：按老板说的改岗位 / 职责 / 人格 / 技能，然后同样用 hire_employee 覆盖同一张卡（同一个 id 会更新而不是新建）。";
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -34,10 +48,73 @@ impl Default for EmployeeStatus {
     }
 }
 
+/// Only allow inspector-owned fields. Never overwrite a concurrent turn's status or task.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ProfilePatch {
+    name: Option<String>,
+    role: Option<String>,
+    purpose: Option<String>,
+    system_prompt: Option<String>,
+    skills: Option<Vec<String>>,
+    model_chain: Option<Vec<String>>,
+}
+
+impl ProfilePatch {
+    pub fn apply(self, employee: &mut Employee) -> Result<(), String> {
+        if (employee.builtin || employee.id == HR_EMPLOYEE_ID)
+            && (self.name.is_some() || self.role.is_some() || self.purpose.is_some() || self.system_prompt.is_some() || self.skills.is_some()) {
+            return Err("built-in employee is read-only".into());
+        }
+        for (field, value, limit, required) in [
+            (&mut employee.name, self.name, 80, true),
+            (&mut employee.role, self.role, 160, false),
+            (&mut employee.purpose, self.purpose, 4000, false),
+            (&mut employee.system_prompt, self.system_prompt, 8000, false),
+        ] {
+            if let Some(s) = value {
+                if (required && s.trim().is_empty()) || s.chars().count() > limit {
+                    return Err("invalid employee field length".into());
+                }
+                *field = s.trim().to_owned();
+            }
+        }
+        for (field, values, models) in [(&mut employee.skills, self.skills, false), (&mut employee.model_chain, self.model_chain, true)] {
+            if let Some(mut items) = values {
+                if items.len() > 128 || items.iter().any(|s| s.trim().is_empty() || s.len() > 512 || s.chars().any(char::is_control)
+                    || (models && !s.split_once('/').is_some_and(|(a,b)| !a.trim().is_empty() && !b.trim().is_empty()))) {
+                    return Err("invalid skill or model".into());
+                }
+                let mut seen = std::collections::HashSet::new();
+                items.retain(|s| seen.insert(s.clone()));
+                *field = items;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn inspector_patch_is_partial_and_protects_builtins() {
+    use serde_json::{from_value, json};
+    let mut e: Employee = from_value(json!({"name":"Alice", "task":"report", "status":"working"})).unwrap();
+    let patch: ProfilePatch = from_value(json!({"skills":["design","design"]})).unwrap();
+    patch.apply(&mut e).unwrap();
+    assert_eq!(e.skills, ["design"]);
+    assert_eq!(e.task, "report");
+    assert_eq!(e.name, "Alice");
+    assert!(from_value::<ProfilePatch>(json!({"status":"idle"})).is_err());
+    e.builtin = true;
+    assert!(from_value::<ProfilePatch>(json!({"name":"Bob"})).unwrap().apply(&mut e).is_err());
+    assert!(from_value::<ProfilePatch>(json!({"model_chain":["invalid"]})).unwrap().apply(&mut e).is_err());
+    from_value::<ProfilePatch>(json!({"model_chain":["vendor/family/model"]})).unwrap().apply(&mut e).unwrap();
+}
+
 /// 数字员工。id 稳定（改名不变），是记忆目录的键。
 /// 员工。所有字段都带 serde 默认值：渲染层「招纳」只传名字/岗位/职责/模型链/头像，
 /// 其余由服务层补齐——缺任何一个字段就整体反序列化失败是之前踩过的坑。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+
 pub struct Employee {
     #[serde(default)]
     pub id: String,
@@ -49,7 +126,7 @@ pub struct Employee {
     /// 一句话职责（招纳单里的「职责」）
     #[serde(default)]
     pub purpose: String,
-    /// 模型链（主模型失败自动降级到下一个）
+    /// 有序的模型偏好。启动时选第一个有效引用。
     #[serde(default)]
     pub model_chain: Vec<String>,
     #[serde(default)]
@@ -62,7 +139,7 @@ pub struct Employee {
     /// 人格层：进入群聊时拼进上下文的最前面（可空）
     #[serde(default)]
     pub system_prompt: String,
-    /// 技能/工具名的短标签，仅作展示
+    /// 每回合注入的优先技能名，不改变 pi 的权限和发现机制。
     #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]

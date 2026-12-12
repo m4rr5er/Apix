@@ -34,7 +34,7 @@ import {
   type PageId,
   propagateSessionRenameAtom,
   currentRoomIdAtom,
-  companyRevisionAtom,
+  companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
 } from "../atoms";
 import { bridge, type Project, type ScannedSession } from "../bridge";
 import { buildAvatarUri, companyApi, relativeTime, type Employee, type Room } from "../company";
@@ -43,9 +43,11 @@ import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
-  { id: "company", label: "数字员工", icon: <MIcon name="person_raised_hand" size={18} /> },
+  { id: "company", label: "员工名册", icon: <MIcon name="person_raised_hand" size={18} /> },
+  { id: "recruit", label: "招聘中心", icon: <MIcon name="person_add" size={18} /> },
+  { id: "approvals", label: "待我确认", icon: <MIcon name="check_circle" size={18} /> },
   { id: "extensions", label: "扩展中心", icon: <MIcon name="extension" size={18} /> },
-  { id: "docs", label: "笔记文档", icon: <MIcon name="book_2" size={18} /> },
+  { id: "docs", label: "笔记本", icon: <MIcon name="book_2" size={18} /> },
 ];
 
 // Session → workspace ownership: longest normalized path prefix wins.
@@ -65,6 +67,8 @@ function ownerProjectId(sessionCwd: string, projects: Project[]): string | null 
 }
 
 export function Sidebar() {
+  const t = useT();
+  const pendingCount = useAtomValue(companyAsksAtom).length + useAtomValue(pendingMemoriesAtom).length;
   const [page, setPage] = useAtom(pageAtom);
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
@@ -126,7 +130,7 @@ export function Sidebar() {
             onClick={() => setPage(item.id)}
           >
             {item.icon}
-            <span>{item.label}</span>
+            <span>{t(item.label)}</span>{item.id === "approvals" && pendingCount > 0 && <span className="staff-count">{pendingCount}</span>}
           </button>
         ))}
       </nav>
@@ -146,7 +150,8 @@ function MessagesList() {
 	const [loaded, setLoaded] = useState(false);
 	const setRoomId = useSetAtom(currentRoomIdAtom);
 	const setPage = useSetAtom(pageAtom);
-	const setToast = useSetAtom(toastAtom);
+	const t = useT();
+	const action = useSetAtom(companyActionAtom);
 	const revision = useAtomValue(companyRevisionAtom);
 
 	useEffect(() => {
@@ -176,43 +181,13 @@ function MessagesList() {
 		setPage("room");
 	};
 
-	const groups = rooms.filter((r) => r.kind === "group");
-	const dms = rooms.filter((r) => r.kind === "dm");
-
-	if (loaded && rooms.length === 0) {
-		return (
-			<div className="sidebar-empty" style={{ lineHeight: 1.6 }}>
-				还没有会话 —— 到「数字员工」里发起群聊或私聊。
-			</div>
-		);
-	}
-
-	const row = (r: Room) => <RoomRow key={r.id} room={r} people={people} onOpen={() => open(r.id)} />;
-
-	return (
-		<>
-			<div className="co-group-head">
-				<span>群聊</span>
-				<span className="n">{groups.length}</span>
-				<button
-					className="co-group-add"
-					title="发起群聊"
-					onClick={() => {
-						setPage("company");
-						setToast("在「数字员工 → 发起群聊」里建群");
-					}}
-				>
-					<MIcon name="add" size={12} />
-				</button>
-			</div>
-			{groups.map(row)}
-			<div className="co-group-head">
-				<span>私聊</span>
-				<span className="n">{dms.length}</span>
-			</div>
-			{dms.map(row)}
-		</>
-	);
+ const isHR = (r: Room) => r.kind === "group" && r.employee_ids.length === 1 && r.employee_ids[0] === "builtin-hr";
+ const sections = [
+ {label:t("群聊"),items:rooms.filter(r=>r.kind==="group" && !isHR(r)), add:()=>{action("group");setPage("company")}},
+ {label:t("私聊"),items:rooms.filter(r=>r.kind==="dm"), add:()=>{action("dm");setPage("company")}},
+ {label:t("HR 会话"),items:rooms.filter(isHR),add:()=>setPage("recruit")},
+ ];
+ return loaded ? <>{sections.map(s=><div key={s.label}><div className="co-group-head"><span>{s.label}</span><span className="n">{s.items.length}</span><button className="co-group-add" title={s.label} onClick={s.add}><MIcon name="add" size={12}/></button></div>{s.items.map(r=><RoomRow key={r.id} room={r} people={people} onOpen={()=>open(r.id)}/>)}</div>)}<button className="co-btn is-ghost" onClick={()=>{action("archive");setPage("company")}}><MIcon name="history"/>{t("归档会话")}</button></> : null;
 }
 
 function RoomRow({

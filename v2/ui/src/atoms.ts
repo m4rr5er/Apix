@@ -10,7 +10,7 @@ import {
   type EmployeeLite,
 } from "./employeeIdentity";
 
-export type PageId = "sessions" | "company" | "room" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
+export type PageId = "sessions" | "company" | "recruit" | "approvals" | "room" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
 
 export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
@@ -604,6 +604,15 @@ export function messageQueueFamily(sessionId: string) {
 
 /** 数字员工数据版本号：主进程 company://changed 事件到达即自增，页面据此重取 */
 export const companyRevisionAtom = atom(0);
+export const pendingMemoriesAtom = atom<import("./company").PendingMemory[]>([]);
+export const pendingErrorAtom = atom("");
+export const inboxRevisionAtom = atom(0);
+export type EmployeeTodo = { id:string; title:string; done:boolean };
+export const employeeTodosAtom = atomWithStorage<Record<string, EmployeeTodo[]>>("apix.staff.todos.v1", {});
+export const selectedEmployeeAtom = atom<string | null>(null);
+export const roomDraftsAtom = atom<Record<string, string>>({});
+export const companyActionAtom = atom<"group" | "dm" | "archive" | null>(null);
+export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.sessionId.startsWith("company-")));
 
 /// 员工名单版本 —— 只随「员工变更」推进。
 /// 复用 companyRevisionAtom 会让每条消息/每轮对话都触发一次员工重取（IPC 风暴），

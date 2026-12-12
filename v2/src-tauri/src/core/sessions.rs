@@ -305,8 +305,13 @@ pub fn write_catalog_title(user_data_dir: &std::path::Path, session_id: &str, ti
 /// leader scratch lives in temp/apix-leader-scratch,
 /// worker sessions run inside project .fleet/<taskId> workspaces.
 fn is_legacy_internal_cwd(cwd: &str) -> bool {
-    let norm = cwd.replace('/', "\\").to_lowercase();
-    norm.contains("apix-leader-scratch") || norm.contains("\\.fleet\\") || norm.ends_with("\\.fleet")
+    let norm = cwd.replace(std::path::MAIN_SEPARATOR, "/").to_lowercase();
+    norm.contains("apix-leader-scratch")
+        || norm.contains(".fleet/")
+        || norm.ends_with(".fleet")
+        // HR 招聘助手是内部会话（cwd = <userData>/company/hr），不进会话树
+        || norm.ends_with("apixdata/company/hr")
+        || norm.contains("apixdata/company/hr/")
 }
 
 /// 历史编排会话的提示词签名是机器生成的常量（编排模块已删除）—

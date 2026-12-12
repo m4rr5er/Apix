@@ -28,7 +28,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SettingsPage } from "./pages/SettingsPage";
 import { startQueuePump } from "./components/queuePump";
 import { listen } from "@tauri-apps/api/event";
-import { companyRevisionAtom, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache } from "./atoms";
+import { inboxRevisionAtom, pendingErrorAtom, pendingMemoriesAtom, companyRevisionAtom, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache } from "./atoms";
 import { companyApi } from "./company";
 import { setCompanyLang } from "./companyCopy";
 import "./company.css";
@@ -47,7 +47,7 @@ const PAGE_META: Record<string, { title: string; note: string }> = {
 /** 页面路由表——新增页面只动这里，App 保持装配层。 */
 function RoutePage({ page }: { page: PageId }) {
   switch (page) {
-    case "company": return <CompanyPage />;
+    case "company": case "recruit": case "approvals": return <CompanyPage key={page} />;
     case "room": return <RoomPage />;
     case "terminal": return <TerminalPage />;
     case "git": return <GitPage />;
@@ -85,6 +85,17 @@ export function App() {
     setCompanyLang(langSetting);
   }, [langSetting]);
 
+  const inboxRevision = useAtomValue(inboxRevisionAtom);
+  const refreshInbox = useSetAtom(inboxRevisionAtom);
+  const setPending = useSetAtom(pendingMemoriesAtom);
+  const setPendingError = useSetAtom(pendingErrorAtom);
+  useEffect(() => {
+    let live = true;
+    void companyApi.pendingMemories().then(rows => {
+      if (live) { setPending(rows); setPendingError(""); }
+    }).catch(error => { if (live) setPendingError(String(error)); });
+    return () => { live = false; };
+  }, [inboxRevision, setPending, setPendingError]);
   const bumpCompany = useSetAtom(companyRevisionAtom);
   const bumpEmployees = useSetAtom(employeesRevisionAtom);
   useEffect(() => {
@@ -93,6 +104,7 @@ export function App() {
       const kind = ev.payload?.kind ?? "";
       // 流式/工具事件只服务于房间内的展示，不需要全局重取
       if (kind === "turn-text" || kind === "turn-tool") return;
+      if (kind === "memory" || kind === "employees") refreshInbox(v => v + 1);
       bumpCompany((v) => v + 1);
       // 员工名单只在增删改员工时重取，别跟着每条消息走
       if (kind === "employees") bumpEmployees((v) => v + 1);
@@ -100,7 +112,7 @@ export function App() {
       un = fn;
     });
     return () => un?.();
-  }, [bumpCompany]);
+  }, [bumpCompany, refreshInbox, bumpEmployees]);
 
   useEffect(() => {
     void loadProjects();

@@ -3,12 +3,14 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import {useAnswerAsk} from './StaffInbox';
+import {ChainConfig} from './StaffControls';
+import {StaffMemory} from './StaffActivity';
 import { MIcon } from "../components/MIcon";
 import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
-import { Avatar } from "./CompanyPage";
-import { currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
+import { Avatar } from "./EmployeeAvatar";
+import { roomDraftsAtom, selectedEmployeeAtom, currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
 	companyRevisionAtom,
@@ -31,6 +33,10 @@ const STATUS_TEXT: Record<Employee["status"], string> = {
 };
 
 export function RoomPage() {
+ const id=useAtomValue(currentRoomIdAtom);
+ return <RoomView key={id}/>;
+}
+function RoomView() {
 	const [roomId, setRoomId] = useAtom(currentRoomIdAtom);
 	const [openRoomIds, setOpenRoomIds] = useAtom(openRoomIdsAtom);
 	const setPage = useSetPage();
@@ -41,7 +47,13 @@ export function RoomPage() {
 	const [employees, setEmployees] = useState<Employee[]>([]);
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [turns, setTurns] = useState<Turn[]>([]);
-	const [draft, setDraft] = useState("");
+	const [drafts,writeDrafts]=useAtom(roomDraftsAtom);
+ const draft=roomId?drafts[roomId]??'':'';
+ const setDraft=(next:React.SetStateAction<string>)=>{if(roomId)writeDrafts(prev=>({...prev,[roomId]:typeof next==='function'?next(prev[roomId]??''):next}))};
+ const answerAsk=useAnswerAsk();
+ const selectEmployee=useSetAtom(selectedEmployeeAtom);
+ const [chainOpen,setChainOpen]=useState(false),[memoryId,setMemoryId]=useState('');
+ const fileInput=useRef<HTMLInputElement>(null);
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
 	const [drawer, setDrawer] = useState<null | "members" | "memory" | "files">(null);
 	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
@@ -106,6 +118,7 @@ export function RoomPage() {
 	// 主进程推送：任何公司域变更都刷新本房间（音量小，直接重取）
 	useEffect(() => {
 		let un: (() => void) | undefined;
+		let disposed = false;
 		void listen<{ kind: string; roomId?: string; turnId?: string; text?: string }>("company://changed", (ev) => {
 			const kind = ev.payload?.kind ?? "";
 			// 流式事件只更新本地快照，绝不触发 IPC 重取（否则每个 token 打一轮 4 个 IPC）
@@ -114,9 +127,8 @@ export function RoomPage() {
 				setStream((prev) => (prev[turnId] === text ? prev : { ...prev, [turnId]: text ?? "" }));
 				return;
 			}
-			if (kind === "turn-tool") return;
+			// The global revision already triggers a refresh for non-stream events.
 			if (ev.payload?.roomId && ev.payload.roomId !== roomId) return;
-			void load();
 			// 开着这个房间收到消息 = 已读；节流 1.5s，避免连发时刷 IPC
 			if (kind === "messages" && roomId) {
 				const now = Date.now();
@@ -127,9 +139,9 @@ export function RoomPage() {
 				}
 			}
 		}).then((fn) => {
-			un = fn;
-		});
-		return () => un?.();
+			if (disposed) fn(); else un = fn;
+		}).catch(e=>setToast(String(e)));
+		return () => {disposed=true;un?.()};
 	}, [load, roomId]);
 
 	// 贴底：新消息到达且原本就在底部才跟随
@@ -181,7 +193,7 @@ export function RoomPage() {
 			await load();
 		} catch (err) {
 			setToast(`发送失败：${String(err)}`);
-			setDraft(text);
+			setDraft(current=>current?`${text}\n${current}`:text);
 		}
 	};
 
@@ -216,7 +228,9 @@ export function RoomPage() {
 		);
 	}
 
-	const workingCount = members.filter((m) => m.status === "working").length;
+	const duty=members.find(m=>m.id===room.duty_employee_id)??members[0];
+ const memPerson=members.find(m=>m.id===memoryId)??duty;
+ const workingCount = members.filter((m) => m.status === "working").length;
 
 	const closeTab = (id: string) => {
 		const rest = openRoomIds.filter((x) => x !== id);
@@ -230,7 +244,8 @@ export function RoomPage() {
 
 	return (
 		<div className="co-room">
-			<div className="co-rtabs">
+			{chainOpen&&duty&&<div className="staff"><ChainConfig p={duty} close={()=>setChainOpen(false)}/></div>}
+ <div className="co-rtabs">
 				{openRoomIds.length > 1 &&
 					openRoomIds.map((id) => (
 						<button
@@ -322,6 +337,7 @@ export function RoomPage() {
 			{settingsOpen && (
 				<div className="co-room-settings">
 					<div className="co-pop-head">{ct("房间设置")}</div>
+ {room.kind==='group'&&<label className="co-opt">{ct('值班人')}<select value={duty?.id??''} onChange={e=>void companyApi.updateRoom(room.id,{dutyEmployeeId:e.target.value}).then(load).catch(e=>setToast(String(e)))}>{members.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
 					<label className="co-opt" style={{ padding: "4px 8px" }}>
 						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>{ct("回复方式")}</span>
 						<select
@@ -370,7 +386,8 @@ export function RoomPage() {
 						className="co-btn is-ghost is-sm"
 						style={{ marginTop: 4 }}
 						onClick={async () => {
-							await companyApi.archiveRoom(room.id, true).catch(() => undefined);
+							try {await companyApi.archiveRoom(room.id, true)}catch(e){setToast(String(e));return}
+                            setOpenRoomIds(ids=>ids.filter(id=>id!==room.id));
 							setSettingsOpen(false);
 							setRoomId(null);
 							setPage("company");
@@ -461,10 +478,10 @@ export function RoomPage() {
 								employee={roster[ask.sessionId.slice(`company-${roomId}-`.length)]}
 								onAnswer={async (allowed) => {
 									try {
-										await invoke("pi_security_answer", { askId: ask.askId, allowed });
+										await answerAsk(ask.askId,allowed);
 										await load();
-									} catch {
-										/* 全局浮层仍会兜住 */
+									} catch (e) {
+										setToast(String(e));
 									}
 								}}
 							/>
@@ -498,7 +515,7 @@ export function RoomPage() {
 									<div key={e.id} style={{ display: "flex", alignItems: "center", gap: 9, padding: "7px 0" }}>
 										<Avatar avatar={e.avatar} name={e.name} size="s28" />
 										<div style={{ flex: 1, minWidth: 0 }}>
-											<div style={{ fontSize: 12.5, fontWeight: 550 }}>{e.name}</div>
+											<button onClick={()=>{selectEmployee(e.id);setPage('company')}} style={{ fontSize: 12.5, fontWeight: 550 }}>{e.name}</button>
 											<div style={{ fontSize: 11, color: "var(--fg-50)" }}>
 												{e.role} · {STATUS_TEXT[e.status]}
 											</div>
@@ -513,11 +530,7 @@ export function RoomPage() {
 								</button>
 							)}
 							{drawer === "files" && <RoomFiles room={room} />}
-							{drawer === "memory" && (
-								<div className="co-hint" style={{ lineHeight: 1.6 }}>
-									记忆是员工属性，不随会话走。到「数字员工 → 全局记忆」里查看和编辑。
-								</div>
-							)}
+							{drawer === 'memory' && memPerson && <div className="staff"><select value={memPerson.id} onChange={e=>setMemoryId(e.target.value)}>{members.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><StaffMemory p={memPerson} key={memPerson.id}/></div>}
 						</div>
 					</aside>
 				)}
@@ -597,12 +610,13 @@ export function RoomPage() {
 						}}
 					/>
 					<div className="co-cbar">
-						<button className="co-cchip" title={ct("附件")}>
+						<input hidden type="file" ref={fileInput} accept=".txt,.csv,.md" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.size>16384||!/[.](txt|csv|md)$/i.test(file.name)){setToast(ct('请选择不超过 16 KB 的文本文件'));return}try{const body=await file.text();setDraft(d=>d+'\n'+file.name+'\n'+body)}catch(err){setToast(String(err))}}}/>
+ <button className="co-cchip" title={ct("插入文本附件")} onClick={()=>fileInput.current?.click()}>
 							<MIcon name="attach_file" size={13} />
 						</button>
-						<button className="co-cchip" title={ct("模型链")}>
+						<button className="co-cchip" disabled={!duty} onClick={()=>setChainOpen(true)} title={ct("模型链")}>
 							<span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
-								{members[0]?.model_chain[0] ?? ct("默认模型")}
+								{duty?.model_chain[0] ?? ct("默认模型")}
 							</span>
 						</button>
 						{room.kind === "group" && (

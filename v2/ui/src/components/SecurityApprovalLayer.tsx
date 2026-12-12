@@ -5,7 +5,7 @@
 // reachable from any page, FIFO queue, answers route back to the gate's promise.
 import { useAtom, useAtomValue } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
-import { pageAtom, securityAsksAtom } from "../atoms";
+import { currentRoomIdAtom, pageAtom, securityAsksAtom } from "../atoms";
 
 export function SecurityApprovalLayer() {
   const [queue, setQueue] = useAtom(securityAsksAtom);
@@ -13,8 +13,9 @@ export function SecurityApprovalLayer() {
 
   // 公司会话的审批在房间内已经有卡片了。当用户正停在会话页时，浮层让位，
   // 避免同一个审批弹两次；离开会话页后浮层接手，审批不会因为看不见而卡死。
-  const visible =
-    page === "room" ? queue.filter((a) => !a.sessionId.startsWith("company-")) : queue;
+  const room = useAtomValue(currentRoomIdAtom);
+  const visible = queue.filter(a => !a.sessionId.startsWith("company-") ||
+    (page !== "approvals" && !(page === "room" && room && a.sessionId.startsWith(`company-${room}-`))));
 
   const current = visible[0];
   if (!current) return null;

@@ -185,7 +185,8 @@
 
 .co-kv { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line-subtle); font-size: 12.5px; }
 .co-kv:first-child { border-top: none; }
-.co-kv-k { flex: 0 0 66px; font-size: 11.5px; color: var(--fg-50); padding-top: 1px; }
+.co-kv-k {
+	flex: 0 0 80px; font-size: 11.5px; color: var(--fg-50); padding-top: 1px; }
 .co-kv-v { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .co-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; background: var(--bg-3); font-size: 11px; color: var(--fg-70); }
 .co-sub-head { display: flex; align-items: center; gap: 6px; margin: 16px 0 6px; font-size: 11px; font-weight: 600; color: var(--fg-50); letter-spacing: 0.01em; }
@@ -558,3 +559,233 @@
 	border-radius: 4px; color: var(--fg-50);
 }
 .co-group-add:hover { background: var(--bg-3); color: var(--fg-100); }
+
+/* ---- 名册行：技能标签 / 记忆 / 最近活跃 / 内置标记 ---- */
+.co-builtin {
+  margin-left: 6px; padding: 0 5px; height: 15px; line-height: 15px; border-radius: 4px;
+  font-size: 9.5px; font-weight: 500; color: var(--fg-50);
+  background: var(--bg-4, #2e2e2e); border: 1px solid var(--line-subtle, rgba(255,255,255,.06));
+}
+.co-skills { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.co-skill {
+  max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-family: var(--font-mono, monospace);
+  color: var(--fg-50); background: var(--bg-3, #262626);
+}
+.co-ago { font-size: 11px; color: var(--fg-30); white-space: nowrap; min-width: 52px; text-align: right; }
+
+/* ---- 检查器：名称编辑 / 模型链配置 / 技能 / 详情 / 弹窗 ---- */
+.co-name-pen {
+  margin-left: 6px; width: 18px; height: 18px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--fg-30); opacity: 0; background: none; border: 0; cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+.co-insp-head:hover .co-name-pen { opacity: 1; }
+.co-name-pen:hover { background: var(--bg-3, #262626); color: var(--fg-100); }
+.co-name-edit { display: inline-flex; align-items: center; gap: 6px; }
+.co-name-edit input {
+  height: 26px; width: 132px; padding: 0 8px; border-radius: 6px;
+  font-size: 13px; color: var(--fg-100);
+  background: var(--bg-3, #262626); border: 1px solid var(--line-strong, rgba(255,255,255,.14));
+  outline: none;
+}
+.co-chain-view {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  padding: 4px; margin: -4px; border-radius: 8px;
+  background: none; border: 0; text-align: left; cursor: pointer;
+  transition: background 120ms ease;
+}
+.co-chain-view:hover { background: var(--bg-3, #262626); }
+.co-chain-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.co-chain-idx {
+  width: 16px; height: 16px; flex: none; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; font-family: var(--font-mono, monospace);
+  color: var(--fg-50); background: var(--bg-3, #262626);
+}
+.co-chain-idx.is-main { background: var(--fg-100); color: var(--bg-1); font-weight: 600; }
+.co-chain-name {
+  flex: 1 1 0; min-width: 0; font-family: var(--font-mono, monospace); font-size: 11px;
+  color: var(--fg-70); padding: 2px 6px; border-radius: 4px; background: var(--bg-3, #262626);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.co-chain-edit { display: flex; flex-direction: column; gap: 5px; }
+.co-chain-edit-row { display: flex; align-items: center; gap: 4px; }
+.co-chain-edit-row input {
+  flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border-radius: 5px;
+  font-family: var(--font-mono, monospace); font-size: 11px; color: var(--fg-100);
+  background: var(--bg-3, #262626); border: 1px solid var(--line-subtle, rgba(255,255,255,.06)); outline: none;
+}
+.co-chain-edit-row input:focus { border-color: var(--line-strong, rgba(255,255,255,.14)); }
+.co-link-btn {
+  font-size: 12.5px; color: var(--fg-100); background: none; border: 0; padding: 0; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: var(--fg-30, rgba(236,236,231,.3));
+}
+.co-link-btn:hover { text-decoration-color: var(--fg-100); }
+
+/* 中央弹窗（人格 Prompt） */
+.co-modal-scrim {
+  position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.42);
+}
+html[data-theme="light"] .co-modal-scrim { background: rgba(20, 26, 40, 0.28); }
+.co-modal {
+  width: min(640px, 86vw); max-height: 76vh; display: flex; flex-direction: column;
+  background: var(--bg-2, #1a1a1a); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.6);
+}
+.co-modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid var(--line-subtle); }
+.co-modal-title { font-size: 14px; font-weight: 600; }
+.co-modal-sub { margin-top: 2px; font-size: 11.5px; color: var(--fg-50); }
+.co-modal-head .co-btn { margin-left: auto; }
+.co-modal-body {
+  flex: 1; overflow-y: auto; padding: 16px 18px; font-size: 12.5px; line-height: 1.75;
+  color: var(--fg-70); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono, monospace);
+}
+.co-modal-foot { display: flex; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line-subtle); }
+
+/* ---- 招人页：HR 会话列表 ---- */
+.co-hr { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; min-height: 0; }
+.co-hr-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; padding-right: 4px; }
+.co-hr-row {
+  display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 8px;
+  background: none; border: 1px solid transparent; text-align: left; cursor: pointer;
+  color: var(--fg-70);
+}
+.co-hr-row:hover { background: var(--bg-3, #262626); color: var(--fg-100); }
+.co-hr-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.co-hr-row-title { font-size: 12.5px; color: var(--fg-100); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.co-hr-row-sub { font-size: 10.5px; color: var(--fg-30); }
+.co-hr-row-go { color: var(--fg-30); }
+.co-hr-side {
+  border: 1px solid var(--line-subtle); border-radius: var(--radius-lg, 10px);
+  background: var(--bg-2, #1a1a1a); padding: 14px;
+}
+.co-hr-steps { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; }
+.co-hr-steps li { font-size: 11.5px; line-height: 1.6; color: var(--fg-50); }
+
+/* ============ 检查器：圆角卡片 + 与右边缘留出间距 ============ */
+.co-inspector {
+	width: 318px;
+	flex: 0 0 318px;
+	margin: 0 14px 14px 0;
+	border-radius: var(--radius-lg);
+	border: 1px solid var(--line-subtle);
+	background: var(--bg-2);
+	box-shadow: 0 8px 24px -18px rgba(0, 0, 0, 0.5);
+	overflow: hidden;
+}
+
+/* ============ 模型链：StackFerry 式路由队列 ============ */
+.co-queue { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.co-queue-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 5px 8px 5px 4px;
+	border-radius: 8px;
+	border: 1px solid var(--line-subtle);
+	background: var(--bg-3);
+	transition: border-color 120ms ease, background 120ms ease, opacity 120ms ease;
+}
+.co-queue-row.is-readonly { cursor: default; }
+.co-queue-row.is-dragging { opacity: 0.55; }
+.co-queue-row.is-drop { border-color: var(--fg-30); background: var(--bg-4); }
+.co-queue-grip {
+	flex: none;
+	width: 18px;
+	height: 20px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--fg-30);
+	background: none;
+	border: 0;
+	cursor: grab;
+	touch-action: none;
+}
+.co-queue-grip:hover { color: var(--fg-100); }
+.co-queue-name {
+	flex: 1 1 0;
+	min-width: 0;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	color: var(--fg-70);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.co-queue-input {
+	flex: 1 1 0;
+	min-width: 0;
+	height: 22px;
+	padding: 0 4px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--fg-100);
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	outline: none;
+}
+.co-queue-input::placeholder { color: var(--fg-30); }
+.co-queue-input:focus { background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.co-queue-index {
+	flex: none;
+	font-size: 10.5px;
+	font-family: var(--font-mono);
+	color: var(--fg-30);
+	font-variant-numeric: tabular-nums;
+}
+.co-queue-badge {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 9.5px;
+	font-weight: 500;
+	color: var(--fg-50);
+	background: var(--bg-4);
+	border: 1px solid var(--line-subtle);
+	white-space: nowrap;
+}
+.co-queue-badge.is-primary { color: var(--bg-1); background: var(--fg-100); border-color: transparent; }
+.co-queue-x {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	border-radius: 4px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--fg-30);
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+.co-queue-x:hover { background: var(--bg-2); color: var(--fg-100); }
+.co-queue-add {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	align-self: flex-start;
+	height: 26px;
+	padding: 0 9px;
+	margin-top: 8px;
+	border-radius: 6px;
+	font-size: 11.5px;
+	color: var(--fg-70);
+	background: var(--bg-3);
+	border: 1px dashed var(--line-strong);
+	cursor: pointer;
+}
+.co-queue-add:hover { color: var(--fg-100); border-color: var(--fg-30); }
+.co-chain-edit { display: flex; flex-direction: column; width: 100%; }
+
+/* 模型链：整幅宽度给队列（标签在上一行） */
+.co-kv.is-block { flex-direction: column; gap: 7px; }
+.co-kv.is-block .co-kv-k { flex: none; width: auto; }
+.co-kv.is-block .co-kv-v { width: 100%; display: block; }

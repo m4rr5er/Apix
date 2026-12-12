@@ -80,6 +80,71 @@ pub struct CompanyService {
 }
 
 impl CompanyService {
+    /// 确保内置 HR 在册（幂等）。HR 永远出现在名册里：不能删，只能改模型链。
+    /// 不存在就种一张完整的卡；已存在只补齐 builtin 标记与人格层（用户改过的名字/职责保留）。
+    pub fn ensure_hr(&self) -> Result<(), String> {
+        let store = self.store.lock().map_err(|_| "company store poisoned".to_string())?;
+        match store.get_employee(super::types::HR_EMPLOYEE_ID)? {
+            Some(mut existing) => {
+                existing.builtin = true;
+                if existing.system_prompt.trim().is_empty() {
+                    existing.system_prompt = super::types::HR_SYSTEM_PROMPT.to_string();
+                }
+                // 老库里的 HR 没有头像 → 补一个稳定 seed 的（幂等：有头像就不动）
+                if existing.avatar.is_none() {
+                    existing.avatar = Some(AgentAvatar {
+                        style: "personas".to_string(),
+                        seed: "apix-hr".to_string(),
+                        options: serde_json::json!({ "backgroundColor": ["d1d4f9"] }),
+                    });
+                }
+                existing.updated_at = super::store::now_ms();
+                store.upsert_employee(&existing)
+            }
+            None => {
+                let now = super::store::now_ms();
+                let hr = Employee {
+                    id: super::types::HR_EMPLOYEE_ID.to_string(),
+                    name: "HR · 招聘助手".to_string(),
+                    role: "招聘 · 岗位拟定".to_string(),
+                    purpose: "把老板的一句话变成一份岗位说明，并把人招进来。".to_string(),
+                    model_chain: Vec::new(),
+                    avatar: Some(AgentAvatar {
+                        style: "personas".to_string(),
+                        seed: "apix-hr".to_string(),
+                        options: serde_json::json!({ "backgroundColor": ["d1d4f9"] }),
+                    }),
+                    status: Default::default(),
+                    task: String::new(),
+                    system_prompt: super::types::HR_SYSTEM_PROMPT.to_string(),
+                    skills: vec!["apix-skill-author".to_string(), "apix-context-handoff".to_string()],
+                    builtin: true,
+                    created_at: now,
+                    updated_at: now,
+                };
+                store.upsert_employee(&hr)
+            }
+        }
+    }
+
+    /// 现有员工挂过的技能去重 —— HR 拟候选人时优先复用这些标签，
+    /// 免得同一件事出现「TLS 指纹 / TLS指纹 / tls」三种写法。
+    pub fn skill_catalog(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if let Ok(store) = self.store.lock() {
+            if let Ok(list) = store.list_employees() {
+                for e in list {
+                    for s in e.skills {
+                        if !s.is_empty() && !out.contains(&s) {
+                            out.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn new(
         store: CompanyStore,
         memory_root: PathBuf,
@@ -154,6 +219,18 @@ impl CompanyService {
 
     pub fn list_employees(&self) -> Result<Vec<Employee>, String> {
         self.lock().list_employees()
+    }
+
+    /// Modify only fields owned by the inspector while holding the same lock as turn updates.
+    pub fn patch_profile(&self, id: &str, patch: ProfilePatch) -> Result<Employee, String> {
+        let store = self.lock();
+        let mut e = store.get_employee(id)?.ok_or("employee not found")?;
+        patch.apply(&mut e)?;
+        e.updated_at = now_ms();
+        store.upsert_employee(&e)?;
+        drop(store);
+        self.emit(json!({ "kind": "employees", "employeeId": id }));
+        Ok(e)
     }
 
     pub fn upsert_employee(&self, mut e: Employee) -> Result<Employee, String> {
@@ -302,6 +379,10 @@ impl CompanyService {
 
     /// 一次拿全部员工的记忆条数：原先公司页为每位员工单独 `memory()`（N 个 IPC + N 次读盘），
     /// 而且每次数据变更都会重来一遍。索引表就是为这个存在的。
+    pub fn pending_memories(&self) -> Result<Vec<PendingMemory>, String> {
+        self.lock().pending_for(None)
+    }
+
     pub fn memory_counts(&self) -> Result<Vec<(String, u32)>, String> {
         self.lock().memory_counts()
     }
@@ -317,6 +398,20 @@ impl CompanyService {
         let _ = self.refresh_memory_index(employee_id);
         self.emit(json!({ "kind": "memory", "employeeId": employee_id }));
         self.memory_snapshot(employee_id)
+    }
+
+    pub fn archive_facts(&self, id: &str, change: Option<(String, bool)>) -> Result<Vec<String>, String> {
+        let store = self.lock();
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || store.get_employee(id)?.is_none() {
+            return Err("invalid employee".into());
+        }
+        if let Some((fact, restore)) = change {
+            self.memory.move_fact(id, &fact, restore)?;
+            let snap = self.memory.snapshot(id);
+            store.set_memory_index(id, snap.facts.len() as u32, snap.topics.len() as u32)?;
+            self.emit(json!({ "kind": "memory", "employeeId": id }));
+        }
+        self.memory.archive_facts(id)
     }
 
     pub fn memory_delete(&self, employee_id: &str, index: usize) -> Result<MemorySnapshot, String> {
@@ -659,15 +754,17 @@ impl CompanyService {
         // 起会话（同一 (房间, 员工) 只 spawn 一次，之后直接 prompt 复用上下文）
         let already = self.sessions.lock().map(|s| s.contains(&session_id)).unwrap_or(false);
         if !already {
+            // HR 是唯一带「招聘写工具」的会话：它要在群聊/私聊里把候选人建成员工
+            let hr_tool = employee.id == super::types::HR_EMPLOYEE_ID;
             let mut spawned = host
-                .spawn_session_full(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary)
+                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool)
                 .await;
             // host 侧残留（上个进程崩过 / 上一轮没清干净）→ 销毁重来一次
             if let Err(e) = &spawned {
                 if e.contains("already exists") {
                     let _ = host.destroy_session(&session_id).await;
                     spawned = host
-                        .spawn_session_full(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary)
+                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool)
                         .await;
                 }
             }

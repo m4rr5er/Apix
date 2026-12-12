@@ -63,6 +63,9 @@ pub struct PiHostConfig {
     pub pi_sdk_path: String,
     /// Idle timeout: host is shut down when no sessions exist for this long
     pub idle_timeout: Duration,
+    /// HR 招聘工具的端点配置（`hr-endpoint.json`）。host 子进程经
+    /// `APIX_HR_CONFIG` 拿到它；扩展读不到就不注册工具。
+    pub hr_config_path: Option<PathBuf>,
 }
 
 pub struct PiHostManager {
@@ -117,7 +120,11 @@ let (event_tx, _) = broadcast::channel(8192);
             // strip-only mode chokes on parameter properties, full transform handles them
             .arg("--experimental-transform-types")
             .arg(&self.config.host_script)
-            .env("Apix_PI_SDK_PATH", &self.config.pi_sdk_path)
+            .env("Apix_PI_SDK_PATH", &self.config.pi_sdk_path);
+        if let Some(cfg) = &self.config.hr_config_path {
+            command.env("APIX_HR_CONFIG", cfg);
+        }
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -321,6 +328,24 @@ let (event_tx, _) = broadcast::channel(8192);
         thinking_level: Option<&str>,
         boundary: bool,
     ) -> Result<Value, String> {
+        self.spawn_session_ex(session_id, cwd, session_file, system_prompt, model, tools, thinking_level, boundary, false)
+            .await
+    }
+
+    /// 同上，外加「是否带 HR 招聘工具」——只有 HR 会话为 true。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn spawn_session_ex(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        session_file: Option<&str>,
+        system_prompt: Option<&str>,
+        model: Option<&str>,
+        tools: Option<Vec<String>>,
+        thinking_level: Option<&str>,
+        boundary: bool,
+        hr_tool: bool,
+    ) -> Result<Value, String> {
         let mut cmd = json!({"cmd": "spawn_session", "sessionId": session_id, "cwd": cwd, "boundary": boundary});
         if let Some(file) = session_file {
             cmd["sessionFile"] = json!(file);
@@ -336,6 +361,9 @@ let (event_tx, _) = broadcast::channel(8192);
         }
         if let Some(t) = tools {
             cmd["tools"] = json!(t);
+        }
+        if hr_tool {
+            cmd["hrTool"] = json!(true);
         }
         self.call(cmd).await
     }

@@ -1,0 +1,177 @@
+.staff-count{margin-left:auto;padding:1px 6px;background:var(--fg-100);color:var(--bg-2);border-radius:12px;font-size:11px}
+.staff{--paper:var(--bg-2);--bg:var(--bg-1);--fg:var(--fg-100);--sub:var(--fg-50);--line:var(--line-subtle);--muted:color-mix(in srgb,var(--fg-100) 6%,transparent);--card:var(--bg-3);--sel:color-mix(in srgb,var(--info) 10%,var(--bg-2));--red:var(--err);--green:var(--ok);--orange:var(--warn);--accent:var(--info);font-size:14px;color:var(--fg);min-width:0;container:staff / inline-size}
+.staff h1,.staff h2,.staff h3,.staff p{margin:0}
+.staff h1 { font-size:26px;letter-spacing:-.6px }
+.staff h2, .staff .personName { font-size:18px;font-weight:650 }
+.staff h3, .staff b { font-size:14px;font-weight:600 }
+.staff small, .staff .link, .staff .head, .staff .tags, .staff .status, .staff summary, .staff .number { font-size:12px;color:var(--sub) }
+.staff small { display:block;font-variant-numeric:tabular-nums }
+.staff p { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;color:var(--sub) }
+.staff button, .staff input, .staff select, .staff textarea { font:inherit;color:inherit;border:none;outline:none;border-radius:8px }
+.staff button, .staff .row, .staff .between, .staff header, .staff footer, .staff .area, .staff .search, .staff .tabs, .staff .filters, .staff .tools, .staff .recruit, .staff .status, .staff .tags, .staff .work { display:flex;align-items:center;gap:8px;min-width:0 }
+.staff button { background:transparent;cursor:pointer;justify-content:center;min-height:32px;padding:5px 10px;transition:background .15s,color .15s;overflow-wrap:anywhere }
+.staff button:hover:not(:disabled), .staff .emp:hover { background:var(--muted) }
+.staff button:active:not(:disabled) { transform:translateY(1px) }
+.staff button:disabled { cursor:default;opacity:.53 }
+.staff .icon { width:32px;flex:none;padding:0;color:var(--sub) }
+.staff .primary, .staff .primary:hover:not(:disabled) { background:var(--fg);color:var(--paper) }
+.staff .primary:hover:not(:disabled) { opacity:.87 }
+.staff .outline, .staff .surface, .staff .model, .staff .search, .staff select, .staff input, .staff textarea { background:var(--paper);border:1px solid var(--line) }
+.staff .surface:hover:not(:disabled), .staff .model:hover:not(:disabled) { background:var(--paper);border-color:var(--sub) }
+.staff .danger { background:var(--red);color:var(--paper) }
+.staff .red { color:var(--red) }
+.staff .outline, .staff .primary, .staff .surface, .staff .danger { padding-inline:14px;min-height:36px;font-weight:500 }
+.staff .outline.icon, .staff .primary.icon { padding:0;width:34px;min-height:34px }
+.staff button:focus-visible, .staff .emp:focus-visible, .staff input:focus-visible, .staff textarea:focus-visible, .staff select:focus-visible, .staff .search:focus-within { outline:2px solid var(--accent);outline-offset:1px }
+.staff svg, .staff img { flex:none;display:block }
+.staff .av { border-radius:50%;object-fit:cover }
+.staff select, .staff summary { cursor:pointer }
+.staff select, .staff input, .staff textarea { padding:7px 10px;min-width:0;max-width:100% }
+.staff textarea { resize:vertical }
+.staff .search { border-radius:8px;padding:0 10px;color:var(--sub);gap:4px;max-width:100%;width:200px;background:var(--bg);border-color:transparent }
+.staff .search input { border:0;background:none;outline:none;width:100%;padding:6px 0;color:var(--fg) }
+.staff .column, .staff .center, .staff .directory, .staff .profile, .staff .field, .staff .empty, .staff .sheet, .staff .chain, .staff .approval { display:flex;flex-direction:column;min-width:0;min-height:0 }
+.staff .center, .staff .empty { align-items:center;gap:12px }
+.staff .grow { flex:1;min-width:0;min-height:0 }
+.staff .between, .staff header, .staff .tools { justify-content:space-between }
+.staff .cut { white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0 }
+.staff .wrap { flex-wrap:wrap }
+.staff .scroll { overflow-y:auto;overflow-x:hidden;min-height:0 }
+.staff .scroll>* { flex-shrink:0 }
+.staff .empty { justify-content:center;padding:48px 16px;color:var(--sub);text-align:center }
+.staff .area { width:100%;justify-content:flex-start;text-align:left;padding:10px 8px }
+.staff .area small { margin-left:auto }
+.staff .area+.area, .staff .entry { border-top:1px solid var(--line);border-radius:0 }
+.staff .entry { padding:12px 0 }
+.staff .entry button.grow { justify-content:flex-start;text-align:left }
+.staff .strike { text-decoration:line-through;color:var(--sub) }
+.staff .link { padding:4px }
+.staff .bare { padding:0 }
+
+.staff .chosen, .staff .chosen:hover:not(:disabled) { background:var(--muted);font-weight:600;color:var(--fg) }
+
+.staff em { padding:1px 6px;margin-left:6px;border:1px solid var(--line);border-radius:5px;color:var(--sub);font-size:11px;font-style:normal }
+
+.staff .mobile { display:none }
+
+.staff .work { align-items:stretch;flex:1;min-height:0;gap:24px;padding:20px 16px 16px clamp(20px,2vw,36px) }
+.staff .directory { flex:1;container-type:inline-size }
+.staff .heading { padding:8px 0 24px }
+.staff .tools { padding-bottom:20px;gap:12px }
+.staff .filters { gap:4px }
+.staff .filters button { gap:6px;min-height:34px }
+.staff .filters small { padding:0 4px }
+.staff .sort { position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:8px;border:1px solid var(--line) }
+.staff .sort select { position:absolute;inset:0;opacity:0;width:100% }
+.staff .grid { display:grid;align-items:center;grid-template-columns:minmax(186px,1.6fr) minmax(74px,.68fr) minmax(140px,1.46fr) 48px minmax(74px,.7fr) 32px;gap:8px;padding:0 12px }
+.staff .head { height:40px;background:var(--bg);border-radius:8px;flex:none }
+.staff .emp { height:clamp(64px,8.2vh,80px);cursor:pointer;border-bottom:1px solid var(--line);transition:background .16s }
+.staff .rows { padding:4px 0 }
+.staff .ident { gap:12px }
+.staff .ident small { margin-top:2px }
+.staff .emp.sel, .staff .emp.sel:hover { background:var(--sel);border-radius:10px;border-color:transparent }
+.staff .mn { justify-self:start;padding:0 6px;font-variant-numeric:tabular-nums }
+.staff .status { gap:7px;white-space:nowrap }
+.staff .status:before { content:'';height:7px;width:7px;border-radius:50%;background:var(--fg-30) }
+.staff .working { color:var(--green) }
+.staff .ask { color:var(--orange) }
+.staff .working:before, .staff .ask:before { background:currentColor }
+.staff .tags { gap:6px;overflow:hidden }
+.staff .tags span { background:var(--muted);padding:3px 7px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;border-radius:6px }
+.staff .tags small { flex:none }
+.staff .profile { width:clamp(314px,24vw,368px);background:var(--card);border-radius:16px;padding:12px 20px 0;flex:none }
+.staff .hero { gap:2px;margin:0 0 20px }
+.staff .photo { position:relative;padding:0;border-radius:50%;margin-bottom:6px }
+.staff .hero button:disabled { opacity:1 }
+.staff .photo i { position:absolute;bottom:0;right:0;background:var(--paper);border-radius:50%;padding:5px }
+.staff .personName { position:relative;padding:2px 4px }
+.staff .personName svg { position:absolute;left:100%;color:var(--sub) }
+.staff .split>* { flex:1 }
+.staff .tabs { border-bottom:1px solid var(--line);gap:18px;margin:16px 0 0 }
+.staff .tabs button { min-height:42px;padding:0 2px;color:var(--sub);border-radius:0;border-bottom:2px solid transparent;background:none }
+.staff .tabs button.chosen { border-bottom-color:var(--fg);color:var(--fg) }
+.staff .info { margin:0 -12px;padding:0 12px 20px }
+.staff .info>.between { margin:14px 0 6px }
+.staff .info p, .staff .entry p { font-size:13px }
+.staff .info>.area { background:var(--muted);margin-top:16px }
+.staff .info .doing { background:var(--paper);padding:9px 12px }
+.staff .doing b { font-weight:500;font-size:13px }
+.staff .info .tags span { background:var(--paper) }
+.staff .chain { gap:6px }
+.staff .model { width:100%;background:var(--paper);border-radius:9px;display:flex;align-items:center;gap:4px;padding:8px 12px;text-align:left }
+.staff .model strong { font-weight:550;font-size:13px }
+.staff .model small { font-size:11px }
+.staff .number { padding:2px 6px;font-variant-numeric:tabular-nums }
+.staff .handle { cursor:grab;touch-action:none }
+.staff .target { outline:2px solid var(--accent) }
+
+
+.staff dialog { margin:auto;inset:0;border:none;outline:none;padding:0;color:var(--fg);background:var(--paper);border-radius:16px;width:min(460px,94vw);max-width:none;max-height:none;box-shadow:0 16px 80px var(--line-strong); }
+.staff dialog.wide { width:min(800px,94vw) }
+.staff dialog::backdrop { background:color-mix(in srgb, black 32%, transparent) }
+
+.staff .sheet { max-height:90dvh }
+.staff .sheet header, .staff .sheet footer { padding:16px 22px;flex:none }
+.staff .sheetbody { padding:0 24px 24px;overflow:auto }
+.staff .sheetbody h3, .staff .sheetbody p { margin-bottom:12px }
+.staff .sheetbody>.between { margin:16px 0 }
+.staff .sheetbody>.search, .staff .columns .search, .staff .field { width:100%;margin-bottom:12px }
+.staff .field { gap:6px;font-size:13px }
+.staff .field textarea { min-height:90px }
+.staff .stack { margin-top:8px }
+.staff .sheet footer { justify-content:flex-end;border-top:1px solid var(--line) }
+.staff .columns { display:grid;grid-template-columns:1fr 1fr;gap:24px }
+.staff .columns>div { min-width:0 }
+.staff .columns>.center { position:sticky;top:4px;align-self:start }
+.staff .columns .between { margin:8px 0;overflow-wrap:anywhere;font-size:13px }
+.staff .columns .between select, .staff .columns .between input { max-width:52% }
+.staff .columns .model { padding:6px 2px;background:var(--bg) }
+.staff .columns .option { padding-left:24px;font-size:13px }
+
+.staff .hub { width:min(900px,100%);margin:0 auto;padding:32px }
+.staff .hub>header { margin-bottom:24px }
+.staff .recruit { border-radius:16px;background:var(--card);padding:32px;gap:24px;margin:24px 0 40px }
+.staff .recruit p { margin:6px 0 18px }
+.staff .hrrow { padding:18px 8px;gap:16px }
+
+.staff .approval { background:var(--card);gap:12px }
+
+@container directory (max-width:710px){.staff .grid { grid-template-columns:minmax(170px,1.6fr) 72px 1fr 72px 32px }
+.staff .mn { display:none }
+.staff .tools { flex-wrap:wrap }
+.staff .filters button { padding-inline:6px }
+.staff .search { width:160px }
+.staff .grid { padding-inline:8px }
+}@container directory (max-width:560px){.staff .grid { grid-template-columns:1fr 68px 72px 32px }
+.staff .sk { display:none }
+.staff .tools>.row { width:100% }
+.staff .tools .search { width:auto;flex:1 }
+.staff .heading { flex-wrap:wrap }
+.staff .filters button { font-size:12px }
+.staff .heading .row button { font-size:12px;padding-inline:8px }
+}@container directory (max-width:420px){.staff .last { display:none }
+.staff .grid { grid-template-columns:1fr 62px 28px }
+.staff .heading { gap:12px }
+.staff .filters { gap:0 }
+.staff .filters button { gap:3px }
+.staff .heading h1 { font-size:21px }
+.staff .emp { gap:4px }
+.staff .ident { gap:8px }
+}
+.staff .grid {display:grid}
+.staff .profile {min-height:0;overflow:hidden}
+.staff .hero {text-align:center;overflow-wrap:anywhere}
+.staff .personName {max-width:94%}
+.staff .sheetbody, .staff .info {overflow-wrap:anywhere}
+.staff .info .tags span {white-space:normal;overflow-wrap:anywhere}
+.staff .info .model {flex-shrink:0}
+.staff .approval {margin-top:12px;gap:12px;padding:16px;border-radius:12px}
+.staff .sheetbody .columns > div {min-width:0}
+.staff .search input:focus-visible {outline:none}
+.staff .heading, .staff .tools, .staff .filters, .staff .hub .between {flex-wrap:wrap}
+.staff .work {position:relative}
+.staff .directory {container-name:directory}
+@container staff (max-width: 900px) { .staff .work{gap:16px;padding:16px}.staff .profile{width:300px;padding-inline:16px} }
+@container staff (max-width: 715px) { .staff .profile{display:none}.staff .profile.peek{display:flex;position:absolute;inset:8px 8px 8px auto;width:min(360px,95%);border:1px solid var(--line);z-index:4}.staff .mobile{display:flex}.staff .hub{padding:16px}.staff .recruit{flex-wrap:wrap;padding:20px} }
+@media(max-height:740px){.staff .hero .co-av{width:58px;height:58px}.staff .hero{margin-bottom:8px}.staff .tabs{margin-top:8px}.staff .info>.between{margin-top:6px}.staff .profile{padding-top:6px}.staff .heading{padding-bottom:14px}.staff .tools{padding-bottom:12px}}
+@media(max-width:720px){.staff .columns{grid-template-columns:100%}}
