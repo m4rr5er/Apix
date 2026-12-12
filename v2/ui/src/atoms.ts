@@ -606,6 +606,7 @@ export function messageQueueFamily(sessionId: string) {
 
 /** 数字员工数据版本号：主进程 company://changed 事件到达即自增，页面据此重取 */
 export const companyRevisionAtom = atom(0);
+export const arsenalRevisionAtom = atom(0);
 export const pendingMemoriesAtom = atom<import("./company").PendingMemory[]>([]);
 export const pendingErrorAtom = atom("");
 export const inboxRevisionAtom = atom(0);

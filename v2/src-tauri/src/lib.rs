@@ -1,5 +1,6 @@
 pub mod core;
 pub mod ipc;
+mod extension_ipc;
 
 use std::path::PathBuf;
 
@@ -309,6 +310,15 @@ pub fn run() {
             ipc::files_search,
             ipc::files_mention_index,
             ipc::arsenal_scan,
+            extension_ipc::skill_action,
+            extension_ipc::skill_assign,
+            extension_ipc::mcp_list_configs,
+            extension_ipc::mcp_change,
+            extension_ipc::mcp_check,
+            extension_ipc::channels_list,
+            extension_ipc::channels_change,
+            extension_ipc::channels_url,
+            extension_ipc::channels_dismiss,
             ipc::providers_list,
             ipc::provider_save,
             ipc::provider_delete,

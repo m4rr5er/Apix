@@ -217,6 +217,12 @@ impl CompanyService {
 
     // ---------------- 员工 ----------------
 
+    pub fn assign_skill(&self, id:&str,name:&str,selected:&[String])->Result<(),String>{
+        self.lock().assign_skill(id,name,selected)?;
+        self.emit(json!({"kind":"employees"}));
+        Ok(())
+    }
+
     pub fn list_employees(&self) -> Result<Vec<Employee>, String> {
         self.lock().list_employees()
     }

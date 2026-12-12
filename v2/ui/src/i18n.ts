@@ -251,7 +251,8 @@ const en: Record<string, string> = {
 // 公司域（数字员工）文案：单独一文件维护，这里合并进来，缺 key 仍回落中文
 import { companyEn } from "./companyCopy";
 import { notebookEn } from "./notebook/copy";
-Object.assign(en, companyEn, notebookEn);
+import { extensionEn } from "./extensions/copy";
+Object.assign(en, companyEn, notebookEn, extensionEn);
 
 export function translate(zh: string, lang: string | undefined): string {
   if (lang !== "en") return zh;

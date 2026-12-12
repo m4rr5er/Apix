@@ -1,8 +1,6 @@
 //! core/arsenal — read-only scan of the pi arsenal: skills, prompts, packages.
 //!
-//! v2 scope decision: the extensions center is a READ-ONLY inventory in phase 3 —
-//! see what pi sees. Install/remove/enable-toggle management stays in v1 until the
-//! write paths earn their complexity budget. pi's own layouts are authoritative:
+//! Skill edits live in skill_library. Pi's layouts are authoritative:
 //!   skills    ~/.pi/agent/skills/<name>/SKILL.md  (YAML frontmatter: name/description/when_to_use)
 //!   prompts   ~/.pi/agent/prompts/*.md
 //!   packages  ~/.pi/agent/settings.json -> packages[] (npm specs), skills[] (+/-path overrides)
@@ -47,6 +45,7 @@ pub struct ArsenalScan {
 }
 
 pub fn pi_agent_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from).filter(|p|p.is_absolute()){return dir;}
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".into());
@@ -56,7 +55,7 @@ pub fn pi_agent_dir() -> PathBuf {
 /// Minimal YAML frontmatter field extraction — the same cheap-scan doctrine as
 /// sessions.rs: no serde_yaml dependency for three flat keys. Frontmatter is the
 /// `---` delimited head block; lines are `key: value` (value may be empty).
-fn frontmatter_field(body: &str, key: &str) -> String {
+pub(super) fn frontmatter_field(body: &str, key: &str) -> String {
     let fm = match body.strip_prefix("---") {
         Some(rest) => match rest.find("\n---") {
             Some(end) => &rest[..end],
@@ -68,7 +67,11 @@ fn frontmatter_field(body: &str, key: &str) -> String {
     for line in fm.lines() {
         let trimmed = line.trim_start();
         if let Some(value) = trimmed.strip_prefix(needle.as_str()) {
-            return value.trim().to_string();
+            let value = value.trim();
+            if value.starts_with('"') {
+                if let Ok(text) = serde_json::from_str::<String>(value) { return text; }
+            }
+            return value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(value).to_string();
         }
     }
     String::new()
@@ -108,24 +111,29 @@ fn packages_from_settings(settings_raw: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A negative selector is exact: disabling foo must not disable foo-bar.
+pub(super) fn matches_skill(pattern:&str,path:&str,id:&str)->bool{
+    let norm=|p:&str|p.replace('\\',"/").to_lowercase();
+    let p=norm(pattern);let p=p.trim_end_matches('/').trim_start_matches("./");
+    let path=norm(path);let id=norm(id);
+    p==path||path.strip_suffix("/skill.md")==Some(p)||p==format!("skills/{id}")||p==format!("skills/{id}/skill.md")
+}
+
 fn scan_skills_root(skills_dir: &Path, disabled: &[String], builtin: bool) -> Vec<ArsenalSkill> {
     let mut skills = vec![];
     if let Ok(entries) = fs::read_dir(skills_dir) {
         for entry in entries.flatten() {
             let dir = entry.path();
-            if !dir.is_dir() {
+            if !entry.file_type().is_ok_and(|kind|kind.is_dir()) {
                 continue;
             }
             let skill_file = dir.join("SKILL.md");
-            let Ok(body) = fs::read_to_string(&skill_file) else {
+            let Ok(Some(body)) = super::extension_files::read(&skill_file,super::skill_library::LIMIT) else {
                 continue;
             };
             let dir_name = entry.file_name().to_string_lossy().to_string();
             let path_str = skill_file.to_string_lossy().to_string();
-            let normalized = path_str.replace('/', "\\").to_lowercase();
-            let enabled = !disabled
-                .iter()
-                .any(|d| normalized.contains(d.as_str()) || d.contains(normalized.as_str()));
+            let enabled = !disabled.iter().any(|d|matches_skill(d,&path_str,&dir_name));
             let size_bytes = fs::metadata(&skill_file).map(|m| m.len()).unwrap_or(0);
             let name = frontmatter_field(&body, "name");
             skills.push(ArsenalSkill {
@@ -136,7 +144,7 @@ fn scan_skills_root(skills_dir: &Path, disabled: &[String], builtin: bool) -> Ve
                 },
                 dir_name,
                 description: frontmatter_field(&body, "description"),
-                when_to_use: frontmatter_field(&body, "when_to_use"),
+                when_to_use: { let v=frontmatter_field(&body,"when_to_use");if v.is_empty(){frontmatter_field(&body,"when-to-use")}else{v} },
                 path: path_str,
                 enabled,
                 size_bytes,
@@ -213,7 +221,7 @@ fn mark_product_skills(skills: &mut [ArsenalSkill], bundled_names: &HashSet<Stri
 }
 
 pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
-    let settings_raw = fs::read_to_string(agent_dir.join("settings.json")).unwrap_or_default();
+    let settings_raw = super::extension_files::read(&agent_dir.join("settings.json"),super::extension_files::MAX_CONFIG).ok().flatten().unwrap_or_default();
     let disabled = disabled_skill_paths(&settings_raw);
     let packages = packages_from_settings(&settings_raw);
 
@@ -262,6 +270,12 @@ pub fn scan_arsenal(agent_dir: &Path) -> ArsenalScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontmatter_description_roundtrips_quoted_yaml() {
+        let body="---\nname: example\ndescription: \"Weekly notes\"\n---\n";
+        assert_eq!(frontmatter_field(body,"description"),"Weekly notes");
+    }
 
     #[test]
     fn frontmatter_extracts_flat_fields() {

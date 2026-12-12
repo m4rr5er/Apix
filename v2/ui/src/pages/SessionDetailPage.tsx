@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
 import { PortraitImage } from "../components/RoomPortrait";
@@ -172,7 +172,7 @@ export function SessionDetailPage() {
     if (openMenu === "mode") {
       bridge.securityGetLevel().then((r) => { setSecLevel(r.level); setSecLevels(r.levels); }).catch(() => {});
     }
-    if (openMenu === "plus") bridge.arsenalScan().then((r) => setArsenalSkills(r.skills as never)).catch(() => {});
+    if (openMenu === "plus") bridge.arsenalScan().then((r) => setArsenalSkills(r.skills.filter(s => s.enabled))).catch(() => {});
     if (openMenu === "plus" || openMenu === "identity") {
       // 数字员工是身份的唯一数据源：取公司库，顺手灌进缓存供 spawn 拼人格
       companyApi.listEmployees().then((list) => {
@@ -482,6 +482,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const sendShortcut = settings?.send_shortcut ?? "enter-send";
   const shiftSends = sendShortcut === "shift-enter-send";
 
+  const arsenalRevision = useAtomValue(arsenalRevisionAtom);
+  useEffect(() => { setArsenal(null); }, [arsenalRevision]);
   // slash-command discovery: skills and prompt templates pi expands natively —
   // the composer only needs the name list; pi does the expansion at prompt time
   const [arsenal, setArsenal] = useState<{ skills: { dirName: string; name: string; description: string; enabled: boolean }[]; prompts: { name: string }[] } | null>(null);
@@ -506,7 +508,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     const items: { label: string; detail: string; insert: string }[] = [];
     for (const sk of arsenal.skills) {
       if (!sk.enabled) continue;
-      const token = "skill:" + sk.dirName;
+      const token = "skill:" + (sk.name || sk.dirName);
       if (token.toLowerCase().includes(query) || sk.name.toLowerCase().includes(query)) {
         items.push({ label: "/" + token, detail: sk.description || sk.name, insert: "/" + token + " " });
       }
@@ -2700,8 +2702,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       <div className="composer-menu-scroll">
                         {arsenalSkills.map((s) => (
                           <button key={s.name} className="composer-menu-item" data-tip={s.description || s.name}
-                            onClick={() => { insertAtCaret("/" + s.name + " "); setOpenMenu(null); }}>
-                            <span className="composer-menu-item-label">/{s.name}</span>
+                            onClick={() => { insertAtCaret("/skill:" + s.name + " "); setOpenMenu(null); }}>
+                            <span className="composer-menu-item-label">/skill:{s.name}</span>
                           </button>
                         ))}
                       </div>

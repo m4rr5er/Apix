@@ -24,6 +24,8 @@ pub struct AppState {
     pub user_data_dir: PathBuf,
     pub settings: Mutex<SettingsStore>,
     pub notebook_io: Mutex<()>,
+    pub extension_io: Mutex<()>,
+    pub channels: crate::core::channels::Channels,
     pub projects: Mutex<ProjectStore>,
     /// None when pi is not installed — commands needing it fail with a clean error,
     /// the shell itself must still boot (pi-less machines can browse/migrate).
@@ -160,6 +162,8 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     let state = Arc::new(AppState {
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
         notebook_io: Mutex::new(()),
+        extension_io: Mutex::new(()),
+        channels: crate::core::channels::Channels::new(&user_data_dir),
         projects: Mutex::new(projects),
         pihost,
         terminal: Arc::new(TerminalManager::new()),
@@ -169,6 +173,9 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         user_data_dir,
     });
 
+    if let Err(error) = state.channels.load(&app) {
+        eprintln!("[extensions] channel initialization failed: {error}");
+    }
     Ok(state)
 }
 

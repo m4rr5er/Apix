@@ -361,6 +361,21 @@ impl CompanyStore {
             .map_err(|e| format!("upsert employee: {e}"))
     }
 
+    /// One transaction for an assignment across the roster; preserve every other skill and runtime field.
+    pub fn assign_skill(&mut self,id:&str,name:&str,selected:&[String])->Result<(),String>{
+        let employees=self.list_employees()?;
+        if selected.iter().any(|s|!employees.iter().any(|e|e.id==*s&&!e.builtin)){return Err("Invalid employee selection".into())}
+        let tx=self.conn.transaction().map_err(|e|e.to_string())?;
+        for mut emp in employees.into_iter().filter(|e|!e.builtin){
+            let has=emp.skills.iter().any(|s|s==id||s==name);
+            let want=selected.contains(&emp.id);
+            if has==want{continue}
+            if want{if emp.skills.len()>=128{return Err("Too many skills".into())}emp.skills.push(id.into())}else{emp.skills.retain(|s|s!=id&&s!=name)}
+            tx.execute("UPDATE employees SET skills=?1, updated_at=?2 WHERE id=?3",params![json_vec(&emp.skills),now_ms() as i64,emp.id]).map_err(|e|e.to_string())?;
+        }
+        tx.commit().map_err(|e|e.to_string())
+    }
+
     pub fn get_employee(&self, id: &str) -> Result<Option<Employee>, String> {
         let sql = format!("SELECT {} FROM employees WHERE id=?1", Self::EMP_COLS);
         self.conn
@@ -884,6 +899,19 @@ mod tests {
         let s = CompanyStore::open_memory().unwrap();
         s.upsert_employee(&emp("e1", "逆向分析师")).unwrap();
         drop(s);
+    }
+
+    #[test]
+    fn skill_assignment_is_atomic_and_preserves_other_fields() {
+        let mut store=CompanyStore::open_memory().unwrap();
+        let a=emp("a","Alice");let mut b=emp("b","Bob");b.skills.push("design".into());
+        store.upsert_employee(&a).unwrap();store.upsert_employee(&b).unwrap();
+        assert!(store.assign_skill("ux","design", &["a".into(),"gone".into()]).is_err());
+        assert_eq!(store.get_employee("a").unwrap().unwrap().skills,a.skills);
+        store.assign_skill("ux","design", &["a".into()]).unwrap();
+        let got=store.get_employee("a").unwrap().unwrap();
+        assert!(got.skills.contains(&"ux".to_string()));assert_eq!(got.model_chain,a.model_chain);
+        assert_eq!(store.get_employee("b").unwrap().unwrap().skills,a.skills);
     }
 
     #[test]

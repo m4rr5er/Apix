@@ -1,4 +1,8 @@
 pub mod arsenal;
+pub mod extension_files;
+pub mod skill_library;
+pub mod mcp_config;
+pub mod channels;
 pub mod company;
 pub mod files;
 pub mod git;

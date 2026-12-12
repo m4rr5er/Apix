@@ -1,0 +1,15 @@
+@config "../../tailwind.extensions.cjs";
+@tailwind utilities;
+#extension-center {
+ @apply flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden;
+ container: extensions / inline-size;
+ --ex-paper:var(--bg-3);
+ --ex-hover:var(--bg-4);
+ --ex-input:var(--bg-3);
+ --ex-iris:#b4a0fa;--ex-jade:#70cbab;--ex-amber:#eabb67;--ex-blue:#84b2ff;--ex-rose:#f69eae;--ex-mint:#75d4ce;--ex-slate:#bdc5d6;
+}
+html[data-theme="light"] #extension-center {
+ --ex-paper:var(--bg-2);--ex-hover:var(--bg-0);--ex-input:var(--bg-0);
+ --ex-iris:#7653cb;--ex-jade:#178760;--ex-amber:#be7716;--ex-blue:#346fe0;--ex-rose:#c35275;--ex-mint:#078983;--ex-slate:#515e75;
+}
+@keyframes ex-enter {from {transform:translateX(20px);opacity:0}}
