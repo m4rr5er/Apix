@@ -722,6 +722,17 @@ pub async fn company_set_avatar(state: State<'_, Arc<AppState>>, employee_id: St
 }
 
 #[tauri::command]
+pub async fn company_room_cover(state: State<'_, Arc<AppState>>, room_id: String, version: String) -> Result<Option<String>, String> {
+    Ok(state.company.room_cover(&room_id, &version)?.map(crate::core::company::cover::encode))
+}
+
+#[tauri::command]
+pub async fn company_set_room_cover(state: State<'_, Arc<AppState>>, room_id: String, image: Option<String>) -> Result<Option<String>, String> {
+    let png = image.as_deref().map(crate::core::company::cover::decode).transpose()?;
+    state.company.set_room_cover(&room_id, png)
+}
+
+#[tauri::command]
 pub async fn company_list_rooms(state: State<'_, Arc<AppState>>, include_archived: Option<bool>) -> Result<Value, String> {
     let rooms = state.company.list_rooms(include_archived.unwrap_or(false))?;
     serde_json::to_value(rooms).map_err(|e| e.to_string())

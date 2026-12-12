@@ -13,7 +13,8 @@ import {
 } from "../atoms";
 import { ct } from "../companyCopy";
 import { MIcon } from "../components/MIcon";
-import { Avatar, AvatarSheet } from "./EmployeeAvatar";
+import { Avatar } from "../components/RoomPortrait";
+import { AvatarSheet } from "./EmployeeAvatar";
 import { StaffMemory, Runs } from "./StaffActivity";
 import { StaffInbox } from "./StaffInbox";
 import { B, Search, Sheet, Details, ChainConfig, SkillConfig, ModelRows, type Close } from "./StaffControls";
@@ -302,13 +303,9 @@ function Directory({
 						</div>
 					</div>
 					<div className="center hero">
-						<B c="photo" t={ct("编辑头像")} disabled={p.builtin} onClick={() => show("avatar", p)}>
+						<B c="photo" t={ct("编辑头像")} onClick={() => show("avatar", p)}>
 							<Face p={p} size="s72" />
-							{!p.builtin && (
-								<i>
-									<MIcon name="edit" size={14} />
-								</i>
-							)}
+							<i><MIcon name="edit" size={14} /></i>
 						</B>
 						<B c="personName" disabled={p.builtin} onClick={() => show("edit", p)}>
 							{p.name}

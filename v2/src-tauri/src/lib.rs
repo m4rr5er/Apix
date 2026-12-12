@@ -323,6 +323,8 @@ pub fn run() {
             ipc::company_upsert_employee,
             ipc::company_delete_employee,
             ipc::company_set_avatar,
+            ipc::company_room_cover,
+            ipc::company_set_room_cover,
             ipc::company_list_rooms,
             ipc::company_create_room,
             ipc::company_update_room,

@@ -160,6 +160,7 @@ mod tests {
     fn room() -> Room {
         Room {
             id: "r1".into(),
+            cover_version: None,
             kind: RoomKind::Group,
             title: "逆向小队".into(),
             project_id: None,

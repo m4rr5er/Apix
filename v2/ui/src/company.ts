@@ -1,5 +1,6 @@
 // company — 数字员工的前端契约层（IPC 封装 + 头像引擎 + @解析的展示侧）。
 // 设计纪律：所有写操作走 IPC，本地只做乐观/视图状态；@ 的权威解析在主进程。
+import { avatarKey } from "./roomAppearance";
 import { invoke } from "@tauri-apps/api/core";
 
 // ---------------- 契约 ----------------
@@ -34,6 +35,7 @@ export type ReplyMode = "mentions" | "all" | "duty";
 export type Room = {
 	id: string;
 	kind: RoomKind;
+	cover_version: string | null;
 	title: string;
 	project_id: string | null;
 	cwd: string | null;
@@ -108,6 +110,8 @@ export type MemorySnapshot = {
 // ---------------- IPC ----------------
 
 export const companyApi = {
+	roomCover: (roomId: string, version: string) => invoke<string | null>("company_room_cover", { roomId, version }),
+	setRoomCover: (roomId: string, image: string | null) => invoke<string | null>("company_set_room_cover", { roomId, image }),
 	pendingMemories: () => invoke<PendingMemory[]>("company_pending_memories"),
 	patchProfile: (employeeId: string, patch: Partial<Pick<Employee,"skills"|"name"|"role"|"purpose"|"system_prompt"|"model_chain">>) => invoke<Employee>("company_patch_profile", {employeeId,patch}),
 	listEmployees: () => invoke<Employee[]>("company_list_employees"),
@@ -192,12 +196,11 @@ const uriCache = new Map<string, string>();
 /** 同步取缓存中的头像；未生成时返回 null（调用方 render 字母兜底，再异步补图）。 */
 export function avatarUriCached(avatar: AgentAvatar | null): string | null {
 	if (!avatar) return null;
-	const key = `${avatar.style}|${avatar.seed}|${JSON.stringify(avatar.options ?? {})}`;
-	return uriCache.get(key) ?? null;
+	return uriCache.get(avatarKey(avatar)) ?? null;
 }
 
 export async function buildAvatarUri(avatar: AgentAvatar): Promise<string | null> {
-	const key = `${avatar.style}|${avatar.seed}|${JSON.stringify(avatar.options ?? {})}`;
+	const key = avatarKey(avatar);
 	const hit = uriCache.get(key);
 	if (hit) return hit;
 	const engine = await loadAvatarEngine();

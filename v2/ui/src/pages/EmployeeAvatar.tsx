@@ -1,4 +1,4 @@
-import { type CSSProperties, useRef, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
 	type AgentAvatar,
 	AVATAR_BG,
@@ -8,41 +8,13 @@ import {
 	loadStyleProps,
 	propLabel,
 	propValueLabel,
-	randomAvatar,
 	type StyleProp,
 } from "../company";
 import { MIcon } from "../components/MIcon";
 import { ct } from "../companyCopy";
-export function Avatar({ avatar, name, size = "s32", hue }: { avatar: AgentAvatar | null; name?: string; size?: string; hue?: string }) {
-	const key = avatar ? `${avatar.style}|${avatar.seed}|${JSON.stringify(avatar.options ?? {})}` : "";
-	const [uri, setUri] = useState<string | null>(() => avatarUriCached(avatar));
-	useEffect(() => {
-		let live = true;
-		const cached = avatarUriCached(avatar);
-		if (cached) {
-			setUri(cached);
-			return;
-		}
-		setUri(null);
-		if (!avatar) return;
-		void buildAvatarUri(avatar).then((u) => {
-			if (live) setUri(u);
-		});
-		return () => {
-			live = false;
-		};
-		// key 覆盖 style/seed/options 的全部变化
-	}, [key, avatar]);
-	return (
-		<span className={`co-av ${size}`} style={{ "--hue": hue ?? "#8e8e93" } as CSSProperties}>
-			{uri ? <img src={uri} alt="" draggable={false} /> : (name ?? "?").slice(0, 1)}
-		</span>
-	);
-}
-
 export function AvatarSheet({ initial, onCancel, onSave }: { initial: AgentAvatar; onCancel: () => void; onSave: (a: AgentAvatar) => Promise<void> | void }) {
 	const [draft, setDraft] = useState<AgentAvatar>(initial);
-	const previewRef = useRef<string | null>(null);
+	const [saving, setSaving] = useState(false);
 	const [preview, setPreview] = useState<string | null>(avatarUriCached(initial));
 	const [props, setProps] = useState<StyleProp[]>([]);
 
@@ -53,7 +25,7 @@ export function AvatarSheet({ initial, onCancel, onSave }: { initial: AgentAvata
 		return () => {
 			live = false;
 		};
-	}, [draft.style]);
+	}, [draft.style, draft.options]);
 
 	const setOpt = (prop: string, value: unknown) =>
 		setDraft((d) => {
@@ -67,7 +39,6 @@ export function AvatarSheet({ initial, onCancel, onSave }: { initial: AgentAvata
 		let live = true;
 		void buildAvatarUri(draft).then((u) => {
 			if (live) {
-				previewRef.current = u;
 				setPreview(u);
 			}
 		});
@@ -79,7 +50,7 @@ export function AvatarSheet({ initial, onCancel, onSave }: { initial: AgentAvata
 	const bg = (draft.options?.backgroundColor as string[] | undefined)?.[0] ?? "transparent";
 
 	return (
-		<div className="co-scrim" onClick={(e) => e.target === e.currentTarget && onCancel()}>
+		<div className="co-scrim" onClick={(e) => !saving && e.target === e.currentTarget && onCancel()}>
 			<div className="co-sheet">
 				<div className="co-sheet-head">
 					<div className="co-sheet-title">{ct("员工头像")}</div>
@@ -202,10 +173,10 @@ export function AvatarSheet({ initial, onCancel, onSave }: { initial: AgentAvata
 					</div>
 				</div>
 				<div className="co-sheet-foot">
-					<button className="co-btn" onClick={onCancel}>
+					<button className="co-btn" disabled={saving} onClick={onCancel}>
 						取消
 					</button>
-					<button className="co-btn is-primary" onClick={() => void onSave(draft)}>
+					<button className="co-btn is-primary" disabled={saving || !preview} onClick={async () => { setSaving(true); try { await onSave(draft); } finally { setSaving(false); } }}>
 						完成
 					</button>
 				</div>

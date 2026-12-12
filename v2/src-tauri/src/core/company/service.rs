@@ -255,18 +255,22 @@ impl CompanyService {
     }
 
     pub fn set_avatar(&self, employee_id: &str, avatar: AgentAvatar) -> Result<Employee, String> {
-        let mut e = self
-            .lock()
-            .get_employee(employee_id)?
-            .ok_or_else(|| format!("employee not found: {employee_id}"))?;
-        e.avatar = Some(avatar);
-        e.updated_at = now_ms();
-        self.lock().upsert_employee(&e)?;
+        let e = self.lock().set_avatar(employee_id, &avatar)?;
         self.emit(json!({ "kind": "employees", "employeeId": employee_id }));
         Ok(e)
     }
 
     // ---------------- 房间 ----------------
+
+    pub fn room_cover(&self, id: &str, version: &str) -> Result<Option<Vec<u8>>, String> {
+        self.lock().room_cover(id, version)
+    }
+
+    pub fn set_room_cover(&self, id: &str, png: Option<Vec<u8>>) -> Result<Option<String>, String> {
+        let version = self.lock().set_room_cover(id, png)?;
+        self.emit(json!({ "kind": "rooms", "roomId": id }));
+        Ok(version)
+    }
 
     pub fn list_rooms(&self, include_archived: bool) -> Result<Vec<Room>, String> {
         self.lock().list_rooms(include_archived)
@@ -294,6 +298,7 @@ impl CompanyService {
         };
         let room = Room {
             id,
+            cover_version: None,
             kind: input.kind.clone(),
             title: if input.title.trim().is_empty() { "新建群聊".into() } else { input.title.trim().to_string() },
             project_id: input.project_id,

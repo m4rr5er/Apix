@@ -5,7 +5,7 @@ import { companyAsksAtom, securityAsksAtom, inboxRevisionAtom, pendingMemoriesAt
 import { ct } from "../companyCopy";
 import { companyApi, type Employee, type Room } from "../company";
 import { B } from "./StaffControls";
-import { Avatar } from "./EmployeeAvatar";
+import { Avatar } from "../components/RoomPortrait";
 
 /** The room and inbox share a single approval queue. Retain failed requests for retry. */
 export function useAnswerAsk() {

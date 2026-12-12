@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 CREATE INDEX IF NOT EXISTS idx_rooms_kind ON rooms(kind, archived);
 
+CREATE TABLE IF NOT EXISTS room_covers (
+    room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    png BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS messages (
 	id TEXT PRIMARY KEY,
 	room_id TEXT NOT NULL,
@@ -271,11 +277,12 @@ impl CompanyStore {
             unread: r.get::<_, i64>(15)? as u32,
             created_at: r.get::<_, i64>(16)? as u64,
             updated_at: r.get::<_, i64>(17)? as u64,
+            cover_version: r.get(18)?,
         })
     }
 
     const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at";
-    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at";
+    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at,(SELECT version FROM room_covers WHERE room_id=rooms.id)";
     const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,tools,duration_ms,started_at,ended_at,created_at";
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -388,6 +395,35 @@ impl CompanyStore {
     }
 
     // ---------------- rooms ----------------
+
+    /// Do not replace other profile fields when a turn finishes during editing.
+    pub fn set_avatar(&self, id: &str, avatar: &AgentAvatar) -> Result<Employee, String> {
+        let value = serde_json::to_string(avatar).map_err(|e| e.to_string())?;
+        self.conn.execute("UPDATE employees SET avatar=?2,updated_at=?3 WHERE id=?1", params![id,value,now_ms() as i64])
+            .map_err(|e| e.to_string())?;
+        self.get_employee(id)?.ok_or_else(|| "employee not found".into())
+    }
+
+    pub fn room_cover(&self, id: &str, version: &str) -> Result<Option<Vec<u8>>, String> {
+        self.conn.query_row("SELECT png FROM room_covers WHERE room_id=?1 AND version=?2", params![id,version], |r| r.get(0))
+            .optional().map_err(|e| e.to_string())
+    }
+
+    pub fn set_room_cover(&self, id: &str, bytes: Option<Vec<u8>>) -> Result<Option<String>, String> {
+        if !matches!(self.get_room(id)?.map(|r| r.kind), Some(RoomKind::Group)) {
+            return Err("group not found".into());
+        }
+        if let Some(bytes) = bytes {
+            let version = uuid::Uuid::new_v4().to_string();
+            self.conn.execute("INSERT INTO room_covers(room_id,version,png) VALUES (?1,?2,?3)
+                ON CONFLICT(room_id) DO UPDATE SET version=excluded.version, png=excluded.png", params![id, version, bytes])
+                .map_err(|e| e.to_string())?;
+            Ok(Some(version))
+        } else {
+            self.conn.execute("DELETE FROM room_covers WHERE room_id=?1", [id]).map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+    }
 
     pub fn insert_room(&self, r: &Room) -> Result<(), String> {
         self.conn
@@ -822,6 +858,7 @@ mod tests {
     fn room(id: &str) -> Room {
         Room {
             id: id.into(),
+            cover_version: None,
             kind: RoomKind::Group,
             title: "逆向小队".into(),
             project_id: None,
@@ -858,6 +895,41 @@ mod tests {
         assert_eq!(got.model_chain, vec!["opus-4.6"]);
         assert_eq!(got.avatar.unwrap().style, "personas");
         assert_eq!(got.skills, vec!["ghidra"]);
+    }
+
+    #[test]
+    fn room_cover_is_versioned_and_independent_of_members() {
+        let db = CompanyStore::open_memory().unwrap();
+        let mut group = room("g");
+        db.insert_room(&group).unwrap();
+        let version = db.set_room_cover("g", Some(vec![1])).unwrap().unwrap();
+        group.employee_ids.push("new".into());
+        db.update_room(&group).unwrap();
+        assert_eq!(db.list_rooms(false).unwrap()[0].cover_version.as_ref(), Some(&version));
+        assert_eq!(db.room_cover("g", &version).unwrap(), Some(vec![1]));
+        db.set_room_cover("g", Some(vec![2])).unwrap();
+        assert!(db.room_cover("g", &version).unwrap().is_none());
+        db.set_room_cover("g", None).unwrap();
+        assert!(db.get_room("g").unwrap().unwrap().cover_version.is_none());
+        let mut dm = room("d");
+        dm.kind = RoomKind::Dm;
+        db.insert_room(&dm).unwrap();
+        assert!(db.set_room_cover("d", Some(vec![1])).is_err());
+    }
+
+    #[test]
+    fn builtin_avatar_edit_preserves_active_task_and_protection() {
+        let db = CompanyStore::open_memory().unwrap();
+        let mut hr = emp(HR_EMPLOYEE_ID, "HR");
+        hr.builtin = true;
+        db.upsert_employee(&hr).unwrap();
+        db.set_employee_status(&hr.id, &EmployeeStatus::Working, "review").unwrap();
+        let mut avatar = hr.avatar.unwrap();
+        avatar.seed = "new".into();
+        let updated = db.set_avatar(&hr.id, &avatar).unwrap();
+        assert_eq!(updated.avatar.unwrap().seed, "new");
+        assert!(updated.builtin);
+        assert_eq!(updated.task, "review");
     }
 
     #[test]

@@ -178,6 +178,9 @@ impl Default for ReplyMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Room {
     pub id: String,
+    /// Only carry a version on the hot room list path, not the thumbnail bytes.
+    #[serde(default)]
+    pub cover_version: Option<String>,
     pub kind: RoomKind,
     pub title: String,
     pub project_id: Option<String>,

@@ -9,7 +9,8 @@ import {StaffMemory} from './StaffActivity';
 import { MIcon } from "../components/MIcon";
 import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
-import { Avatar } from "./EmployeeAvatar";
+import { Avatar, RoomPortrait } from "../components/RoomPortrait";
+import { RoomCoverSheet } from "./RoomCoverSheet";
 import { roomDraftsAtom, selectedEmployeeAtom, currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
@@ -59,6 +60,8 @@ function RoomView() {
 	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
 	const [inviteOpen, setInviteOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [editingCover, setEditingCover] = useState(false);
+	const request = useRef(0);
 	// 房间内审批：公司员工的会话 id 是 `company-<roomId>-<employeeId>`，
 	// 据此把全局审批队列里属于本房间的挑出来，做成房内卡片（全局浮层仍然兜底）。
 	const asks = useAtomValue(securityAsksAtom);
@@ -88,6 +91,7 @@ function RoomView() {
 
 	const load = useCallback(async () => {
 		if (!roomId) return;
+		const ticket = ++request.current;
 		try {
 			const [rooms, emps, msgs, tns] = await Promise.all([
 				companyApi.listRooms(true),
@@ -95,6 +99,7 @@ function RoomView() {
 				companyApi.listMessages(roomId, null, 80),
 				companyApi.listTurns(roomId),
 			]);
+			if (ticket !== request.current) return;
 			setRoom(rooms.find((r) => r.id === roomId) ?? null);
 			setRoomTitles(Object.fromEntries(rooms.map((r) => [r.id, r.title])));
 			setEmployees(emps);
@@ -268,11 +273,11 @@ function RoomView() {
 					))}
 			</div>
 			<div className="co-room-head">
-				{room.kind === "dm" ? (
-					<Avatar avatar={members[0]?.avatar ?? null} name={members[0]?.name} size="s36" />
-				) : (
-					<Cluster employees={members} />
-				)}
+				{room.kind === "group" ? (
+					<button className="co-cover-trigger" title={ct("编辑群聊封面")} aria-label={ct("编辑群聊封面")} onClick={() => setEditingCover(true)}>
+						<RoomPortrait room={room} people={members} size="lg" />
+					</button>
+				) : <RoomPortrait room={room} people={members} size="lg" />}
 				<div style={{ minWidth: 0 }}>
 					<div className="co-room-name">{room.title}</div>
 					<div className="co-room-meta">
@@ -334,9 +339,13 @@ function RoomView() {
 				</div>
 			</div>
 
+			{editingCover && room.kind === "group" && <RoomCoverSheet room={room} members={members} close={() => setEditingCover(false)} />}
 			{settingsOpen && (
 				<div className="co-room-settings">
 					<div className="co-pop-head">{ct("房间设置")}</div>
+					{room.kind === "group" && <button className="co-btn is-ghost" onClick={() => {setSettingsOpen(false);setEditingCover(true)}}>
+						<MIcon name="edit" />{ct("编辑群聊封面")}
+					</button>}
  {room.kind==='group'&&<label className="co-opt">{ct('值班人')}<select value={duty?.id??''} onChange={e=>void companyApi.updateRoom(room.id,{dutyEmployeeId:e.target.value}).then(load).catch(e=>setToast(String(e)))}>{members.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
 					<label className="co-opt" style={{ padding: "4px 8px" }}>
 						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>{ct("回复方式")}</span>
@@ -773,35 +782,6 @@ function InviteSheet({
 function useSetPage() {
 	const [, setPage] = useAtom(pageAtom);
 	return setPage;
-}
-
-function Cluster({ employees }: { employees: Employee[] }) {
-	const n = Math.min(employees.length, 4);
-	return (
-		<span className={`co-cluster lg${n <= 1 ? " solo" : n === 2 ? " pair" : ""}`}>
-			{employees.slice(0, 4).map((e) => (
-				<i key={e.id}>
-					<MiniAvatar employee={e} />
-				</i>
-			))}
-		</span>
-	);
-}
-
-function MiniAvatar({ employee }: { employee: Employee }) {
-	const [uri, setUri] = useState<string | null>(null);
-	useEffect(() => {
-		let live = true;
-		void import("../company").then(({ buildAvatarUri }) =>
-			void buildAvatarUri(employee.avatar ?? { style: "personas", seed: employee.id, options: {} }).then(
-				(u) => live && setUri(u),
-			),
-		);
-		return () => {
-			live = false;
-		};
-	}, [employee.avatar, employee.id]);
-	return uri ? <img src={uri} alt="" /> : null;
 }
 
 function MessageRow({

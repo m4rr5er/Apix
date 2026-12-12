@@ -37,7 +37,8 @@ import {
   companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
 } from "../atoms";
 import { bridge, type Project, type ScannedSession } from "../bridge";
-import { buildAvatarUri, companyApi, relativeTime, type Employee, type Room } from "../company";
+import { RoomPortrait } from "./RoomPortrait";
+import { companyApi, relativeTime, type Employee, type Room } from "../company";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -199,41 +200,15 @@ function RoomRow({
 	people: Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
 	onOpen: () => void;
 }) {
-	const [avatars, setAvatars] = useState<string[]>([]);
 	const members = room.employee_ids
 		.map((id) => people.find((p) => p.id === id))
 		.filter(Boolean) as Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
 	const first = members[0] ?? null;
 
-	useEffect(() => {
-		let live = true;
-		void Promise.all(
-			members.slice(0, 4).map((m) => buildAvatarUri(m.avatar ?? { style: "personas", seed: m.id, options: {} })),
-		).then((uris) => {
-			if (live) setAvatars(uris.filter(Boolean) as string[]);
-		});
-		return () => {
-			live = false;
-		};
-		// members 由 people 派生，依赖 id 列表 + 头像引用即可
-	}, [room.employee_ids.join("|"), people]);
-
 	const working = room.last_preview?.includes("正在") ?? false;
 	return (
 		<button className="co-room-row" onClick={onOpen}>
-			{room.kind === "dm" ? (
-				<span className="co-av s32">
-					{avatars[0] ? <img src={avatars[0]} alt="" /> : (first?.name ?? "?").slice(0, 1)}
-				</span>
-			) : (
-				<span className={`co-cluster${avatars.length <= 1 ? " solo" : avatars.length === 2 ? " pair" : ""}`}>
-					{avatars.slice(0, 4).map((u, i) => (
-						<i key={i}>
-							<img src={u} alt="" />
-						</i>
-					))}
-				</span>
-			)}
+			<RoomPortrait room={room} people={members} />
 			<span className="row-main">
 				<span className="row-top">
 					<span className="row-name">{room.title}</span>

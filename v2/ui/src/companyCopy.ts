@@ -7,6 +7,12 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+	"编辑群聊封面": "Edit group cover",
+	"请选择 10 MB 以内的 PNG、JPG 或 WebP 图片": "Choose a PNG, JPG or WebP up to 10 MB",
+	"无法读取图片，请换一张重试": "Could not read this image. Try another one.",
+	"图片居中裁成正方形，仅保存在本机。": "Cropped to a centered square and stored locally only.",
+	"上传图片": "Upload image",
+	"恢复成员拼图": "Use member portraits",
 	"待确认": "Pending",
 	"默认排序": "Default order",
 	"最近活跃": "Last active",

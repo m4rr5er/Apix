@@ -10,7 +10,8 @@ import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
-import { avatarUriCached, companyApi, type Employee } from "../company";
+import { companyApi, type Employee } from "../company";
+import { PortraitImage } from "../components/RoomPortrait";
 import { MIcon } from "../components/MIcon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { UserBubble } from "../components/UserBubble";
@@ -2398,12 +2399,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           {session && sessionEmployeeBindings.get(session.id) && (() => {
             const bound = sessionEmployeeBindings.get(session.id);
             const emp = employeeList.find((x) => x.id === bound?.employeeId);
-            const uri = emp ? avatarUriCached(emp.avatar) : null;
             return (
               <div className={"composer-identity-bar" + (identityRespawning ? " is-respawning" : "")}>
-                {uri
-                  ? <img className="cib-av" src={uri} alt="" />
-                  : <span className="cib-av cib-av-fallback">{bound?.name.slice(0, 1)}</span>}
+                <PortraitImage className="cib-av" avatar={emp?.avatar ?? null} name={bound?.name} />
                 <span className="cib-text">以<strong className="cib-name">「{bound?.name}」</strong>的身份回答</span>
                 <span className="cib-grow" />
                 <button
@@ -2724,12 +2722,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       <div className="composer-menu-scroll">
                         {employeeList.map((e) => {
                           const bound = sessionEmployeeBindings.get(session.id)?.employeeId === e.id;
-                          const uri = avatarUriCached(e.avatar);
                           return (
                             <button key={e.id} className={"composer-menu-item" + (bound ? " active" : "")} data-tip={e.purpose || e.role}
                               onClick={() => pickEmployee(bound ? null : e)}>
                               <span className="composer-menu-item-label ident-item">
-                                {uri ? <img className="ident-av" src={uri} alt="" /> : <span className="ident-av ident-av-fallback">{e.name.slice(0, 1)}</span>}
+                                <PortraitImage className="ident-av" avatar={e.avatar} name={e.name} />
                                 {e.name}
                               </span>
                               <span className="composer-menu-item-detail">{bound ? "已启用" : e.role}</span>
