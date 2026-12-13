@@ -246,6 +246,19 @@ const en: Record<string, string> = {
   "深色": "Dark",
   "浅色": "Light",
   "更新凭据": "Update credentials",
+  "确认退出 Apix？": "Quit Apix?",
+  "工作中的员工会话": "Active employee rooms",
+  "普通聊天及其他运行实例": "Ordinary chats and other active sessions",
+  "暂时无法核实后台工作状态。": "Background activity could not be verified.",
+  "会话仍有活动记录": "Session activity detected",
+  "等待审批": "Pending approvals",
+  "尚未发送的消息和草稿会丢失": "Unsent messages and drafts will be lost",
+  "退出会中断本机 AI。已发出的操作可能仍会完成，重新打开后请先核对结果。": "Local AI work will stop. Already dispatched actions may still finish. Check their results before retrying.",
+  "转入后台继续": "Run in background",
+  "正在核对…": "Checking…",
+  "停止并退出": "Stop and quit",
+  "笔记尚未保存，请返回处理后再退出。": "Unable to save your notes. Return to the notebook before quitting.",
+  "工作状态已变化，请重新核对。": "Activity changed. Please review again.",
 };
 
 // 公司域（数字员工）文案：单独一文件维护，这里合并进来，缺 key 仍回落中文

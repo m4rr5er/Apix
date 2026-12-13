@@ -1,0 +1,337 @@
+import { useState } from "react";
+import { useSetAtom } from "jotai";
+import { toastAtom } from "../atoms";
+import type { Employee, Room } from "../company";
+import { ct } from "../companyCopy";
+import { Avatar } from "../components/RoomPortrait";
+import { MIcon } from "../components/MIcon";
+import { Input } from "../components/ui-shadcn/input";
+import { Sheet } from "../pages/StaffControls";
+import { workApi } from "./api";
+import { type BoardPlan, type Plan, type PlanNode, type PlanAction, progress, readyToStart, removeNode, turnName } from "./policy";
+
+export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan };
+
+/** Only an explicitly approved plan sends work. The initial text is a draft, not an instruction to broadcast. */
+export function PlanEditor({
+	room,
+	members,
+	initial,
+	close,
+	started,
+}: {
+	room: Room;
+	members: Employee[];
+	initial: NewPlan;
+	close: () => void;
+	started: () => void;
+}) {
+	const people = members.filter((e) => e.id !== "builtin-hr");
+	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people.find((e) => e.id === room.duty_employee_id) ?? people[0];
+	const [plan, set] = useState<Plan>(
+		() =>
+			initial.previous?.plan ?? {
+				kind: initial.kind,
+				goal: initial.goal,
+				id: crypto.randomUUID(),
+				criteria: "",
+				nodes: [{ title: initial.goal, owner: first?.id ?? "", after: [] }],
+			},
+	);
+	const change = (i: number, patch: Partial<PlanNode>) =>
+		set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)) }));
+	return (
+		<div className="staff workbench-scope">
+			<Sheet
+				name={ct(initial.previous ? "修订任务" : plan.kind === "main" ? "安排主线任务" : "安排临时任务")}
+				close={close}
+				wide
+				off={
+					!readyToStart(
+						plan,
+						people.map((p) => p.id),
+					)
+				}
+				yes={ct(initial.previous ? "确认修订" : "确认并派工")}
+				save={async () => {
+					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan);
+					else await workApi.start(room.id, plan);
+					started();
+				}}
+			>
+				<div className="flex flex-col gap-3 text-control">
+					{initial.previous && (
+						<p className="text-caption text-secondary">
+							{ct("修改目标或验收要求会重开全部节点。仅调整步骤时保留无关结果；已暂停的计划仍需恢复。请先核实已执行的操作。")}
+						</p>
+					)}
+					<label>
+						{ct("工作目标")}
+						<Input
+							className="field"
+							value={plan.goal}
+							maxLength={1000}
+							onChange={(e) => {
+								const goal = e.target.value;
+								set((p) => ({ ...p, goal, nodes: p.nodes.map((n, i) => (i === 0 && n.title === p.goal ? { ...n, title: goal } : n)) }));
+							}}
+						/>
+					</label>
+					<label>
+						{ct("验收要求")}
+						<Input
+							className="field"
+							value={plan.criteria}
+							maxLength={500}
+							placeholder={ct("写明交付物、检查项与禁止事项")}
+							onChange={(e) => set({ ...plan, criteria: e.target.value })}
+						/>
+					</label>
+					{plan.nodes.map((n, i) => (
+						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
+							<div className="flex items-center gap-2">
+								<b>{i + 1}</b>
+								<Input
+									aria-label={ct("节点内容")}
+									className="field flex-1"
+									value={n.title}
+									maxLength={256}
+									placeholder={ct("节点内容")}
+									onChange={(e) => change(i, { title: e.target.value })}
+								/>
+								{plan.nodes.length > 1 && (
+									<button title={ct("移除节点")} onClick={() => set({ ...plan, nodes: removeNode(plan.nodes, i) })}>
+										<MIcon name="close" />
+									</button>
+								)}
+							</div>
+							<div className="flex flex-wrap items-center gap-1">
+								<small>{ct("执行员工")}</small>
+								{people.map((p) => (
+									<button
+										key={p.id}
+										aria-pressed={p.id === n.owner}
+										className={p.id === n.owner ? "co-btn is-sm is-primary" : "co-btn is-sm is-ghost"}
+										onClick={() => change(i, { owner: p.id })}
+									>
+										{p.name}
+									</button>
+								))}
+							</div>
+							{i > 0 && (
+								<div className="flex flex-wrap items-center gap-1">
+									<small>{ct("等待回复")}</small>
+									{plan.nodes.slice(0, i).map((other, k) => (
+										<button
+											key={k}
+											title={other.title}
+											className={"co-btn is-sm " + (n.after.includes(k) ? "is-primary" : "is-ghost")}
+											aria-pressed={n.after.includes(k)}
+											onClick={() => change(i, { after: n.after.includes(k) ? n.after.filter((a) => a !== k) : [...n.after, k] })}
+										>
+											{k + 1}
+										</button>
+									))}
+									{n.after.length === 0 && <small>{ct("无依赖")}</small>}
+								</div>
+							)}
+						</div>
+					))}
+					<button
+						className="co-btn"
+						disabled={plan.nodes.length >= 12}
+						onClick={() =>
+							set({
+								...plan,
+								nodes: [
+									...plan.nodes,
+									{ title: "", owner: people[plan.nodes.length % people.length]?.id ?? "", after: [plan.nodes.length - 1] },
+								],
+							})
+						}
+					>
+						<MIcon name="add" />
+						{ct("增加节点")}
+					</button>
+					<p className="text-caption text-secondary">
+						{ct("确认后会真实调用员工模型。后续节点将收到上游回复，不代表测试通过。共享目录没有写隔离，修改同一文件请设置前置依赖。")}
+					</p>
+				</div>
+			</Sheet>
+		</div>
+	);
+}
+
+/** Render the actual durable node → pi turn relationship. Acceptance never commits or deploys. */
+export function Tasks({
+	room,
+	members,
+	plans,
+	onNew,
+	reload,
+	revise,
+}: {
+	revise: (item: BoardPlan) => void;
+	room: Room;
+	members: Employee[];
+	plans: BoardPlan[];
+	onNew: (kind: Plan["kind"]) => void;
+	reload: () => void;
+}) {
+	const [retry, reviewAttempt] = useState<{ item: BoardPlan; turnId: string; owner: string; title: string } | null>(null);
+	const [confirm, ask] = useState<{ item: BoardPlan; action: "accept" | "cancel" } | null>(null);
+	const toast = useSetAtom(toastAtom);
+	const [busy, setBusy] = useState(false);
+	const canStart = !room.archived && members.some((e) => e.id !== "builtin-hr");
+	async function act(item: BoardPlan, action: PlanAction) {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await workApi.control(room.id, item, action);
+			reload();
+		} finally {
+			setBusy(false);
+		}
+	}
+	return (
+		<>
+			{(["main", "quick"] as const).map((kind) => (
+				<section key={kind} className="mb-5">
+					<div className="mb-2 flex items-center justify-between">
+						<b>{ct(kind === "main" ? "主线任务" : "临时任务")}</b>
+						{canStart && (
+							<button className="co-btn is-sm is-ghost" onClick={() => onNew(kind)}>
+								<MIcon name="add" />
+								{ct(kind === "main" ? "新建任务" : "插单")}
+							</button>
+						)}
+					</div>
+					{!plans.some((p) => p.plan.kind === kind) && (
+						<div className="rounded-lg border border-solid border-edge p-3 text-caption text-dim">
+							{ct(kind === "main" ? "尚未安排主线任务" : "可单独交付，不改变主线进度")}
+						</div>
+					)}
+					{plans
+						.filter((p) => p.plan.kind === kind)
+						.map((p) => {
+							const { review, label, delivered } = progress(p);
+							return (
+								<details key={p.plan.id} className="mb-2 rounded-lg bg-muted p-3" open={p.state === "active" || p.state === "paused"}>
+									<summary className="cursor-pointer break-words">
+										<b>{p.plan.goal}</b> · v{p.rev}
+										<span className="ml-2 text-caption text-secondary">
+											{ct(label)} · {delivered}/{p.plan.nodes.length}
+										</span>
+									</summary>
+									<p className="my-2 whitespace-pre-wrap text-caption text-secondary">
+										{ct("验收要求")} · {p.plan.criteria}
+									</p>
+									{p.plan.nodes.map((n, i) => {
+										const t = p.turns[i],
+											e = members.find((x) => x.id === n.owner);
+										return (
+											<details key={i} className="my-1 border-0 border-t border-solid border-edge py-2">
+												<summary className="cursor-pointer">
+													<span className="break-words">
+														{i + 1}. {n.title}
+													</span>
+													<span className="mt-1 flex items-center gap-2 text-caption text-secondary">
+														<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
+														{e?.name ?? ct("成员已离开")} · {p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}
+														{n.after.length > 0 && ` ← ${n.after.map((k) => k + 1).join(", ")}`}
+													</span>
+												</summary>
+												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
+												{t && canStart && ["active", "paused"].includes(p.state) && ["blocked", "failed", "aborted"].includes(t.status) && (
+													<button
+														className="co-btn is-sm"
+														onClick={() => reviewAttempt({ item: p, turnId: t.id, owner: n.owner, title: n.title })}
+													>
+														{ct("核对后重派")}
+													</button>
+												)}
+											</details>
+										);
+									})}
+									{["active", "paused"].includes(p.state) && (
+										<div className="mt-2 flex flex-wrap gap-1">
+											<button
+												className="co-btn is-sm"
+												disabled={busy}
+												onClick={() => void act(p, p.state === "paused" ? "resume" : "pause").catch((e) => toast(String(e)))}
+											>
+												{ct(p.state === "paused" ? "恢复派工" : "暂停新派工")}
+											</button>
+											{!p.turns.some((t) => t && !["queued", "done"].includes(t.status)) && (
+												<button className="co-btn is-sm" onClick={() => revise(p)}>
+													{ct("修订任务")}
+												</button>
+											)}
+											{review && (
+												<button className="co-btn is-sm is-primary" onClick={() => ask({ item: p, action: "accept" })}>
+													{ct("人工验收")}
+												</button>
+											)}
+											<button className="co-btn is-sm is-ghost" onClick={() => ask({ item: p, action: "cancel" })}>
+												{ct("取消任务")}
+											</button>
+										</div>
+									)}
+								</details>
+							);
+						})}
+				</section>
+			))}
+			<small className="text-dim">{ct("计数为已回复节点。暂停不打断在途操作；取消会请求中止。")}</small>
+			{retry && (
+				<div className="staff">
+					<Sheet
+						name={ct("核对后重派")}
+						yes={ct("已核对，重新指派")}
+						off={!members.some((m) => !m.builtin && m.id === retry.owner)}
+						close={() => reviewAttempt(null)}
+						save={async () => {
+							await workApi.reassign(room.id, retry.item, retry.turnId, retry.owner);
+							reload();
+						}}
+					>
+						<h3>{retry.title}</h3>
+						<p>{ct("请核实上次操作未产生重复风险。重派仅针对当前节点，旧记录保留，暂停中的计划不会自动恢复。")}</p>
+						{members
+							.filter((m) => !m.builtin)
+							.map((m) => (
+								<button
+									key={m.id}
+									className={retry.owner === m.id ? "co-btn is-primary" : "co-btn"}
+									aria-pressed={retry.owner === m.id}
+									onClick={() => reviewAttempt({ ...retry, owner: m.id })}
+								>
+									{m.name}
+								</button>
+							))}
+					</Sheet>
+				</div>
+			)}
+			{confirm && (
+				<div className="staff">
+					<Sheet
+						name={ct(confirm.action === "accept" ? "人工验收" : "取消任务")}
+						close={() => ask(null)}
+						yes={ct(confirm.action === "accept" ? "确认验收" : "确认取消")}
+						save={() => act(confirm.item, confirm.action)}
+					>
+						<h3>{confirm.item.plan.goal}</h3>
+						<p>{confirm.item.plan.criteria}</p>
+						<p>
+							{ct(
+								confirm.action === "accept"
+									? "请先核对实际交付物。这里只记录你的验收，不会提交或发布。"
+									: "已发出的工具操作可能仍会完成。未派发的后续步骤将取消。",
+							)}
+						</p>
+					</Sheet>
+				</div>
+			)}
+		</>
+	);
+}

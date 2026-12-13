@@ -373,7 +373,7 @@ sessionsReadHistory: (path: string, max?: number) =>
   piResolveUserEntry: (sessionId: string, text: string) =>
     invoke<{ id: string; parentId: string | null }>("pi_resolve_user_entry", { sessionId, text }),
   piGetStats: (sessionId: string) =>
-    invoke<{ stats: { tokens?: { input: number; output: number; cacheRead: number; total: number }; cost?: number; userMessages?: number; assistantMessages?: number } | null }>("pi_get_stats", { sessionId }),
+    invoke<{ stats: { contextUsage?: {tokens:number|null;contextWindow:number;percent:number|null}|null; tokens?: { input: number; output: number; cacheRead: number; cacheWrite?: number; total: number }; cost?: number; userMessages?: number; assistantMessages?: number } | null }>("pi_get_stats", { sessionId }),
   filesList: (path: string) => invoke<FileEntry[]>("files_list", { path }),
   filesRead: (path: string) => invoke<string>("files_read", { path }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),

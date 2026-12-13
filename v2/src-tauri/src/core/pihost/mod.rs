@@ -434,6 +434,13 @@ let (event_tx, _) = broadcast::channel(8192);
         self.call(json!({"cmd": "destroy_session", "sessionId": session_id})).await
     }
 
+    /// Query the existing child through its existing stdio protocol, without activating idle hosts.
+    pub async fn busy_sessions(&self) -> Result<Vec<String>,String>{
+        if self.inner.lock().await.is_none(){return Ok(vec![])}
+        let data=self.call_with_timeout(json!({"cmd":"host_status"}),Duration::from_secs(2)).await?;
+        serde_json::from_value(data["busySessionIds"].clone()).map_err(|e|e.to_string())
+    }
+
     pub async fn host_status(&self) -> Result<HostStatus, String> {
         let data = self.call(json!({"cmd": "host_status"})).await?;
         Ok(HostStatus {

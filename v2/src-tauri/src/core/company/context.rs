@@ -122,6 +122,11 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
         ));
     }
 
+    // Managed work and images have a fixed recipient. Handoff text must not promise a relay.
+    if i.trigger.author_kind == AuthorKind::System || i.trigger.image_reader.is_some() {
+        out.push_str("\n只处理本轮指派的内容，不要通过 @ 转派。简短说明结果、证据和未完成项，不将猜测说成已验证的事实。涉及破坏性操作先请求确认。\n");
+        return out;
+    }
     // 6) 纪律
     out.push_str(
         "\n【纪律】\n\

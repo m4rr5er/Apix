@@ -1,11 +1,14 @@
-// RoomPage — 群聊 / 私聊：消息流 + 员工回合 + @ 选择器 + 右抽屉。
-// 与 demo 同构：老板气泡在右，员工回合在左（头像 + 名字 + 模型 + 过程折叠 + 正文）。
+// Room-level conversation, controls and the shared workbench.
+import { Input } from '../components/ui-shadcn/input';
+import { SentPicture, useRoomImage } from '../workbench/Pictures';
+import { Workbench } from '../workbench/Workbench';
+import { PlanEditor, type NewPlan } from '../workbench/Tasks';
+import { mergeMessages, ownsApproval, type Panel } from '../workbench/policy';
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
 import {useAnswerAsk} from './StaffInbox';
-import {ChainConfig} from './StaffControls';
-import {StaffMemory} from './StaffActivity';
+
 import { MIcon } from "../components/MIcon";
 import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
@@ -14,24 +17,15 @@ import { RoomCoverSheet } from "./RoomCoverSheet";
 import { roomDraftsAtom, selectedEmployeeAtom, currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
-	companyRevisionAtom,
+
 	Employee,
 	Message,
-	Mention,
 	Room,
 	Turn,
-	parseMentionsForDisplay,
-	statusDotClass,
+
 } from "../company";
 
 type Roster = Record<string, Employee>;
-
-const STATUS_TEXT: Record<Employee["status"], string> = {
-	idle: "空闲",
-	working: "工作中",
-	ask: "待你确认",
-	paused: "已暂停",
-};
 
 export function RoomPage() {
  const id=useAtomValue(currentRoomIdAtom);
@@ -42,7 +36,7 @@ function RoomView() {
 	const [openRoomIds, setOpenRoomIds] = useAtom(openRoomIdsAtom);
 	const setPage = useSetPage();
 	const setToast = useSetAtom(toastAtom);
-	const revision = useAtomValue(companyRevisionAtom);
+	const [newPlan,openPlan]=useState<NewPlan|null>(null);
 
 	const [room, setRoom] = useState<Room | null>(null);
 	const [employees, setEmployees] = useState<Employee[]>([]);
@@ -53,10 +47,10 @@ function RoomView() {
  const setDraft=(next:React.SetStateAction<string>)=>{if(roomId)writeDrafts(prev=>({...prev,[roomId]:typeof next==='function'?next(prev[roomId]??''):next}))};
  const answerAsk=useAnswerAsk();
  const selectEmployee=useSetAtom(selectedEmployeeAtom);
- const [chainOpen,setChainOpen]=useState(false),[memoryId,setMemoryId]=useState('');
+
  const fileInput=useRef<HTMLInputElement>(null);
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
-	const [drawer, setDrawer] = useState<null | "members" | "memory" | "files">(null);
+	const [drawer, setDrawer] = useState<Panel|null>(()=>window.innerWidth>=1120?'tasks':null);
 	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
 	const [inviteOpen, setInviteOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
@@ -103,8 +97,8 @@ function RoomView() {
 			setRoom(rooms.find((r) => r.id === roomId) ?? null);
 			setRoomTitles(Object.fromEntries(rooms.map((r) => [r.id, r.title])));
 			setEmployees(emps);
-			setMessages(msgs);
-			setEarliest(msgs.length ? msgs[0].seq : null);
+			setMessages(old=>mergeMessages(roomId,old,msgs));
+			setEarliest(old=>msgs.length?Math.min(old??Infinity,msgs[0].seq):old);
 			setTurns(tns);
 			// 每次进入房间只清一次未读；load 会被事件反复触发，不能每次清
 			if (readRef.current !== roomId) {
@@ -118,22 +112,24 @@ function RoomView() {
 
 	useEffect(() => {
 		void load();
-	}, [load, revision]);
+	}, [load]);
 
-	// 主进程推送：任何公司域变更都刷新本房间（音量小，直接重取）
+	// Filter before applying streamed snapshots; coalesce non-stream notifications for this room.
 	useEffect(() => {
 		let un: (() => void) | undefined;
 		let disposed = false;
+		let reloadTimer = 0;
 		void listen<{ kind: string; roomId?: string; turnId?: string; text?: string }>("company://changed", (ev) => {
 			const kind = ev.payload?.kind ?? "";
+			if (disposed || (ev.payload?.roomId && ev.payload.roomId !== roomId)) return;
 			// 流式事件只更新本地快照，绝不触发 IPC 重取（否则每个 token 打一轮 4 个 IPC）
 			if (kind === "turn-text" && ev.payload.turnId) {
 				const { turnId, text } = ev.payload;
 				setStream((prev) => (prev[turnId] === text ? prev : { ...prev, [turnId]: text ?? "" }));
 				return;
 			}
-			// The global revision already triggers a refresh for non-stream events.
-			if (ev.payload?.roomId && ev.payload.roomId !== roomId) return;
+			if (kind==='turn-tool'||kind==='turn-text') return;
+			if (!reloadTimer) reloadTimer=window.setTimeout(()=>{reloadTimer=0;void load()},60);
 			// 开着这个房间收到消息 = 已读；节流 1.5s，避免连发时刷 IPC
 			if (kind === "messages" && roomId) {
 				const now = Date.now();
@@ -146,7 +142,7 @@ function RoomView() {
 		}).then((fn) => {
 			if (disposed) fn(); else un = fn;
 		}).catch(e=>setToast(String(e)));
-		return () => {disposed=true;un?.()};
+		return () => {disposed=true;window.clearTimeout(reloadTimer);un?.()};
 	}, [load, roomId]);
 
 	// 贴底：新消息到达且原本就在底部才跟随
@@ -187,20 +183,11 @@ function RoomView() {
 	const answeredTurnIds = new Set(messages.map((m) => m.turn_id).filter(Boolean) as string[]);
 	const pendingTurns = [...running, ...queued].filter((t) => !answeredTurnIds.has(t.id));
 
-	const send = async () => {
-		if (!room || !draft.trim()) return;
-		const text = draft;
-		setDraft("");
-		setPicker({ open: false, index: 0, query: "" });
-		try {
-			const mentions: Mention[] = parseMentionsForDisplay(text, members);
-			await companyApi.send(room.id, text, mentions);
-			await load();
-		} catch (err) {
-			setToast(`发送失败：${String(err)}`);
-			setDraft(current=>current?`${text}\n${current}`:text);
-		}
-	};
+	const attachment=useRoomImage(room,members);
+ const send=async()=>{
+  setPicker({open:false,index:0,query:''});
+  if(await attachment.send(draft))await load();
+ };
 
 	const insertMention = (name: string) => {
 		setDraft((d) => d.replace(/@([^\s@]*)$/, `@${name} `));
@@ -234,8 +221,8 @@ function RoomView() {
 	}
 
 	const duty=members.find(m=>m.id===room.duty_employee_id)??members[0];
- const memPerson=members.find(m=>m.id===memoryId)??duty;
- const workingCount = members.filter((m) => m.status === "working").length;
+ const workingCount = new Set(running.map(t=>t.employee_id)).size;
+ const canPlan=!room.archived&&members.some(m=>!m.builtin);
 
 	const closeTab = (id: string) => {
 		const rest = openRoomIds.filter((x) => x !== id);
@@ -248,8 +235,8 @@ function RoomView() {
 	};
 
 	return (
-		<div className="co-room">
-			{chainOpen&&duty&&<div className="staff"><ChainConfig p={duty} close={()=>setChainOpen(false)}/></div>}
+		<div className="co-room workbench-scope">
+			{newPlan&&<PlanEditor room={room} members={members} initial={newPlan} close={()=>openPlan(null)} started={()=>{setDrawer('tasks');if(!newPlan.previous&&newPlan.goal===draft)setDraft('');void load()}}/>}
  <div className="co-rtabs">
 				{openRoomIds.length > 1 &&
 					openRoomIds.map((id) => (
@@ -272,6 +259,7 @@ function RoomView() {
 						</button>
 					))}
 			</div>
+			<div className="relative flex min-h-0 flex-1"><section className="relative flex min-w-0 flex-1 flex-col">
 			<div className="co-room-head">
 				{room.kind === "group" ? (
 					<button className="co-cover-trigger" title={ct("编辑群聊封面")} aria-label={ct("编辑群聊封面")} onClick={() => setEditingCover(true)}>
@@ -279,7 +267,7 @@ function RoomView() {
 					</button>
 				) : <RoomPortrait room={room} people={members} size="lg" />}
 				<div style={{ minWidth: 0 }}>
-					<div className="co-room-name">{room.title}</div>
+					<div className="co-room-name truncate" title={room.title}>{room.title}</div>
 					<div className="co-room-meta">
 						<span>{members.length} 位员工</span>
 						{workingCount > 0 && (
@@ -291,12 +279,12 @@ function RoomView() {
 						{room.cwd && (
 							<>
 								<span style={{ color: "var(--fg-30)" }}>·</span>
-								<span className="path">{room.cwd}</span>
+								<span className="path min-w-0 max-w-full truncate" title={room.cwd}>{room.cwd}</span>
 							</>
 						)}
 					</div>
 				</div>
-				<div className="co-room-actions">
+				<div className="co-room-actions max-[1250px]:flex-wrap max-[1250px]:justify-end"><button className="co-btn is-ghost is-sm" title={ct(drawer?'收起工作台':'展开工作台')} aria-expanded={!!drawer} onClick={()=>setDrawer(drawer?null:'tasks')}><MIcon name="work" size={16}/>{ct('工作台')}</button>
 					<button className="co-btn is-ghost is-sm" title={ct("房间设置")} onClick={() => setSettingsOpen((v) => !v)}>
 						<MIcon name="more_vert" size={13} />
 					</button>
@@ -321,7 +309,7 @@ function RoomView() {
 					>
 						<MIcon name="folder" size={13} />
 					</button>
-					{workingCount > 0 && (
+					{pendingTurns.length > 0 && (
 						<button
 							className="co-btn is-sm"
 							title={ct("停止整条接力链")}
@@ -346,7 +334,7 @@ function RoomView() {
 					{room.kind === "group" && <button className="co-btn is-ghost" onClick={() => {setSettingsOpen(false);setEditingCover(true)}}>
 						<MIcon name="edit" />{ct("编辑群聊封面")}
 					</button>}
- {room.kind==='group'&&<label className="co-opt">{ct('值班人')}<select value={duty?.id??''} onChange={e=>void companyApi.updateRoom(room.id,{dutyEmployeeId:e.target.value}).then(load).catch(e=>setToast(String(e)))}>{members.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
+ {room.kind==='group'&&<div className="co-opt flex-wrap gap-1">{ct('值班人')}{members.map(x=><button key={x.id} className={'co-btn is-sm '+(duty?.id===x.id?'is-primary':'is-ghost')} aria-pressed={duty?.id===x.id} onClick={()=>void companyApi.updateRoom(room.id,{dutyEmployeeId:x.id}).then(load).catch(e=>setToast(String(e)))}>{x.name}</button>)}</div>}
 					<label className="co-opt" style={{ padding: "4px 8px" }}>
 						<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>{ct("回复方式")}</span>
 						<select
@@ -420,7 +408,7 @@ function RoomView() {
 										try {
 											const older = await companyApi.listMessages(roomId, earliest, 60);
 											if (older.length) {
-												setMessages((prev) => [...older, ...prev]);
+												setMessages(prev=>mergeMessages(roomId,prev,older));
 												setEarliest(older[0].seq);
 											} else {
 												setEarliest(1);
@@ -484,7 +472,7 @@ function RoomView() {
 								tool={ask.tool}
 								detail={ask.detail}
 								level={ask.level}
-								employee={roster[ask.sessionId.slice(`company-${roomId}-`.length)]}
+								employee={members.find(e=>ownsApproval(ask.sessionId,roomId,e.id))}
 								onAnswer={async (allowed) => {
 									try {
 										await answerAsk(ask.askId,allowed);
@@ -498,51 +486,6 @@ function RoomView() {
 					</div>
 				</div>
 
-				{drawer && (
-					<aside className="co-drawer">
-						<div className="co-drawer-tabs">
-							<button
-								className={`co-itab${drawer === "members" ? " on" : ""}`}
-								onClick={() => setDrawer("members")}
-							>
-								成员
-							</button>
-							<button className={`co-itab${drawer === "memory" ? " on" : ""}`} onClick={() => setDrawer("memory")}>
-								记忆
-							</button>
-							<button className={`co-itab${drawer === "files" ? " on" : ""}`} onClick={() => setDrawer("files")}>
-								{ct("文件")}
-							</button>
-							<span className="grow" />
-							<button className="co-btn is-ghost is-sm" onClick={() => setDrawer(null)}>
-								<MIcon name="close" size={12} />
-							</button>
-						</div>
-						<div className="co-drawer-body">
-							{drawer === "members" &&
-								members.map((e) => (
-									<div key={e.id} style={{ display: "flex", alignItems: "center", gap: 9, padding: "7px 0" }}>
-										<Avatar avatar={e.avatar} name={e.name} size="s28" />
-										<div style={{ flex: 1, minWidth: 0 }}>
-											<button onClick={()=>{selectEmployee(e.id);setPage('company')}} style={{ fontSize: 12.5, fontWeight: 550 }}>{e.name}</button>
-											<div style={{ fontSize: 11, color: "var(--fg-50)" }}>
-												{e.role} · {STATUS_TEXT[e.status]}
-											</div>
-										</div>
-										<span className={`co-dot ${statusDotClass(e.status)}`} />
-									</div>
-								))}
-							{drawer === "members" && (
-								<button className="co-btn" style={{ width: "100%", marginTop: 12 }} onClick={() => setInviteOpen(true)}>
-									<MIcon name="person_add" size={13} />
-									{ct("拉人进群")}
-								</button>
-							)}
-							{drawer === "files" && <RoomFiles room={room} />}
-							{drawer === 'memory' && memPerson && <div className="staff"><select value={memPerson.id} onChange={e=>setMemoryId(e.target.value)}>{members.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><StaffMemory p={memPerson} key={memPerson.id}/></div>}
-						</div>
-					</aside>
-				)}
 			</div>
 
 			{inviteOpen && (
@@ -583,13 +526,17 @@ function RoomView() {
 							))}
 						</div>
 					)}
-					<textarea
-						ref={taRef}
+     {attachment.preview}
+     <textarea
+      ref={taRef}
+      readOnly={attachment.sending}
+      onPaste={e=>{const file=Array.from(e.clipboardData.files).find(f=>f.type.startsWith('image/'));if(file){e.preventDefault();void attachment.attach(file)}}}
 						rows={1}
 						value={draft}
 						placeholder={room.kind === "group" ? "发消息，@ 某位员工或 @所有人" : `发消息给 ${room.title}`}
 						onChange={(e) => onComposerInput(e.target.value)}
 						onKeyDown={(e) => {
+							if(e.nativeEvent.isComposing)return;
 							if (picker.open) {
 								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 									e.preventDefault();
@@ -618,16 +565,12 @@ function RoomView() {
 							}
 						}}
 					/>
-					<div className="co-cbar">
-						<input hidden type="file" ref={fileInput} accept=".txt,.csv,.md" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.size>16384||!/[.](txt|csv|md)$/i.test(file.name)){setToast(ct('请选择不超过 16 KB 的文本文件'));return}try{const body=await file.text();setDraft(d=>d+'\n'+file.name+'\n'+body)}catch(err){setToast(String(err))}}}/>
- <button className="co-cchip" title={ct("插入文本附件")} onClick={()=>fileInput.current?.click()}>
+					<div className="co-cbar flex-wrap">
+						<Input hidden type="file" ref={fileInput} accept=".txt,.csv,.md,image/png,image/jpeg,image/webp" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;if(file.type.startsWith('image/')){await attachment.attach(file);return}if(file.size>16384||!/[.](txt|csv|md)$/i.test(file.name)){setToast(ct('请选择不超过 16 KB 的文本文件'));return}try{const body=await file.text();setDraft(d=>d+'\n'+file.name+'\n'+body)}catch(err){setToast(String(err))}}}/>
+ <button className="co-cchip" disabled={attachment.sending||room.archived} title={ct("插入图片或文本附件")} onClick={()=>fileInput.current?.click()}>
 							<MIcon name="attach_file" size={13} />
 						</button>
-						<button className="co-cchip" disabled={!duty} onClick={()=>setChainOpen(true)} title={ct("模型链")}>
-							<span style={{ fontFamily: "var(--font-mono)", fontSize: 10.5 }}>
-								{duty?.model_chain[0] ?? ct("默认模型")}
-							</span>
-						</button>
+      {canPlan&&!attachment.picture&&<><button className="co-cchip" onClick={()=>openPlan({kind:'main',goal:draft})}><MIcon name="work" size={14}/>{ct('新建任务')}</button><button className="co-cchip" onClick={()=>openPlan({kind:'quick',goal:draft})}><MIcon name="bolt" size={14}/>{ct('插单')}</button></>}
 						{room.kind === "group" && (
 							<button
 								className="co-cchip"
@@ -644,13 +587,15 @@ function RoomView() {
 							</button>
 						)}
 						<span className="grow" />
-						<button className="co-send" disabled={!draft.trim()} onClick={() => void send()} title={ct("发送")}>
+						<button className="co-send" disabled={room.archived||attachment.sending||!attachment.ready||(!draft.trim()&&!attachment.picture)} onClick={() => void send()} title={ct("发送")}>
 							<MIcon name="arrow_upward" size={14} />
 						</button>
 					</div>
 				</div>
-				<div className="co-hintline">{ct("Enter 发送 · Shift + Enter 换行 · @ 唤起员工")}</div>
-			</div>
+				</div>
+  </section>
+  {drawer&&<Workbench room={room} members={members} messages={messages} turns={turns} panel={drawer} select={setDrawer} openPlan={openPlan} files={<RoomFiles room={room}/>} invite={()=>setInviteOpen(true)} profile={id=>{selectEmployee(id);setPage('company')}}/>}
+  </div>
 		</div>
 	);
 }
@@ -808,7 +753,8 @@ function MessageRow({
 		return (
 			<div className="co-me">
 				<div style={{ maxWidth: "100%" }}>
-					<div className="co-bubble-me">{renderMentions(message.body)}</div>
+					{message.image_reader&&<SentPicture message={message} name={roster[message.image_reader]?.name??ct('成员已离开')}/>}
+     <div className="co-bubble-me">{renderMentions(message.body)}</div>
 					<div className="co-time">{timeOf(message.created_at)}</div>
 				</div>
 			</div>
@@ -823,14 +769,14 @@ function MessageRow({
 			<div className="co-turn-main">
 				<div className="co-turn-head">
 					<span className="co-turn-name">{emp?.name ?? "员工"}</span>
-					<span className="co-turn-model">{emp?.model_chain[0] ?? ""}</span>
+					<span className="co-turn-model">{emp?.role} · {timeOf(message.created_at)}</span>
 				</div>
-				<div className="co-bubble-them">{message.body}</div>
+				<div className="co-bubble-them">{renderMentions(message.body)}</div>
 				{/* 转交留痕：员工 @ 了谁，时间线就写一行（demo 的 peer 行） */}
 				{message.mentions.length > 0 && (
 					<div className="co-peer">
 						<MIcon name="fork_right" size={11} />
-						{ct("已交给")}
+						{ct("提及")}
 						{message.mentions.map((m, i) => (
 							<span key={i} className="who">
 								@{m.kind === "all" ? ct("所有人") : m.name}
@@ -905,7 +851,7 @@ function MessageRow({
 					</div>
 				)}
 				{/* 失败回合：就地重试（重开一条链，不要求用户重新打字） */}
-				{turn && turn.status === "failed" && (
+				{turn && !emp?.builtin && turn.status === "failed" && (
 					<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
 						<span style={{ fontSize: 11.5, color: "var(--err)" }}>{turn.error?.slice(0, 90) || ct("本回合失败")}</span>
 						<button
@@ -991,7 +937,7 @@ function TypingRow({ turn, employee, streamed }: { turn: Turn; employee?: Employ
 			<div className="co-turn-main">
 				<div className="co-turn-head">
 					<span className="co-turn-name">{employee?.name ?? "员工"}</span>
-					<span className="co-turn-model">{turn.status === "queued" ? "排队中" : employee?.model_chain[0] ?? ""}</span>
+					<span className="co-turn-model">{ct(turn.status==='queued'?'排队中':'工作中')}</span>
 				</div>
 				{streamed && streamed.trim() ? (
 					<div className="co-bubble-them" style={{ opacity: 0.92 }}>

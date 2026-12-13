@@ -1,4 +1,5 @@
 import { useState } from "react";
+import {ownsApproval} from "../workbench/policy";
 import { useAtomValue, useSetAtom } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
 import { companyAsksAtom, securityAsksAtom, inboxRevisionAtom, pendingMemoriesAtom, pendingErrorAtom, toastAtom } from "../atoms";
@@ -67,7 +68,7 @@ export function StaffInbox({ rooms, people, enter }: { rooms: Room[]; people: Em
 			</header>
 			{asks.map((a) => {
 				const r = rooms.find((x) => a.sessionId.startsWith(`company-${x.id}-`));
-				const p = r && people.find((x) => a.sessionId === `company-${r.id}-${x.id}`);
+				const p = r && people.find((x) => ownsApproval(a.sessionId,r.id,x.id));
 				return (
 					<div className="entry" key={a.askId}>
 						{source(p, r)}

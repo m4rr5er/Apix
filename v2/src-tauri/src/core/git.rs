@@ -32,7 +32,11 @@ pub async fn run_git(args: &[&str], cwd: &Path) -> Result<GitOutput, String> {
 
 pub async fn run_git_env(args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Result<GitOutput, String> {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args).current_dir(cwd).kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // The chosen cwd, not the environment of the launching terminal, owns the index.
+    for key in ["GIT_DIR","GIT_WORK_TREE","GIT_COMMON_DIR","GIT_INDEX_FILE","GIT_OBJECT_DIRECTORY","GIT_ALTERNATE_OBJECT_DIRECTORIES"] {cmd.env_remove(key);}
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
     for (k, v) in env {
         cmd.env(k, v);
     }

@@ -226,6 +226,8 @@ pub struct Message {
     pub author_id: Option<String>,
     pub body: String,
     pub mentions: Vec<Mention>,
+    #[serde(default)]
+    pub image_reader: Option<String>,
     pub turn_id: Option<String>,
     pub created_at: u64,
 }
@@ -240,6 +242,7 @@ impl Message {
             author_id: author_id.map(|s| s.to_string()),
             body: body.to_string(),
             mentions: Vec::new(),
+            image_reader: None,
             turn_id: None,
             created_at: now_ms(),
         }

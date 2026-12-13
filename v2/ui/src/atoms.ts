@@ -595,6 +595,11 @@ export interface QueuedMessage {
 // atomFamily is gone from jotai v3's utils — the pattern is six lines anyway:
 // one atom per key, memoized, memory-only.
 const queueAtoms = new Map<string, ReturnType<typeof atom<QueuedMessage[]>>>();
+/** Exit confirmation must include queues belonging to closed/background tabs. */
+export function queuedMessageCounts(){
+  const store=getDefaultStore();
+  return Array.from(queueAtoms.values(),queue=>store.get(queue).length);
+}
 export function messageQueueFamily(sessionId: string) {
   let a = queueAtoms.get(sessionId);
   if (!a) {
@@ -614,6 +619,9 @@ export type EmployeeTodo = { id:string; title:string; done:boolean };
 export const employeeTodosAtom = atomWithStorage<Record<string, EmployeeTodo[]>>("apix.staff.todos.v1", {});
 export const selectedEmployeeAtom = atom<string | null>(null);
 export const roomDraftsAtom = atom<Record<string, string>>({});
+export const pictureDraftsAtom = atom<Record<string, {reader:string;data:string}>>({});
+/** Exit guard needs draft presence, never the contents of ordinary conversations. */
+export const ordinaryDraftsAtom = atom<Record<string, true>>({});
 export const companyActionAtom = atom<"group" | "dm" | "archive" | null>(null);
 export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.sessionId.startsWith("company-")));
 

@@ -422,6 +422,10 @@ async function spawnSession(cmd) {
   let sessionManager;
   if (sessionFile) {
     sessionManager = sdk.SessionManager.open(sessionFile, undefined, cwd);
+  } else if (sessionId.startsWith("company-") && /:(work|vision):[a-f0-9-]+$/i.test(sessionId)) {
+    // These are short-lived attempt contexts, not ordinary chats. The company
+    // store owns their inputs/outputs. Do not duplicate image bytes into pi JSONL.
+    sessionManager = sdk.SessionManager.inMemory(cwd);
   } else {
     sessionManager = sdk.SessionManager.create(cwd);
   }
@@ -664,6 +668,12 @@ async function handle(cmd) {
       case "prompt": {
         const entry = requireSession(sessionId);
         const images = Array.isArray(cmd.images) && cmd.images.length > 0 ? cmd.images : undefined;
+        if (sessionId.startsWith("company-") && entry.session.isIdle === false) {
+          throw new Error("Employee session is still busy. Verify its previous operation before retrying.");
+        }
+        if (images && sessionId.startsWith("company-") && !entry.session.model?.input?.includes("image")) {
+          throw new Error("The selected employee model does not declare image input support");
+        }
         reply(id, true, await promptWithAck(entry, cmd.message, images));
         break;
       }
@@ -889,6 +899,10 @@ async function handle(cmd) {
           heapMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
           sessions: sessions.size,
           sessionIds: [...sessions.keys()],
+          // turn_end is not settlement: retries, tool loops and compaction can still be in flight.
+          busySessionIds: [...sessions].filter(([, { session }]) =>
+            session.isIdle !== true || session.isStreaming || session.isCompacting || session.isRetrying || session.pendingMessageCount > 0
+          ).map(([key]) => key),
           uptimeMs: process.uptime() * 1000,
         });
         break;

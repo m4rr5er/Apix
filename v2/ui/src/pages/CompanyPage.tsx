@@ -1,7 +1,10 @@
 import { useState, useEffect } from "react";
+import { WorkspaceChoice } from "../workbench/WorkspaceChoice";
+import { Input } from "../components/ui-shadcn/input";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { companyApi, companyRevisionAtom, relativeTime, randomAvatar, type Employee, type Room } from "../company";
 import {
+	projectsAtom,
 	companyActionAtom,
 	companyAsksAtom,
 	currentRoomIdAtom,
@@ -459,7 +462,10 @@ function StaffPanels({
 	enter: Enter;
 	dm: (p: Employee) => void;
 }) {
-	const [q, search] = useState(""),
+	const projects=useAtomValue(projectsAtom).filter(item=>!item.archived&&item.id!=="builtin-chat");
+ const [projectId,bind]=useState('');
+ const [head,chooseTree]=useState<string|null>(null);
+ const [q, search] = useState(""),
 		[name, input] = useState(""),
 		[ids, pick] = useState<string[]>(p ? [p.id] : []),
 		toast = useSetAtom(toastAtom),
@@ -501,7 +507,7 @@ function StaffPanels({
 				name={ct(group ? "发起群聊" : "发起私聊")}
 				close={close}
 				off={ids.length < 2}
-				yes={ct("创建群聊") + ` (${ids.length})`}
+				yes={ct(head&&!ids.includes(HR)?"创建群聊和工作树":"创建群聊") + ` (${ids.length})`}
 				save={
 					group
 						? async () => {
@@ -516,18 +522,27 @@ function StaffPanels({
 												.join("、")
 												.slice(0, 40),
 										employeeIds: ids,
+          projectId:ids.includes(HR)?null:projectId||null,
+          worktreeHead:ids.includes(HR)||!projectId?null:head,
 									}),
 								);
 							}
 						: undefined
 				}
 			>
-				{group && <input className="field" placeholder={ct("群聊名称（可选）")} value={name} onChange={(e) => input(e.target.value)} />}
-				<Search value={q} change={search} />
+				{group && <Input className="field" placeholder={ct("群聊名称（可选）")} value={name} onChange={(e) => input(e.target.value)} />}
+                {group && projects.length>0 && !ids.includes(HR) && <details>
+                    <summary>{ct('项目记忆')} · {projects.find(x=>x.id===projectId)?.name??ct('未绑定')}</summary>
+                    {!head&&<p>{ct('仅关联员工项目记忆，文件仍保存在独立会话目录。')}</p>}
+                    {[{id:'',name:ct('未绑定')},...projects].map(item=><B key={item.id} c="area" aria-pressed={projectId===item.id} onClick={()=>{chooseTree(null);bind(item.id)}}>{item.name}<MIcon name={projectId===item.id?'check_circle':'radio_button_unchecked'}/></B>)}
+                    {projectId&&<WorkspaceChoice key={projectId} projectId={projectId} head={head} select={chooseTree}/>}
+                </details>}
+    {head&&!ids.includes(HR)&&<p>{ct('将创建独立工作树')} · {head.slice(0,10)}</p>}
+    <Search value={q} change={search} />
 				{people
 					.filter((x) => [x.name, x.role, ...x.skills].join(" ").includes(q))
 					.map((x) => (
-						<B c="area" key={x.id} onClick={() => (group ? pick(ids.includes(x.id) ? ids.filter((id) => id !== x.id) : [...ids, x.id]) : dm(x))}>
+						<B c="area" key={x.id} onClick={() => {if(!group)return dm(x);if(x.id===HR)chooseTree(null);pick(ids.includes(x.id)?ids.filter(id=>id!==x.id):[...ids,x.id])}}>
 							<Face p={x} />
 							{x.name}
 							<small>{x.role}</small>

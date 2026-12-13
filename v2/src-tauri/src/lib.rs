@@ -1,6 +1,8 @@
 pub mod core;
 pub mod ipc;
 mod extension_ipc;
+mod work_ipc;
+mod exit_guard;
 
 use std::path::PathBuf;
 
@@ -92,19 +94,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .on_window_event(|window, event| {
-            // close-button behavior: "tray" hides instead of exiting — agents
-            // keep running; "quit" (default) closes normally. Read from the
-            // settings file at close time: rare event, no shared state needed.
+            // Prevent native teardown before async inspection and notebook flush.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let behavior = std::fs::read_to_string(user_data_dir().join("settings.json"))
                     .ok()
                     .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                     .and_then(|v| v.get("close_behavior").and_then(|c| c.as_str()).map(str::to_string))
                     .unwrap_or_else(|| "quit".into());
-                if behavior == "tray" {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+                if window.label() != "main" {return}
+                api.prevent_close();
+                if behavior == "tray" {let _=window.hide();} else {exit_guard::request(window.app_handle());}
             }
         })
         .setup(|app| {
@@ -134,7 +133,7 @@ pub fn run() {
             })?;
             app.manage(state);
 
-            // system tray: click/menu restore the window, 退出 hard-exits.
+            // Explicit tray quit uses the same review gate regardless of the close preference.
             // The tray exists unconditionally — the close-behavior setting only
             // decides whether closing the window USES it.
             {
@@ -155,7 +154,7 @@ pub fn run() {
                                 let _ = w.set_focus();
                             }
                         }
-                        "tray-quit" => app.exit(0),
+                        "tray-quit" => exit_guard::request(app),
                         _ => {}
                     })
                     .on_tray_icon_event(|tray, event| {
@@ -346,6 +345,17 @@ pub fn run() {
             ipc::company_list_messages,
             ipc::company_list_turns,
             ipc::company_list_employee_turns,
+            exit_guard::app_exit_inspect,
+            exit_guard::app_exit_background,
+            exit_guard::app_exit_finish,
+            work_ipc::company_project_baseline,
+            work_ipc::company_picture,
+            work_ipc::company_plans,
+            work_ipc::company_plan_start,
+            work_ipc::company_plan_revise,
+            work_ipc::company_plan_control,
+            work_ipc::company_plan_reassign,
+            work_ipc::company_project_notes,
             ipc::company_send,
             ipc::company_retry_turn,
             ipc::company_stop,

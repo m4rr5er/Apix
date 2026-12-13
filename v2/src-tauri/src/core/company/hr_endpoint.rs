@@ -183,6 +183,21 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
             return Err(format!("invalid model ref: {m}"));
         }
     }
+    // Compatibility: older hosts omitted this key. New clients derive it from the
+    // session and tool call, never from names or model-supplied role card fields.
+    use rusqlite::{params,OptionalExtension};
+    use sha2::{Sha256,Digest};
+    let operation=if v.get("operationKey").is_some(){Some(field(&v,"operationKey",512)?)}else{None};
+    let normalized=serde_json::to_vec(&(&name,&role,&purpose,&persona,&skills,&chain)).map_err(|e|e.to_string())?;
+    let fingerprint=Sha256::digest(normalized).iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+    if let Some(key)=&operation {
+        let prior:Option<(String,String)>=tx.query_row("SELECT fingerprint,employee_id FROM hr_receipts WHERE operation_key=?1",[key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
+        if let Some((hash,id))=prior {
+            if hash!=fingerprint{return Err("Hire invocation reused with different fields".into())}
+            return store.get_employee(&id)?.ok_or_else(||"Previous hire was removed; review the roster".to_string());
+        }
+    }
     let now = now_ms();
     let employee = Employee {
         id: uuid::Uuid::new_v4().to_string(),
@@ -200,6 +215,10 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
         updated_at: now,
     };
     store.upsert_employee(&employee)?;
+    if let Some(key)=operation {
+        tx.execute("INSERT INTO hr_receipts(operation_key,fingerprint,employee_id) VALUES(?1,?2,?3)",params![key,fingerprint,employee.id]).map_err(|e|e.to_string())?;
+    }
+    tx.commit().map_err(|e|e.to_string())?;
     Ok(employee)
 }
 
@@ -314,6 +333,19 @@ mod tests {
         let listed = store.list_employees().expect("list");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, emp.id);
+    }
+
+    #[test]
+    fn receipt_is_atomic_and_only_reuses_the_same_hire_invocation() {
+        let s=store();
+        let request=|key:&str,name:&str|body(json!({"operationKey":key,"role":"design","name":name,"purpose":"ui"}));
+        let first=hire(&s,&request("fixture:one","A")).unwrap();
+        assert_eq!(hire(&s,&request("fixture:one","A")).unwrap().id,first.id);
+        assert!(hire(&s,&request("fixture:one","B")).is_err());
+        assert_ne!(hire(&s,&request("fixture:two","A")).unwrap().id,first.id);
+        s.conn.execute_batch("CREATE TRIGGER reject_receipt BEFORE INSERT ON hr_receipts BEGIN SELECT RAISE(ABORT,'no space'); END").unwrap();
+        assert!(hire(&s,&request("fixture:three","A")).is_err());
+        assert_eq!(s.list_employees().unwrap().len(),2);
     }
 
     #[test]

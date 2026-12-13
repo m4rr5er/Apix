@@ -1,0 +1,172 @@
+//! Explicit plan transitions, dependency invalidation and reviewed reassignment.
+use super::*;
+
+impl CompanyStore {
+    pub fn control_plan(&self, room: &str, id: &str, rev: i64, action: &str) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        let p = self.plan_row(room, id)?;
+        if p.rev != rev || !matches!(p.state.as_str(), "active" | "paused") {
+            return Err("Stale task revision or state".into());
+        }
+        let next = match action {
+            "accept" if p.turns.iter().all(|t| t.as_ref().is_some_and(delivered)) => "accepted",
+            "pause" if p.state == "active" => "paused",
+            "resume" if p.state == "paused" => "active",
+            "cancel" => "cancelled",
+            _ => return Err("Transition not permitted".into()),
+        };
+        tx.execute(
+            "UPDATE work_plans SET state=?1 WHERE id=?2 AND rev=?3",
+            params![next, id, rev],
+        )
+        .map_err(db)?;
+        if next == "cancelled" {
+            tx.execute(
+                "UPDATE turns SET status='aborted',ended_at=?1 WHERE chain_id=?2 AND room_id=?3 AND status='queued'",
+                params![now_ms(), id, room],
+            )
+            .map_err(db)?;
+        }
+        if next == "active" {
+            let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("room unavailable")?;
+            self.enqueue_ready(&r, &self.plan_row(room, id)?)?;
+        }
+        tx.commit().map_err(db)
+    }
+    /// In topological order, dirty inputs always precede their consumers. Only a
+    /// previously confirmed, unaffected attempt can survive a node-only revision.
+    pub fn revise_plan(&self, room: &str, rev: i64, next: Plan) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        let r = self.validate_plan(room, &next)?;
+        let old = self.plan_row(room, &next.id)?;
+        if old.rev != rev || !matches!(old.state.as_str(), "active" | "paused") || old.plan.kind != next.kind || old.plan == next
+        {
+            return Err("Stale or unchanged plan".into());
+        }
+        if old.turns.iter().flatten().any(|t| {
+            matches!(
+                t.status,
+                TurnStatus::Running | TurnStatus::Blocked | TurnStatus::Aborted | TurnStatus::Failed
+            )
+        }) {
+            return Err("Review outstanding operations before changing the plan".into());
+        }
+        let all = old.plan.goal != next.goal || old.plan.criteria != next.criteria;
+        let mut changed = vec![true; next.nodes.len()];
+        for (i, n) in next.nodes.iter().enumerate() {
+            changed[i] = all || old.plan.nodes.get(i) != Some(n) || n.after.iter().any(|k| changed[*k]);
+        }
+        let now = now_ms();
+        tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",params![now,next.id,rev]).map_err(db)?;
+        for (i, t) in old.turns.iter().enumerate() {
+            if !changed.get(i).copied().unwrap_or(true) {
+                continue;
+            }
+            let Some(t) = t else { continue };
+            tx.execute(
+                "INSERT INTO work_attempts(turn_id,plan_id,ordinal,rev,replaced_at) VALUES(?1,?2,?3,?4,?5)",
+                params![t.id, next.id, i, rev, now],
+            )
+            .map_err(db)?;
+            tx.execute(
+                "UPDATE turns SET status='aborted', ended_at=?1 WHERE id=?2 AND status='queued'",
+                params![now, t.id],
+            )
+            .map_err(db)?;
+            tx.execute(
+                "DELETE FROM work_nodes WHERE plan_id=?1 AND ordinal=?2 AND turn_id=?3",
+                params![next.id, i, t.id],
+            )
+            .map_err(db)?;
+        }
+        let data = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        if tx
+            .execute(
+                "UPDATE work_plans SET plan=?1,rev=rev+1 WHERE id=?2 AND room_id=?3 AND rev=?4",
+                params![data, next.id, room, rev],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err("Stale plan".into());
+        }
+        let notice = format!("v{} · {}", rev + 1, next.goal);
+        self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::System, None, &notice))?;
+        self.enqueue_ready(&r, &self.plan_row(room, &next.id)?)?;
+        tx.commit().map_err(db)
+    }
+    /// Reassign only an explicitly reviewed unsuccessful node. Paused plans stay paused.
+    pub fn reassign(&self, room: &str, id: &str, rev: i64, turn: &str, owner: &str) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("Room unavailable")?;
+        let mut p = self.plan_row(room, id)?;
+        if p.rev != rev
+            || !matches!(p.state.as_str(), "active" | "paused")
+            || owner == HR_EMPLOYEE_ID
+            || !r.employee_ids.iter().any(|x| x == owner)
+            || self.get_employee(owner)?.is_none()
+        {
+            return Err("Invalid assignee or task version".into());
+        }
+        let idx = p
+            .turns
+            .iter()
+            .position(|item| {
+                item.as_ref().is_some_and(|t| {
+                    t.id == turn && matches!(t.status, TurnStatus::Failed | TurnStatus::Blocked | TurnStatus::Aborted)
+                })
+            })
+            .ok_or("Attempt is not eligible for reassignment")?;
+        if p.plan
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(k, n)| n.after.contains(&idx) && p.turns[k].is_some())
+        {
+            return Err("Downstream work already started".into());
+        }
+        tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",params![now_ms(),id,rev]).map_err(db)?;
+        tx.execute(
+            "INSERT INTO work_attempts(turn_id,plan_id,ordinal,rev,replaced_at) VALUES(?1,?2,?3,?4,?5)",
+            params![turn, id, idx, rev, now_ms()],
+        )
+        .map_err(db)?;
+        let mut t = p.turns[idx].take().ok_or("Missing attempt")?;
+        t.id = Uuid::new_v4().to_string();
+        t.employee_id = owner.to_owned();
+        t.status = TurnStatus::Queued;
+        t.output = None;
+        t.error = None;
+        t.session_id = None;
+        t.tool_count = 0;
+        t.tools.clear();
+        t.duration_ms = None;
+        t.started_at = None;
+        t.ended_at = None;
+        t.created_at = now_ms();
+        p.plan.nodes[idx].owner = owner.to_owned();
+        let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
+        if tx
+            .execute(
+                "UPDATE work_plans SET plan=?1,rev=rev+1 WHERE room_id=?2 AND id=?3 AND rev=?4",
+                params![data, room, id, rev],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err("Stale task revision".into());
+        }
+        self.insert_turn(&t)?;
+        if tx
+            .execute(
+                "UPDATE work_nodes SET turn_id=?1 WHERE turn_id=?2 AND plan_id=?3 AND ordinal=?4",
+                params![t.id, turn, id, idx],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err("Attempt changed".into());
+        }
+        tx.commit().map_err(db)
+    }
+}

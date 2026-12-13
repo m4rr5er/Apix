@@ -10,6 +10,7 @@ let vtDepth = 0;
 import { Splash } from "./components/Splash";
 import { TitleBar } from "./components/TitleBar";
 import { SessionTabs } from "./components/SessionTabs";
+import { ExitGuard } from './components/ExitGuard';
 import { SecurityApprovalLayer } from "./components/SecurityApprovalLayer";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { lazy, Suspense } from "react";
@@ -217,6 +218,7 @@ export function App() {
       </div>
       {notebook && <Suspense fallback={<div className="page-suspense" />}><DocsPage /></Suspense>}
       <SecurityApprovalLayer />
+      <ExitGuard />
       <WindowResizeHandles />
     </div>
   );

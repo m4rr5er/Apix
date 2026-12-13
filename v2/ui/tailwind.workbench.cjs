@@ -1,0 +1,2 @@
+const base = require('./tailwind.notebook.cjs');
+module.exports = { ...base, important: '.workbench-scope', content: ['./src/workbench/**/*.{ts,tsx}', './src/pages/RoomPage.tsx', './src/components/ExitGuard.tsx'] };

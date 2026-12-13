@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from "react";
+import { getDefaultStore } from "jotai";
+import { exitApi, type ExitActivity } from "../workbench/api";
+import { draftRisks, localRisks, needsConfirmation } from "../workbench/exitPolicy";
+import {
+	queuedMessageCounts,
+	ordinaryDraftsAtom,
+	pictureDraftsAtom,
+	roomDraftsAtom,
+	securityAsksAtom,
+	sessionActivityAtom,
+	notebookOpenAtom,
+} from "../atoms";
+import { flushForQuit } from "../workbench/saveParticipant";
+import { useT } from "../i18n";
+import "../workbench/utilities.css";
+
+function localSnapshot() {
+	const store = getDefaultStore();
+	const drafts = draftRisks(
+		store.get(roomDraftsAtom),
+		Object.keys(store.get(pictureDraftsAtom)),
+		Object.keys(store.get(ordinaryDraftsAtom)),
+	);
+	const queues = queuedMessageCounts();
+	return {
+		drafts,
+		queues,
+		pending: localRisks(queues, {}) + drafts.length,
+		asks: store.get(securityAsksAtom).length,
+		active: Object.keys(store.get(sessionActivityAtom)).sort(),
+	};
+}
+type Snapshot = { activity: ExitActivity; local: ReturnType<typeof localSnapshot> };
+/** Capture the real global activity. Never infer idle from the visible tab alone. */
+async function inspect(): Promise<Snapshot> {
+	return { activity: await exitApi.inspect(), local: localSnapshot() };
+}
+function warn({ activity: a, local: l }: Snapshot) {
+	return needsConfirmation({
+		normal: a.normal.length,
+		rooms: a.rooms.length,
+		pending: l.pending + l.asks + l.active.length,
+		unknown: a.unknown,
+	});
+}
+
+export function ExitGuard() {
+	const t = useT(),
+		dialog = useRef<HTMLDialogElement>(null),
+		pending = useRef(false),
+		live = useRef(false);
+	const [prompt, show] = useState<Snapshot | null>(null),
+		[busy, lock] = useState(false),
+		[error, fail] = useState("");
+	const clear = () => {
+		show(null);
+		fail("");
+		pending.current = false;
+	};
+	async function finish(snapshot: Snapshot) {
+		lock(true);
+		fail("");
+		try {
+			const notebook = getDefaultStore().get(notebookOpenAtom);
+			if (!(await flushForQuit(notebook))) throw Error(t("笔记尚未保存，请返回处理后再退出。"));
+			if (!live.current) return;
+			if (JSON.stringify(localSnapshot()) !== JSON.stringify(snapshot.local) || !(await exitApi.finish(snapshot.activity))) {
+				show(await inspect());
+				fail(t("工作状态已变化，请重新核对。"));
+			}
+		} catch (err) {
+			show(snapshot);
+			fail(String(err));
+		} finally {
+			lock(false);
+		}
+	}
+	const request = useRef(async () => {});
+	request.current = async () => {
+		if (pending.current) return;
+		pending.current = true;
+		try {
+			const current = await inspect();
+			if (!live.current) return;
+			if (warn(current)) show(current);
+			else await finish(current);
+		} catch (err) {
+			fail(String(err));
+			show({ activity: { normal: [], rooms: [], turns: [], unknown: true }, local: localSnapshot() });
+		}
+	};
+	useEffect(() => {
+		live.current = true;
+		let active = true;
+		const sub = exitApi.listen(() => {
+			if (active) void request.current();
+		});
+		void sub.catch((err) => {
+			if (active) fail(String(err));
+		});
+		return () => {
+			live.current = false;
+			active = false;
+			void sub.then((un) => un()).catch(() => undefined);
+		};
+	}, []);
+	useEffect(() => {
+		const el = dialog.current;
+		if (!el) return;
+		if (prompt && !el.open) el.showModal();
+		return () => el.close();
+	}, [!!prompt]);
+	if (!prompt) return null;
+	const { activity: a, local: l } = prompt;
+	return (
+		<dialog
+			ref={dialog}
+			aria-labelledby="quit-caption"
+			className="workbench-scope confirm-card"
+			style={{
+				margin: "auto",
+				color: "var(--fg-100)",
+				background: "var(--bg-popover)",
+				maxWidth: "94vw",
+				width: 432,
+				padding: 0,
+				border: "1px solid var(--line)",
+			}}
+			onCancel={(ev) => {
+				ev.preventDefault();
+				if (!busy) clear();
+			}}
+			onKeyDown={(ev) => ev.stopPropagation()}
+		>
+			<section className="flex flex-col gap-3 p-5 text-control text-ink">
+				<h2 id="quit-caption" className="text-heading">
+					{t("确认退出 Apix？")}
+				</h2>
+				{a.unknown && <p className="text-gold">{t("暂时无法核实后台工作状态。")}</p>}
+				{a.rooms.length > 0 && (
+					<p>
+						{t("工作中的员工会话")} · {a.rooms.length}
+					</p>
+				)}
+				{a.normal.length > 0 && (
+					<p>
+						{t("普通聊天及其他运行实例")} · {a.normal.length}
+					</p>
+				)}
+				{!a.normal.length && !a.rooms.length && l.active.length > 0 && <p>{t("会话仍有活动记录")}</p>}
+				{l.asks > 0 && (
+					<p>
+						{t("等待审批")} · {l.asks}
+					</p>
+				)}
+				{l.pending > 0 && (
+					<p className="text-danger">
+						{t("尚未发送的消息和草稿会丢失")} · {l.pending}
+					</p>
+				)}
+				<p className="text-secondary">{t("退出会中断本机 AI。已发出的操作可能仍会完成，重新打开后请先核对结果。")}</p>
+				{error && (
+					<p role="alert" className="break-words text-danger">
+						{error}
+					</p>
+				)}
+				<footer className="flex flex-wrap justify-end gap-2">
+					<button className="co-btn" disabled={busy} onClick={clear}>
+						{t("取消")}
+					</button>
+					<button
+						className="co-btn"
+						disabled={busy}
+						onClick={() =>
+							void exitApi
+								.background()
+								.then(clear)
+								.catch((err) => fail(String(err)))
+						}
+					>
+						{t("转入后台继续")}
+					</button>
+					<button className="co-btn is-primary" disabled={busy} onClick={() => void finish(prompt)}>
+						{busy ? t("正在核对…") : t("停止并退出")}
+					</button>
+				</footer>
+			</section>
+		</dialog>
+	);
+}

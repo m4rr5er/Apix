@@ -58,7 +58,7 @@ pub struct SendOutcome {
 struct RunningTurn {
     session_id: String,
     employee_id: String,
-    started: Instant,
+    room_id: String,
 }
 
 pub struct CompanyService {
@@ -68,14 +68,15 @@ pub struct CompanyService {
     app: Option<AppHandle>,
     boundary: bool,
     global_cap: u32,
+    pub(super) exiting: std::sync::atomic::AtomicBool,
     /// 房间工作目录的根（`<userData>/company/workspaces`）
-    workspace_root: PathBuf,
+    pub(super) workspace_root: PathBuf,
     /// 正在跑的回合：turn_id → 句柄
     running: Mutex<HashMap<String, RunningTurn>>,
     /// 已经 spawn 过、仍存活的 pi 会话（host 对重复 spawn 直接报错，
     /// 所以第二回合起只 prompt 不再 spawn——顺带保住上下文缓存）
     sessions: Mutex<HashSet<String>>,
-    /// 会话最后使用时间——空闲回收靠它（pi 每会话一进程，常驻就是内存）
+    /// Last use is tracked separately from the durable attempt record.
     session_used: Mutex<HashMap<String, std::time::Instant>>,
 }
 
@@ -161,13 +162,14 @@ impl CompanyService {
             app,
             boundary,
             global_cap: DEFAULT_GLOBAL_PARALLEL,
+            exiting: std::sync::atomic::AtomicBool::new(false),
             running: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashSet::new()),
             session_used: Mutex::new(HashMap::new()),
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, CompanyStore> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, CompanyStore> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -209,7 +211,7 @@ impl CompanyService {
         });
     }
 
-    fn emit(&self, payload: serde_json::Value) {
+    pub(super) fn emit(&self, payload: serde_json::Value) {
         if let Some(app) = &self.app {
             let _ = app.emit("company://changed", payload);
         }
@@ -287,11 +289,14 @@ impl CompanyService {
     }
 
     pub fn create_room(&self, input: CreateRoomInput) -> Result<Room, String> {
+        self.create_room_with_id(input, uuid::Uuid::new_v4(),false)
+    }
+    pub(super) fn create_room_with_id(&self,input:CreateRoomInput,uuid:uuid::Uuid,tree:bool)->Result<Room,String>{
         if input.employee_ids.is_empty() {
             return Err("至少选择一名员工".into());
         }
         let now = now_ms();
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = uuid.to_string();
         // 没指定工作区就落到自己的目录并**持久化**——员工在这里干活，
         // 前端「文件」tab 也要能列出来，不能只在跑回合时临时算一个路径。
         let cwd = match input.cwd.filter(|c| !c.trim().is_empty()) {
@@ -323,7 +328,12 @@ impl CompanyService {
             created_at: now,
             updated_at: now,
         };
-        self.lock().insert_room(&room)?;
+        let store=self.lock();
+        let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+        store.insert_room(&room)?;
+        if tree && tx.execute("UPDATE work_trees SET state='ready' WHERE room_id=?1 AND state='preparing'",[&room.id]).map_err(|e|e.to_string())?!=1{return Err("Missing checkout receipt".into())}
+        tx.commit().map_err(|e|e.to_string())?;
+        drop(store);
         self.emit(json!({ "kind": "rooms", "roomId": room.id }));
         Ok(room)
     }
@@ -356,6 +366,7 @@ impl CompanyService {
             room.parallel_limit = super::scheduler::clamp_parallel(v);
         }
         if let Some(c) = patch.cwd {
+            if self.lock().conn.query_row("SELECT EXISTS(SELECT 1 FROM work_trees WHERE room_id=?1)",[room_id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{return Err("Managed worktree cannot be redirected".into())}
             room.cwd = if c.is_empty() { None } else { Some(c) };
         }
         self.lock().update_room(&room)?;
@@ -383,7 +394,11 @@ impl CompanyService {
     }
 
     pub fn list_turns(&self, room_id: &str) -> Result<Vec<Turn>, String> {
-        self.lock().list_turns_by_room(room_id, 60)
+        let store=self.lock();
+        let mut list=store.list_turns_by_room(room_id,60)?;
+        let recent:HashSet<_>=list.iter().map(|t|t.id.clone()).collect();
+        list.extend(store.active_turns(room_id)?.into_iter().filter(|t|!recent.contains(&t.id)));
+        list.sort_by_key(|t|t.created_at); Ok(list)
     }
 
     // ---------------- 记忆 ----------------
@@ -486,6 +501,9 @@ impl CompanyService {
     /// 老板发一条消息：落库 → 解析收件人 → 排队 → pump。
     /// `mentions_raw` 由渲染层给（可能为空），但**主进程按成员表重算**，不信前端。
     pub async fn send(self: &Arc<Self>, room_id: &str, text: &str, mentions_raw: Option<Vec<Mention>>) -> Result<SendOutcome, String> {
+        self.send_picture(room_id,text,mentions_raw,None).await
+    }
+    pub async fn send_picture(self:&Arc<Self>,room_id:&str,text:&str,mentions_raw:Option<Vec<Mention>>,image:Option<super::pictures::Picture>)->Result<SendOutcome,String>{
         let room = self.get_room(room_id)?;
         if text.trim().is_empty() {
             return Err("消息不能为空".into());
@@ -498,6 +516,13 @@ impl CompanyService {
             .collect();
 
         // 主进程重算 @（前端只做展示）
+        let picture=match image {
+            Some(img)=>{
+                let bytes=img.validate(&room)?;
+                if !members.iter().any(|(id,_)|id==&img.reader){return Err("Image recipient unavailable".into())}
+                Some((img.reader,bytes))
+            },None=>None,
+        };
         let mut mentions = parse_mentions(text, &members);
         if mentions.is_empty() {
             if let Some(raw) = mentions_raw {
@@ -512,20 +537,32 @@ impl CompanyService {
 
         let outcome = {
             let store = self.lock();
+            let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
             let seq = store.next_seq(room_id)?;
             let mut msg = Message::new(room_id, seq, AuthorKind::Owner, None, text);
             msg.mentions = mentions.clone();
+            if let Some((who,bytes))=&picture{
+                if mentions.iter().any(|m| !matches!(m, Mention::Employee{id,..} if id==who)) {
+                    return Err("Only mention the selected image recipient".into());
+                }
+                let live=store.get_room(room_id)?.ok_or("Missing room")?;
+                if live.archived||live.employee_ids!=room.employee_ids || store.get_employee(who)?.is_none(){return Err("Room membership changed".into())}
+                msg.image_reader=Some(who.clone());
+                tx.execute("INSERT INTO room_images(message_id,room_id,employee_id,png) VALUES(?1,?2,?3,?4)",rusqlite::params![msg.id,room_id,who,bytes]).map_err(|e|e.to_string())?;
+            }
             store.insert_message(&msg)?;
             let preview: String = text.chars().take(40).collect();
             store.touch_room(room_id, &preview, false)?;
 
-            let recipients = resolve_recipients(
+            let recipients = if let Some((who,_))=&picture {
+                vec![super::recipients::Recipient{employee_id:who.clone(),reason:if room.kind==RoomKind::Dm{TurnReason::OwnerDm}else{TurnReason::Mention}}]
+            } else {resolve_recipients(
                 &room.kind,
                 &room.employee_ids,
                 room.duty_employee_id.as_deref(),
                 &room.reply_mode,
                 &mentions,
-            );
+            )};
             let mut turn_ids = Vec::new();
             let now = now_ms();
             for r in recipients {
@@ -551,6 +588,7 @@ impl CompanyService {
                 store.insert_turn(&t)?;
                 turn_ids.push(t.id);
             }
+            tx.commit().map_err(|e|e.to_string())?;
             SendOutcome { message: msg, turn_ids }
         };
 
@@ -561,97 +599,86 @@ impl CompanyService {
 
     /// 停止：给 turn_id 只停那一个；否则停整条链（运行中 + 排队）。
     pub async fn stop(self: &Arc<Self>, room_id: &str, turn_id: Option<String>) -> Result<(), String> {
-        let targets: Vec<Turn> = {
+        // Invalidate queued/running work before awaiting the host. Never stop a settled turn.
+        let targets = {
             let store = self.lock();
-            let all = store.list_turns_by_room(room_id, 200)?;
-            match turn_id {
-                Some(id) => all.into_iter().filter(|t| t.id == id).collect(),
-                None => all
-                    .into_iter()
-                    .filter(|t| matches!(t.status, TurnStatus::Queued | TurnStatus::Running))
-                    .collect(),
+            let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+            let pending:Vec<_>=store.active_turns(room_id)?.into_iter().filter(|t|turn_id.as_ref().is_none_or(|id|id==&t.id)).collect();
+            if pending.is_empty(){return Ok(())}
+            for t in &pending {
+                let mut stopped=t.clone();stopped.status=TurnStatus::Aborted;stopped.ended_at=Some(now_ms());
+                store.update_turn(&stopped)?;
             }
+            let sys=Message::new(room_id,store.next_seq(room_id)?,AuthorKind::System,None,"已请求停止，已发出的操作需核对。");
+            store.insert_message(&sys)?;
+            tx.commit().map_err(|e|e.to_string())?;
+            pending
         };
-
-        let host = self.host.clone();
-        for mut t in targets {
-            if t.status == TurnStatus::Running {
-                if let (Some(h), Some(sid)) = (host.as_ref(), t.session_id.clone()) {
-                    let _ = h.abort(&sid).await;
-                }
+        self.emit(json!({"kind":"messages","roomId":room_id}));
+        for t in targets {
+            if let (Some(h),Some(sid))=(&self.host,t.session_id) {
+                if t.status==TurnStatus::Running { let _=h.abort(&sid).await; }
             }
-            if t.status == TurnStatus::Running {
-                // 记不清进程是否还活着时，宁可下一回合重新 spawn
-                if let Some(sid) = t.session_id.clone() {
-                    self.sessions.lock().map(|mut s| s.remove(&sid)).ok();
-                }
-            }
-            t.status = TurnStatus::Aborted;
-            t.ended_at = Some(now_ms());
-            let _ = self.lock().update_turn(&t);
-            self.running.lock().map(|mut m| m.remove(&t.id)).ok();
         }
-
-        let seq = self.lock().next_seq(room_id)?;
-        let sys = Message::new(room_id, seq, AuthorKind::System, None, "已停止。");
-        self.lock().insert_message(&sys)?;
-        self.emit(json!({ "kind": "messages", "roomId": room_id }));
         Ok(())
     }
 
     // ---------------- 调度 ----------------
 
-    fn pump(self: &Arc<Self>, room_id: String) {
-        let room = match self.get_room(&room_id) {
-            Ok(r) => r,
-            Err(_) => return,
-        };
+    pub(super) fn ensure_not_draining(&self,store:&CompanyStore,room:&str,id:&str)->Result<(),String>{
+        let turns=store.list_chain(id)?;
+        let active=self.running.lock().map_err(|_|"runtime unavailable")?;
+        if turns.iter().any(|t|t.room_id==room&&active.contains_key(&t.id)){return Err("Wait for in-flight operations to settle".into())} Ok(())
+    }
+    pub(super) fn pump(self: &Arc<Self>, room_id: String) {
         loop {
-            // 一次取本房间全部回合（含 queued/running），在内存里算额度与出队，
-            // 不再每轮打 2 遍全量查询 + 逐条 get（那是 O(n²)）。
-            let (next, running_here) = {
-                let store = self.lock();
-                let all = match store.list_turns_by_room(&room_id, 200) {
-                    Ok(v) => v,
-                    Err(_) => return,
-                };
-                let mut queue: Vec<Turn> = all.iter().filter(|t| t.status == TurnStatus::Queued).cloned().collect();
-                let running: Vec<Turn> = all.iter().filter(|t| t.status == TurnStatus::Running).cloned().collect();
-                let global_running = store.count_running_global().unwrap_or(0);
-                let slots = available_slots(room.parallel_limit, running.len() as u32, global_running, self.global_cap);
-                if slots == 0 || queue.is_empty() {
-                    return;
+            let turn={
+                let store=self.lock();
+                if self.exiting.load(std::sync::atomic::Ordering::Acquire){return}
+                let Ok(Some(room))=store.get_room(&room_id) else{return};
+                if room.archived{return}
+                let Ok(queue)=store.dispatchable(&room_id) else{return};
+                if queue.is_empty(){return}
+                let Ok(active)=store.turns_where("status='running'",&[]) else{return};
+                let mut pool=self.running.lock().unwrap_or_else(|e|e.into_inner());
+                let live = active;
+                // An abort request is not proof that the old runtime released its slot.
+                let draining=pool.iter().filter(|(id,_)|!live.iter().any(|t|&t.id==*id)).map(|(_,x)|x);
+                let local=live.iter().filter(|t|t.room_id==room_id).count()+draining.clone().filter(|x|x.room_id==room_id).count();
+                if available_slots(room.parallel_limit,local as u32,(live.len()+draining.count()) as u32,self.global_cap)==0{return}
+                let busy:HashSet<_>=live.iter().map(|t|t.employee_id.clone()).chain(pool.values().map(|x|x.employee_id.clone())).collect();
+                let candidates:Vec<_>=queue.iter().map(|t|QueuedTurn{turn_id:t.id.clone(), employee_id:t.employee_id.clone(),depth:t.depth,sequence:t.created_at}).collect();
+                let Some(idx)=pick_next(&candidates,&busy) else{return};
+                let mut t=queue[idx].clone();
+                if !room.employee_ids.contains(&t.employee_id) || !matches!(store.get_employee(&t.employee_id),Ok(Some(_))) {
+                    t.status=TurnStatus::Blocked;t.error=Some("Assignee unavailable".into());if store.update_turn(&t).is_err(){return}continue
                 }
-                queue.sort_by_key(|t| t.created_at);
-                let busy: HashSet<String> = running.iter().map(|t| t.employee_id.clone()).collect();
-                let qv: Vec<QueuedTurn> = queue
-                    .iter()
-                    .map(|t| QueuedTurn { turn_id: t.id.clone(), employee_id: t.employee_id.clone(), depth: t.depth, sequence: t.created_at })
-                    .collect();
-                match pick_next(&qv, &busy) {
-                    Some(idx) => (queue.get(idx).cloned(), running.len()),
-                    None => return,
-                }
+                t.status=TurnStatus::Running;t.started_at=Some(now_ms());
+                // Select and claim under the very same store lock, not two pump iterations.
+                if store.update_turn(&t).is_err(){return}
+                pool.insert(t.id.clone(),RunningTurn{session_id:String::new(),employee_id:t.employee_id.clone(),room_id:room_id.clone()});
+                t
             };
-            let _ = running_here;
-
-            let Some(mut turn) = next else { return };
-            // 同步落「运行中」——下一轮循环靠它算并发额度，避免超发
-            turn.status = TurnStatus::Running;
-            turn.started_at = Some(now_ms());
-            let _ = self.lock().update_turn(&turn);
-            self.running
-                .lock()
-                .map(|mut m| {
-                    m.insert(
-                        turn.id.clone(),
-                        RunningTurn { session_id: String::new(), employee_id: turn.employee_id.clone(), started: Instant::now() },
-                    )
-                })
-                .ok();
-            let me = self.clone();
+            let me=self.clone();
             tokio::spawn(async move {
-                me.run_turn(turn).await;
+                let id=turn.id.clone(); let employee=turn.employee_id.clone(); let room_id=turn.room_id.clone();
+                me.clone().run_turn(turn).await;
+                // Attempt-only contexts must never be reused by chat, a retry, or another node.
+                let sid=me.running.lock().ok().and_then(|pool|pool.get(&id).map(|t|t.session_id.clone()));
+                if let Some(sid)=sid.filter(|s|!s.is_empty()) {
+                    if sid.ends_with(&format!(":work:{id}")) || sid.ends_with(&format!(":vision:{id}")) {
+                        if let Some(host)=&me.host {let _=host.destroy_session(&sid).await;}
+                        if let Ok(mut sessions)=me.sessions.lock(){sessions.remove(&sid);}
+                    } else if let Ok(mut used)=me.session_used.lock(){used.insert(sid,Instant::now());}
+                }
+                let pending={
+                    let store=me.lock();
+                    me.running.lock().unwrap_or_else(|e|e.into_inner()).remove(&id);
+                    if store.running_turns().is_ok_and(|v| !v.iter().any(|t|t.status==TurnStatus::Running && t.employee_id==employee)) {let _=store.set_employee_status(&employee,&EmployeeStatus::Idle,"");}
+                    store.pending_rooms().unwrap_or_default()
+                };
+                me.emit(json!({"kind":"turns","turnId":id,"roomId":room_id}));
+                for room in pending { me.pump(room); }
             });
         }
     }
@@ -668,7 +695,8 @@ impl CompanyService {
                 return;
             }
         };
-        let employee = match self.lock().get_employee(&turn.employee_id) {
+        let lookup = self.lock().get_employee(&turn.employee_id);
+        let employee = match lookup {
             Ok(Some(e)) => e,
             _ => {
                 turn.status = TurnStatus::Failed;
@@ -688,15 +716,17 @@ impl CompanyService {
             return;
         };
 
+        if let Err(e)=self.check_worktree(&room).await {
+            self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
+            return;
+        }
         // 上下文快照（锁内取数据，锁外拼串）
         let (trigger, recent, members, facts) = {
             let store = self.lock();
             let recent = store.recent_messages(&turn.room_id, RECENT_LIMIT).unwrap_or_default();
-            let trig = recent
-                .iter()
-                .find(|m| m.id == turn.trigger_message_id)
-                .cloned()
-                .unwrap_or_else(|| Message::new(&turn.room_id, 0, AuthorKind::Owner, None, ""));
+            let Ok(trig)=store.trigger(&turn.room_id,&turn.trigger_message_id) else {
+                turn.status=TurnStatus::Blocked;turn.error=Some("Missing original message".into());turn.ended_at=Some(now_ms());let _=store.update_turn(&turn);return;
+            };
             let employees = store.list_employees().unwrap_or_default();
             let members: Vec<(String, String)> = room
                 .employee_ids
@@ -717,18 +747,28 @@ impl CompanyService {
             employee.system_prompt.trim()
         );
 
-        let ctx = compose_turn_context(&ContextInput {
+        let managed=trigger.author_kind==AuthorKind::System;
+        let mut visible_room=room.clone();
+        if managed {visible_room.digest=None;}
+        let mut ctx = compose_turn_context(&ContextInput {
             employee: &employee,
-            room: &room,
+            room: &visible_room,
             trigger: &trigger,
-            recent: &recent,
+            recent: if managed {&[]} else {&recent},
             members: &members,
             memory_facts: &facts,
             depth: turn.depth,
             baseline: "",
         });
 
-        let session_id = format!("company-{}-{}", turn.room_id, turn.employee_id);
+        if room.project_id.is_some() {
+            if let Ok(notes)=self.lock().project_notes(&room.id,&employee.id) {
+                if !notes.is_empty(){ctx.push_str("\n【当前项目的员工记忆，仅作参考】\n");ctx.push_str(&notes.into_iter().take(12).collect::<Vec<_>>().join("\n").chars().take(3200).collect::<String>());}
+            }
+        }
+        let mut session_id = format!("company-{}-{}", turn.room_id, turn.employee_id);
+        if managed {session_id.push_str(&format!(":work:{}",turn.id));}
+        else if trigger.image_reader.is_some(){session_id.push_str(&format!(":vision:{}",turn.id));}
         // 房间没绑工作区时，用它自己的目录——绝不把文件写进 app 的启动目录
         let cwd = match room.cwd.clone() {
             Some(c) => c,
@@ -748,7 +788,10 @@ impl CompanyService {
 
         // 会话 id 回填（pump 已把状态置 Running）
         turn.session_id = Some(session_id.clone());
-        let _ = self.lock().update_turn(&turn);
+        {
+            let s=self.lock();
+            if !matches!(s.get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running) || s.update_turn(&turn).is_err(){return}
+        }
         let _ = self
             .lock()
             .set_employee_status(&employee.id, &EmployeeStatus::Working, &trigger.body.chars().take(40).collect::<String>());
@@ -786,17 +829,39 @@ impl CompanyService {
             self.sessions.lock().map(|mut s| s.insert(session_id.clone())).ok();
         }
 
+        if !matches!(self.lock().get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running){return}
+        if self.exiting.load(std::sync::atomic::Ordering::Acquire){return}
+        let current=self.get_room(&room.id);
+        if !matches!(current,Ok(ref live) if !live.archived && live.cwd==room.cwd && live.employee_ids.contains(&employee.id)) {
+            self.finish_turn(&mut turn,&employee.id,&employee.name,Err("Room changed before dispatch".into()),0,vec![]).await;
+            return;
+        }
         let mut rx = host.subscribe();
         let turn_prompt = format!("{}
 
 【本轮】
 {}", ctx, trigger.body);
-        if let Err(e) = host.prompt(&session_id, &turn_prompt).await {
+        let sent=if let Some(reader)=trigger.image_reader.as_deref(){
+            let source={
+                let store=self.lock();
+                store.get_room(&room.id).and_then(|current| {
+                    let allowed=current.is_some_and(|r|!r.archived && r.employee_ids.contains(&employee.id));
+                    if !allowed {return Err("Image recipient removed".into())}
+                    store.room_picture(&room.id,&trigger.id,Some(&employee.id))
+                })
+            };
+            match source {
+                Ok(Some(data)) if reader==employee.id=>host.prompt_with_images(&session_id,&turn_prompt,vec![json!({"type":"image","data":data,"mimeType":"image/png"})]).await,
+                _=>Err("Image unavailable for this recipient".into()),
+            }
+        }else{host.prompt(&session_id, &turn_prompt).await};
+        if let Err(e) = sent {
+            if e.contains("no such session") || e.contains("unknown session:") {if let Ok(mut sessions)=self.sessions.lock(){sessions.remove(&session_id);}}
             self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("prompt 被拒绝：{e}")), 0, vec![]).await;
             return;
         }
 
-        // 等本会话的 agent_end
+        // Wait through SDK retries until settlement.
         let deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
         let mut text = String::new();
         let mut tools = 0u32;
@@ -812,7 +877,11 @@ impl CompanyService {
                     failure = Some("回合超时".into());
                     break;
                 }
-                Ok(Err(RecvError::Lagged(_))) => continue,
+                Ok(Err(RecvError::Lagged(_))) => {
+                    failure=Some("Missing runtime events; verify previous actions before retrying".into());
+                    let _=host.abort(&session_id).await;
+                    break;
+                },
                 Ok(Err(RecvError::Closed)) => {
                     failure = Some("pi-host 已退出".into());
                     break;
@@ -893,7 +962,15 @@ impl CompanyService {
                         }
                     }
                 }
-                "agent_end" => break,
+                "auto_retry_end" if payload["success"]==true => {failure=None;}
+                "agent_settled" => {
+                    if payload["aborted"]==true {failure=Some("Interrupted".into());}
+                    break;
+                }
+                "agent_end" if payload.get("willRetry").is_none() => break, // legacy SDK
+                "agent_end" if payload["willRetry"]==true => {text.clear();}
+                "auto_retry_end" if payload["success"]==false => {failure=Some("Model retry failed".into());}
+                "compaction_end" if payload["willRetry"]==true => {text.clear();failure=None;}
                 _ => {}
             }
         }
@@ -917,16 +994,6 @@ impl CompanyService {
         tools: u32,
         tool_trace: Vec<TurnTool>,
     ) {
-        // 老板已经点过「停止」→ 这个回合在 DB 里是 aborted，迟到的 agent_end 不许翻案
-        if let Ok(Some(latest)) = self.lock().get_turn(&turn.id) {
-            if latest.status == TurnStatus::Aborted {
-                self.running.lock().map(|mut m| m.remove(&turn.id)).ok();
-                let _ = self.lock().set_employee_status(employee_id, &EmployeeStatus::Idle, "");
-                self.emit(json!({ "kind": "turns", "roomId": turn.room_id, "turnId": turn.id }));
-                return;
-            }
-        }
-
         let now = now_ms();
         turn.ended_at = Some(now);
         turn.tool_count = tools;
@@ -943,9 +1010,38 @@ impl CompanyService {
                 turn.error = Some(err.clone());
             }
         }
-        let _ = self.lock().update_turn(turn);
-        let _ = self.lock().set_employee_status(employee_id, &EmployeeStatus::Idle, "");
-        self.running.lock().map(|mut m| m.remove(&turn.id)).ok();
+        let managed={
+            let store=self.lock();
+            if !matches!(store.get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running){return}
+            match store.managed(&turn.id) {
+                Ok(true)=>Some(store.settle_managed(turn)),
+                Ok(false)=>{if store.update_turn(turn).is_err(){return}None},
+                Err(_)=>return,
+            }
+        };
+        if let Some(result)=managed {
+            match result {
+                Ok(true)=>{
+                    if let Ok(text)=&outcome {
+                        let _=self.compact_room(&turn.room_id);
+                        self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);
+                    } else if let Err(reason)=&outcome {
+                        self.system_message(&turn.room_id,&format!("{employee_name}：{}",friendly_turn_error(reason)));
+                    }
+                    self.emit(json!({"kind":"messages","roomId":turn.room_id}));
+                }
+                Err(error)=>{
+                    let store=self.lock();
+                    if let Ok(Some(mut failed))=store.get_turn(&turn.id){
+                        if failed.status==TurnStatus::Running {
+                            failed.status=TurnStatus::Blocked;failed.error=Some(error);failed.ended_at=Some(now_ms());let _=store.update_turn(&failed);
+                        }
+                    }
+                }
+                Ok(false)=>{}
+            }
+            return;
+        }
 
         if let Ok(text) = &outcome {
             // 消息落库
@@ -961,20 +1057,17 @@ impl CompanyService {
                 })
                 .unwrap_or_default();
 
-            let mut msg = {
-                let store = self.lock();
-                let seq = store.next_seq(&turn.room_id).unwrap_or(1);
-                Message::new(&turn.room_id, seq, AuthorKind::Employee, Some(employee_id), text)
-            };
             let handoffs = parse_mentions(text, &members);
-            msg.mentions = handoffs.clone();
-            msg.turn_id = Some(turn.id.clone());
-            {
+            let msg = {
                 let store = self.lock();
-                let _ = store.insert_message(&msg);
+                let Ok(seq)=store.next_seq(&turn.room_id) else{return};
+                let mut msg=Message::new(&turn.room_id,seq,AuthorKind::Employee,Some(employee_id),text);
+                msg.mentions=handoffs.clone();msg.turn_id=Some(turn.id.clone());
+                if store.insert_message(&msg).is_err(){return}
                 let preview: String = text.chars().take(40).collect();
                 let _ = store.touch_room(&turn.room_id, &preview, true);
-            }
+                msg
+            };
             self.emit(json!({ "kind": "messages", "roomId": turn.room_id }));
 
             // 滚动摘要：累计够 40 条就把更早的压成有界文本（无模型参与，确定性、零成本）
@@ -982,8 +1075,8 @@ impl CompanyService {
             // 记忆候选：员工明确说「记住…」时进待采纳队列（不自动落盘）
             self.collect_memory_candidates(employee_id, &turn.room_id, &turn.id, text);
 
-            // 接力
-            if let Some(room) = room {
+            // Only unstructured group chat uses implicit mention relays.
+            if let Some(room) = room.filter(|_|self.lock().trigger(&turn.room_id,&turn.trigger_message_id).is_ok_and(|m|m.image_reader.is_none())) {
                 // 「已参与」= 已经真跑过（done/running/failed）的人。
                 // 不能把 queued 也算进去：老板一条消息 @ 了 A 和 B 时，B 的回合虽然已排队，
                 // 但 A 在收尾时把活转交给 B 是合法且常见的——把 queued 当已参与会让转交永远被吞。
@@ -1021,7 +1114,8 @@ impl CompanyService {
                                 ended_at: None,
                                 created_at: now,
                             };
-                            let _ = self.lock().insert_turn(&next);
+                            let store=self.lock();
+                            if !self.exiting.load(std::sync::atomic::Ordering::Acquire) {let _ = store.insert_turn(&next);}
                         }
                         HandoffDecision::DepthExceeded => {
                             self.system_message(&turn.room_id, &format!("接力已达上限 {} 跳，剩下的等你决定。", room.relay_depth_limit));
@@ -1038,7 +1132,7 @@ impl CompanyService {
         }
 
         self.emit(json!({ "kind": "turns", "roomId": turn.room_id, "turnId": turn.id }));
-        self.pump(turn.room_id.clone());
+        // Release the runtime before waking this room and other pending rooms.
     }
 
     /// 房间摘要：把「上一次摘要之后、最近 20 条之前」的消息压成一行一条，
@@ -1126,20 +1220,23 @@ impl CompanyService {
         }
     }
 
-    /// 重试一个失败/被中止的回合：同一条触发消息、同一个员工，重开一条新链。
+    /// Preserve the chain and relay limit on explicit retries.
     pub fn retry_turn(self: &Arc<Self>, turn_id: &str) -> Result<String, String> {
-        let src = self.lock().get_turn(turn_id)?.ok_or_else(|| format!("turn not found: {turn_id}"))?;
+        let store=self.lock();
+        let src = store.get_turn(turn_id)?.ok_or_else(|| format!("turn not found: {turn_id}"))?;
+        if store.managed(turn_id)? {return Err("请在工作台核对任务后重新指派".into())}
+        if src.employee_id==HR_EMPLOYEE_ID {return Err("Check the roster before requesting another hire".into())}
         if !matches!(src.status, TurnStatus::Failed | TurnStatus::Aborted) {
             return Err("只有失败/已中止的回合可以重试".into());
         }
         let t = Turn {
             id: uuid::Uuid::new_v4().to_string(),
             room_id: src.room_id.clone(),
-            chain_id: src.trigger_message_id.clone(),
+            chain_id: src.chain_id.clone(),
             trigger_message_id: src.trigger_message_id.clone(),
             employee_id: src.employee_id.clone(),
             reason: src.reason.clone(),
-            depth: 0,
+            depth: src.depth,
             status: TurnStatus::Queued,
             session_id: None,
             output: None,
@@ -1151,7 +1248,11 @@ impl CompanyService {
             ended_at: None,
             created_at: now_ms(),
         };
-        self.lock().insert_turn(&t)?;
+        let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+        if tx.execute("INSERT OR IGNORE INTO chat_retries(original_id,retry_id) VALUES(?1,?2)",rusqlite::params![turn_id,t.id]).map_err(|e|e.to_string())?!=1{return Err("Already retried; review the latest attempt".into())}
+        store.insert_turn(&t)?;
+        tx.commit().map_err(|e|e.to_string())?;
+        drop(store);
         self.emit(json!({ "kind": "turns", "roomId": t.room_id }));
         self.pump(t.room_id.clone());
         Ok(t.id)
@@ -1194,6 +1295,9 @@ fn tool_brief(payload: &serde_json::Value) -> (String, String) {
 /// 把 provider / 运行时错误翻成一句能直接指导动作的话。
 fn friendly_turn_error(raw: &str) -> String {
     let lower = raw.to_lowercase();
+    if lower.contains("does not declare image input support") {
+        return "当前模型不支持图片或未声明看图能力，图片未发给模型。请检查员工的模型配置。".into();
+    }
     if lower.contains("insufficient balance") || lower.contains("402") {
         return "模型通道余额不足 —— 去「设置 → 模型」换一个可用通道，或给当前通道充值".into();
     }

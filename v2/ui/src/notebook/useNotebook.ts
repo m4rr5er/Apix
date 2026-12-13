@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { registerNotebookFlush } from '../workbench/saveParticipant';
 import { notebookOpenAtom, settingsAtom } from "../atoms";
 import { useNotebookLocation } from "../components/settings/NotebookLocation";
 import { useT } from "../i18n";
@@ -101,19 +101,8 @@ export function useNotebook() {
 			window.removeEventListener("keydown", shortcut);
 		};
 	}, []);
-	// The native close event waits for the renderer. In tray mode the Rust window handler hides the window.
-	useEffect(() => {
-		let live = true;
-		const subscription = getCurrentWindow().onCloseRequested(async (event) => {
-			if (!live || settings?.close_behavior === "tray" || busy.current) event.preventDefault();
-			if (live && !(await flushRef.current())) event.preventDefault();
-		});
-		void subscription.catch((e) => setMessage(String(e)));
-		return () => {
-			live = false;
-			void subscription.then((stop) => stop()).catch(() => {});
-		};
-	}, [settings?.close_behavior]);
+	// One native gate owns both X and tray quit. A failed flush vetoes either exit.
+	useEffect(() => registerNotebookFlush(async()=>!busy.current && await flushRef.current()), []);
 	function update(next: Book) {
 		if (!writer.current) return;
 		setBook(next);

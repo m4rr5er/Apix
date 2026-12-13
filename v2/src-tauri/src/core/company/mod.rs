@@ -20,10 +20,15 @@ pub mod hr_endpoint;
 pub mod memory;
 pub mod mentions;
 pub mod recipients;
+pub mod pictures;
 pub mod scheduler;
 pub mod service;
 pub mod store;
 pub mod types;
+pub mod work;
+pub mod workspace;
+#[cfg(test)]
+mod work_tests;
 
 /// 员工记忆的根目录：`<home>/.pi/agent/experience`（与既有经验库同处）。
 pub fn experience_root() -> std::path::PathBuf {

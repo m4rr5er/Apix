@@ -67,8 +67,12 @@ export default function apixHrExtension(pi: ExtensionAPI): void {
 		],
 		parameters: HireParams,
 
-		async execute(_toolCallId, params, signal) {
-			const body = JSON.stringify({
+		async execute(toolCallId, params, signal, _onUpdate, ctx) {
+   // Never let a model choose the replay key. One SDK tool invocation, one receipt.
+   const session = ctx.sessionManager.getSessionId();
+   if (!session || !toolCallId) throw new Error("Missing hire invocation identity");
+   const body = JSON.stringify({
+    operationKey: JSON.stringify([session,toolCallId]),
 				name: params.name,
 				role: params.role,
 				purpose: params.purpose,
@@ -87,7 +91,7 @@ export default function apixHrExtension(pi: ExtensionAPI): void {
 					signal: merged,
 				});
 			} catch (err) {
-				throw new Error(`招聘端点不可达，未建档：${String(err instanceof Error ? err.message : err)}`);
+				throw new Error(`招聘回执未确认，请先核对员工名册，不要直接重复建档：${String(err instanceof Error ? err.message : err)}`);
 			}
 			const text = await res.text();
 			if (!res.ok) throw new Error(`建档被拒绝（${res.status}）：${text.slice(0, 300)}`);

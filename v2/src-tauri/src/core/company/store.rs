@@ -115,11 +115,22 @@ CREATE TABLE IF NOT EXISTS memory_pending (
 );
 CREATE INDEX IF NOT EXISTS idx_pending_employee ON memory_pending(employee_id, status);
 
-PRAGMA user_version = 1;
+CREATE INDEX IF NOT EXISTS idx_company_active ON turns(status,room_id,created_at);
+CREATE TABLE IF NOT EXISTS chat_retries(original_id TEXT PRIMARY KEY,retry_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS work_trees(room_id TEXT PRIMARY KEY,project TEXT NOT NULL,base TEXT NOT NULL,state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
+CREATE TABLE IF NOT EXISTS work_nodes(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, turn_id TEXT UNIQUE NOT NULL, PRIMARY KEY(plan_id,ordinal));
+CREATE TABLE IF NOT EXISTS hr_receipts(operation_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, employee_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS room_images(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,employee_id TEXT NOT NULL,png BLOB NOT NULL CHECK(length(png)<=3145728));
+CREATE TABLE IF NOT EXISTS work_inputs(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS work_revisions(plan_id TEXT NOT NULL, rev INTEGER NOT NULL, plan TEXT NOT NULL, changed_at INTEGER NOT NULL, PRIMARY KEY(plan_id,rev));
+CREATE TABLE IF NOT EXISTS work_attempts(turn_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, rev INTEGER NOT NULL, replaced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_notes(project TEXT NOT NULL, employee TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,employee,body));
 "#;
 
 pub struct CompanyStore {
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
 fn json_vec<T: serde::Serialize>(v: &[T]) -> String {
@@ -313,6 +324,7 @@ impl CompanyStore {
 
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch(SCHEMA).map_err(|e| format!("company schema: {e}"))?;
+        if conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map_err(|e|e.to_string())? == 0 { conn.pragma_update(None,"user_version",1).map_err(|e|e.to_string())?; }
         // 轻量迁移：老库补 turns.tools；去掉死字段 rooms.pending_approvals
         let _ = conn.execute("ALTER TABLE turns ADD COLUMN tools TEXT NOT NULL DEFAULT '[]'", []);
         let has_dead: bool = conn
@@ -595,7 +607,8 @@ impl CompanyStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id,room_id,seq,author_kind,author_id,body,mentions,turn_id,created_at
+                "SELECT id,room_id,seq,author_kind,author_id,body,mentions,turn_id,created_at,
+                        (SELECT employee_id FROM room_images WHERE message_id=messages.id AND room_id=messages.room_id)
                  FROM messages WHERE room_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
             )
             .map_err(|e| e.to_string())?;
@@ -609,6 +622,7 @@ impl CompanyStore {
                     author_id: r.get(4)?,
                     body: r.get(5)?,
                     mentions: parse_vec::<Mention>(&r.get::<_, String>(6)?),
+                    image_reader:r.get(9)?,
                     turn_id: r.get(7)?,
                     created_at: r.get::<_, i64>(8)? as u64,
                 })
@@ -707,11 +721,11 @@ impl CompanyStore {
         })
     }
 
-    fn turns_where(&self, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Turn>, String> {
+    pub(super) fn turns_where(&self, clause: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Turn>, String> {
         let sql = format!("SELECT {} FROM turns WHERE {} ORDER BY created_at ASC", Self::TURN_COLS, clause);
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt.query_map(args, Self::map_turn).map_err(|e| e.to_string())?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e|e.to_string())
     }
 
     /// 一次查询（原先按 id 逐条 get，pump 每轮调用会放大成 O(n²)）。

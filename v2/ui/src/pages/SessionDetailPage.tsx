@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
 import { PortraitImage } from "../components/RoomPortrait";
@@ -277,6 +277,10 @@ export function SessionDetailPage() {
   }, [sendStatus]);
   const [enhancing, setEnhancing] = useState(false);
   const [draft, setDraft] = useState("");
+  const markDraft=useSetAtom(ordinaryDraftsAtom);
+  const moveDraft=(from:string,to:string,hasDraft:boolean)=>markDraft(prev=>{
+    const next={...prev};delete next[from];if(hasDraft)next[to]=true;return next;
+  });
 
   /// Programmatic edits must go through the browser's native edit pipeline
   /// (execCommand "insertText") so they land on the undo stack — Ctrl+Z has
@@ -321,7 +325,7 @@ export function SessionDetailPage() {
   // content travels in memory (we wrote the file, no re-read needed); the
   // file on disk is the >100KB fallback target + crash insurance.
   const [pasteChips, setPasteChips] = useState<PasteChipData[]>([]);
-  const [stats, setStats] = useState<{ tokens?: { input: number; output: number; cacheRead: number; cacheWrite?: number; total: number }; cost?: number; userMessages?: number; assistantMessages?: number; contextUsage?: { tokens: number | null; contextWindow: number };
+  const [stats, setStats] = useState<{ tokens?: { input: number; output: number; cacheRead: number; cacheWrite?: number; total: number }; cost?: number; userMessages?: number; assistantMessages?: number; contextUsage?: { tokens: number | null; contextWindow: number } | null;
     composition?: { system: number; tools: number; conversation: number; at: number };
     hitRateSnapshots?: number; latestHitRate?: number | null; avgHitRate?: number } | null>(null);
   const [slashItems, setSlashItems] = useState<{ label: string; detail: string; insert: string }[] | null>(null);
@@ -391,6 +395,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       // the same half-written message follows the draft to its new identity
       const carried = makeComposerStash(text, deck, pastes);
       if (carried) sessionDrafts.set(newId, carried);
+      moveDraft(session.id,newId,!!carried);
       patchOpenSession({ id: newId, path: "", cwd, virgin: true });
       setOpenMenu(null);
     },
@@ -448,6 +453,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   imagesRef.current = images;
   const pastesRef = useRef(pasteChips);
   pastesRef.current = pasteChips;
+  // Keep the presence marker across navigation. Only a cleared composer removes it.
+  const hasUnsent = !!(draft.trim() || images.length || pasteChips.length);
+  useLayoutEffect(()=>{
+    if(!sessionId)return;
+    markDraft(prev=>{
+      if(!!prev[sessionId]===hasUnsent)return prev;
+      const next={...prev};if(hasUnsent)next[sessionId]=true;else delete next[sessionId];return next;
+    });
+  },[sessionId,hasUnsent,markDraft]);
   useEffect(() => {
     if (!sessionId) return;
     const restored = composerFor(sessionDrafts.get(sessionId));
@@ -758,7 +772,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               // the new id starts empty). Same discipline as retargetWorkspace.
               const carried = makeComposerStash(draftRef.current, imagesRef.current, pastesRef.current);
               if (carried) sessionDrafts.set(piId, carried);
-              if (!cancelled) patchOpenSession({ id: piId, path: piFile || sessionPath || "" });
+              if (!cancelled) {
+                moveDraft(sessionId,piId,!!carried);
+                patchOpenSession({ id: piId, path: piFile || sessionPath || "" });
+              }
               return;
             } catch {
               /* adoption failure is cosmetic — the provisional identity still works */

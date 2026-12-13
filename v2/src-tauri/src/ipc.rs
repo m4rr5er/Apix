@@ -21,6 +21,8 @@ use crate::core::settings::SettingsStore;
 use crate::core::terminal::TerminalManager;
 
 pub struct AppState {
+    pub work_admission: tokio::sync::RwLock<()>,
+    pub _work_lock: std::fs::File,
     pub user_data_dir: PathBuf,
     pub settings: Mutex<SettingsStore>,
     pub notebook_io: Mutex<()>,
@@ -130,7 +132,13 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
     // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
     let company_db = user_data_dir.join("company").join("company.db");
+    // Recovery must not block another live instance's work. Acquire ownership before opening the HR writer.
+    std::fs::create_dir_all(user_data_dir.join("company")).map_err(|e|e.to_string())?;
+    let work_lock=std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(user_data_dir.join("company").join("work-owner.lock")).map_err(|e|e.to_string())?;
+    work_lock.try_lock().map_err(|e|format!("Company workspace is in use: {e}"))?;
     let company_store = crate::core::company::CompanyStore::open(&company_db)?;
+    company_store.quarantine_interrupted()?;
     // HR 招聘写工具的本地端点（只承载 hire_employee 一条写路由）；起不来只是没工具
     let hr_endpoint = match crate::core::company::hr_endpoint::start(&company_db, &user_data_dir) {
         Ok(ep) => Some(ep),
@@ -160,6 +168,8 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     company.start_idle_reaper();
 
     let state = Arc::new(AppState {
+        work_admission: tokio::sync::RwLock::new(()),
+        _work_lock: work_lock,
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
         notebook_io: Mutex::new(()),
         extension_io: Mutex::new(()),
@@ -751,9 +761,19 @@ pub async fn company_list_rooms(state: State<'_, Arc<AppState>>, include_archive
 
 #[tauri::command]
 pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) -> Result<Value, String> {
+    let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    let reviewed=input.get("worktreeHead").filter(|v|!v.is_null()).map(|v|v.as_str().map(str::to_owned).ok_or("Invalid baseline")).transpose()?;
     let parsed: crate::core::company::service::CreateRoomInput =
         serde_json::from_value(input).map_err(|e| format!("room 参数非法：{e}"))?;
-    serde_json::to_value(state.company.create_room(parsed)?).map_err(|e| e.to_string())
+    if let Some(id)=parsed.project_id.as_deref(){
+        if id==crate::core::projects::CHAT_PROJECT_ID || parsed.employee_ids.iter().any(|e|e==crate::core::company::types::HR_EMPLOYEE_ID) || !state.projects.lock().await.get(id).is_some_and(|p|!p.archived){return Err("Project unavailable".into())}
+    }
+    let room=if let Some(head)=reviewed {
+        let id=parsed.project_id.as_deref().ok_or("Project required")?;
+        let project=state.projects.lock().await.get(id).filter(|p|!p.archived).ok_or("Project unavailable")?.path.clone();
+        state.company.create_project_room(parsed,std::path::Path::new(&project),&head).await?
+    } else {state.company.create_room(parsed)?};
+    serde_json::to_value(room).map_err(|e|e.to_string())
 }
 
 #[tauri::command]
@@ -790,18 +810,21 @@ pub async fn company_send(
     room_id: String,
     text: String,
     mentions: Option<Vec<Value>>,
+    image:Option<crate::core::company::pictures::Picture>,
 ) -> Result<Value, String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     let parsed: Vec<crate::core::company::types::Mention> = mentions
         .unwrap_or_default()
         .into_iter()
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect();
-    let outcome = state.company.clone().send(&room_id, &text, Some(parsed)).await?;
+    let outcome = state.company.clone().send_picture(&room_id,&text,Some(parsed),image).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn company_retry_turn(state: State<'_, Arc<AppState>>, turn_id: String) -> Result<String, String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     state.company.clone().retry_turn(&turn_id)
 }
 
@@ -921,6 +944,7 @@ pub async fn pi_spawn_session(state: State<'_, Arc<AppState>>, session_id: Strin
 
 #[tauri::command]
 pub async fn pi_prompt(app: AppHandle, state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     let host = state.require_host()?;
 
     // ---- send-with-retry state machine -------------------------------------
@@ -1051,6 +1075,7 @@ pub async fn pi_abort(state: State<'_, Arc<AppState>>, session_id: String) -> Re
 
 #[tauri::command]
 pub async fn pi_steer(state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     // deliberately outside the pi_prompt retry state machine: steer either
     // queues instantly or degrades into an ack-fast prompt — a timeout here is
     // a wedged host, and the honest error beats a stealth resend of a message

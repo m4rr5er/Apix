@@ -64,6 +64,7 @@ export type Message = {
 	author_id: string | null;
 	body: string;
 	mentions: Mention[];
+	image_reader?: string | null;
 	turn_id: string | null;
 	created_at: number;
 };
@@ -120,7 +121,7 @@ export const companyApi = {
 	setAvatar: (employeeId: string, avatar: AgentAvatar) => invoke<Employee>("company_set_avatar", { employeeId, avatar }),
 
 	listRooms: (includeArchived = false) => invoke<Room[]>("company_list_rooms", { includeArchived }),
-	createRoom: (input: { kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; cwd?: string | null }) =>
+	createRoom: (input: { kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; cwd?: string | null }) =>
 		invoke<Room>("company_create_room", { input }),
 	updateRoom: (roomId: string, patch: Record<string, unknown>) => invoke<Room>("company_update_room", { roomId, patch }),
 	archiveRoom: (roomId: string, archived: boolean) => invoke<void>("company_archive_room", { roomId, archived }),
@@ -130,8 +131,9 @@ export const companyApi = {
 	listTurns: (roomId: string) => invoke<Turn[]>("company_list_turns", { roomId }),
 	listEmployeeTurns: (employeeId: string) => invoke<Turn[]>("company_list_employee_turns", { employeeId }),
 	retryTurn: (turnId: string) => invoke<string>("company_retry_turn", { turnId }),
-	send: (roomId: string, text: string, mentions: Mention[] = []) =>
-		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions }),
+	picture:(roomId:string,messageId:string)=>invoke<string|null>("company_picture",{roomId,messageId}),
+	send: (roomId: string, text: string, mentions: Mention[] = [],image?:{reader:string;data:string}) =>
+		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions, image:image??null }),
 	stop: (roomId: string, turnId?: string | null) => invoke<void>("company_stop", { roomId, turnId: turnId ?? null }),
 	markRead: (roomId: string) => invoke<void>("company_mark_read", { roomId }),
 
