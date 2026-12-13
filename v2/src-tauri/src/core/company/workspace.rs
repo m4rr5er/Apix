@@ -48,20 +48,35 @@ impl CompanyService {
     /// Do not let a deleted checkout silently fall through to a parent repository,
     /// or let an external branch switch redirect an already approved assignment.
     pub(super) async fn check_worktree(&self, room: &Room) -> Result<(), String> {
-        let managed = self
+        use rusqlite::OptionalExtension;
+        let binding = self
             .lock()
             .conn
-            .query_row("SELECT EXISTS(SELECT 1 FROM work_trees WHERE room_id=?1)", [&room.id], |r| {
-                r.get::<_, bool>(0)
-            })
+            .query_row(
+                "SELECT project,base,state FROM work_trees WHERE room_id=?1",
+                [&room.id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
             .map_err(|e| e.to_string())?;
-        if !managed {
+        let Some((project, base, state)) = binding else {
             return Ok(());
+        };
+        if state != "ready" || room.project_id.as_deref() != Some(project.as_str()) {
+            return Err("Room binding changed".into());
         }
         let expected = self.workspace_root.join(&room.id);
         let path = Path::new(room.cwd.as_deref().ok_or("Missing worktree")?);
         if path != expected || !path.join(".git").is_file() {
             return Err("Missing room worktree".into());
+        }
+        let root = std::fs::canonicalize(&self.workspace_root).map_err(|e| e.to_string())?;
+        if std::fs::canonicalize(path).map_err(|e| e.to_string())? != root.join(&room.id) {
+            return Err("Room path redirected".into());
+        }
+        let head = run_git(&["rev-parse", "--verify", "HEAD^{commit}"], path).await?;
+        if head.stdout.trim() != base {
+            return Err("Room HEAD changed; recheck the approved baseline".into());
         }
         let branch = run_git(&["branch", "--show-current"], path).await?;
         if branch.stdout.trim() != format!("apix/room/{}", room.id) {
@@ -151,18 +166,27 @@ mod tests {
     use base64::{engine::general_purpose::STANDARD, Engine};
     #[tokio::test]
     async fn real_git_tree_is_opt_in_pinned_and_isolated() {
-        // Fixed, empty Git fixture objects. No user Git configuration or identity needed.
+        // Fixed Git fixture with one tracked text file. No user Git configuration or identity needed.
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path().join("project");
         std::fs::create_dir(&repo).unwrap();
-        let head = "03afa337e9dfe6035e92d38609f22542af7aeddc";
+        let head = "23006fcad8d5f5e300501c78f51b647a15f0e01b";
         let git = repo.join(".git");
         std::fs::create_dir_all(git.join("refs/heads")).unwrap();
         std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::write(git.join("refs/heads/main"), format!("{head}\n")).unwrap();
-        for (hash,content) in [("4b825dc642cb6eb9a060e54bf8d69288fbee4904","eJwrKUpNVTBgAAAKLAIB"),(head,"eJyVjUsKwjAURR1nFW8uSBpeYwIiLsIN5HODgcZK+ipdvijdgHdwRudw09xaFRqsO0gHiKMzY06WTYoW0QdtNUaOxWXrjXMlAuw1q7DKY+50xyJ0KXWTteOGLbTXhFN9vsNU85WGs95Hxy9V+v0J/i/VrqoPmVY3Uw==")] {
+        for (hash,content) in [
+            ("e79c5e8f964493290a409888d5413a737e8e5dd5","eJxLyslPUrBgyMzLLMlMzOECACgtBOw="),
+            ("4598297c9d0730ecc702c262816065d8fdf1b296","eJwrKUpNVTA2YzA0MDAzMVHIyy9J1SupKGF4Pieuf5rLZE0uhxkdVx2tiuv6Yq8CAD/GED4="),
+            (head,"eJyVjUsKwjAQQF3nFLMXJBnbfEBE7+AF0skUB5K2tmnp8UXxAr7F2z0ejaVIBWObQ52ZoWmDx+AoJO3OmomcRkKL3lht2+T71JsOg1Vxrc9xhvskO1xe8cZ7LFPmkwxbzJKuYJz+AcePFX1Xlf+K1IOXCl1cOMvA6g3ANjPW") ] {
    let dir=git.join("objects").join(&hash[..2]);std::fs::create_dir_all(&dir).unwrap();std::fs::write(dir.join(&hash[2..]),STANDARD.decode(content).unwrap()).unwrap();
   }
+        run_git(
+            &["-c", "core.hooksPath=/dev/null", "read-tree", "-u", "--reset", "HEAD"],
+            &repo,
+        )
+        .await
+        .unwrap();
         let service = CompanyService::new(
             super::super::work_tests::fixture(),
             tmp.path().join("memory"),
@@ -187,6 +211,20 @@ mod tests {
             format!("apix/room/{}", room.id)
         );
         service.check_worktree(&room).await.unwrap();
+        service
+            .lock()
+            .conn
+            .execute("UPDATE work_trees SET base='changed' WHERE room_id=?1", [&room.id])
+            .unwrap();
+        assert!(service.check_worktree(&room).await.is_err());
+        service
+            .lock()
+            .conn
+            .execute(
+                "UPDATE work_trees SET base=?1 WHERE room_id=?2",
+                rusqlite::params![head, room.id],
+            )
+            .unwrap();
         let mut redirected = room.clone();
         redirected.cwd = Some(repo.to_string_lossy().to_string());
         assert!(service.check_worktree(&redirected).await.is_err());
@@ -201,6 +239,52 @@ mod tests {
             .is_err());
         std::fs::write(cwd.join("sample.txt"), "room only").unwrap();
         assert!(!repo.join("sample.txt").exists());
+        use super::super::versions::VersionAction::*;
+        let act = |request| service.file_action(&room.id, request);
+        for name in ["sample.txt", "../note.txt", ".git", "note.txt:ads"] {
+            assert!(act(Inspect { file: name.into() }).await.is_err());
+        }
+        let file = String::from("note.txt");
+        let path = cwd.join(&file);
+        let source = std::fs::read(repo.join(&file)).unwrap();
+        std::fs::write(&path, "first\nbase\nlast").unwrap();
+        let digest = act(Inspect { file: file.clone() }).await.unwrap()["digest"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let id = act(Save {
+            file: file.clone(),
+            digest,
+        })
+        .await
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        std::fs::write(&path, "one\nbase\ntwo").unwrap();
+        let p = act(Preview { id: id.clone() }).await.unwrap();
+        assert_eq!(p["changes"].as_array().unwrap().len(), 2);
+        let restore = || Restore {
+            id: id.clone(),
+            digest: p["digest"].as_str().unwrap().to_string(),
+            parts: Some(vec![0]),
+        };
+        std::fs::write(&path, "external").unwrap();
+        assert!(act(restore()).await.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
+        std::fs::write(&path, "one\nbase\ntwo").unwrap();
+        let receipt = act(restore()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\nbase\ntwo");
+        let before = act(Preview {
+            id: receipt["before"].as_str().unwrap().to_string(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(before["target"], "one\nbase\ntwo");
+        assert_eq!(act(List).await.unwrap().as_array().unwrap().len(), 3);
+        assert_eq!(std::fs::read(repo.join(&file)).unwrap(), source);
+        run_git(&["add", "--", "note.txt"], cwd).await.unwrap();
+        assert!(act(Preview { id }).await.is_err());
         assert!(!inspect(&repo).await.unwrap().dirty);
         std::fs::write(repo.join("owner.txt"), "do not copy").unwrap();
         assert!(service.create_project_room(input(), &repo, head).await.is_err());

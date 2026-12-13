@@ -20,6 +20,7 @@ pub mod hr_endpoint;
 pub mod memory;
 pub mod mentions;
 pub mod recipients;
+mod recall;
 pub mod pictures;
 pub mod scheduler;
 pub mod service;
@@ -27,6 +28,7 @@ pub mod store;
 pub mod types;
 pub mod work;
 pub mod workspace;
+pub mod versions;
 #[cfg(test)]
 mod work_tests;
 

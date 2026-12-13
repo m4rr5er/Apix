@@ -132,8 +132,8 @@ export const companyApi = {
 	listEmployeeTurns: (employeeId: string) => invoke<Turn[]>("company_list_employee_turns", { employeeId }),
 	retryTurn: (turnId: string) => invoke<string>("company_retry_turn", { turnId }),
 	picture:(roomId:string,messageId:string)=>invoke<string|null>("company_picture",{roomId,messageId}),
-	send: (roomId: string, text: string, mentions: Mention[] = [],image?:{reader:string;data:string}) =>
-		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions, image:image??null }),
+	send: (roomId: string, text: string, mentions: Mention[] = [],image?:{reader:string;data:string},audience?:[string|null,string[]]) =>
+		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions, image:image??null, audience }),
 	stop: (roomId: string, turnId?: string | null) => invoke<void>("company_stop", { roomId, turnId: turnId ?? null }),
 	markRead: (roomId: string) => invoke<void>("company_mark_read", { roomId }),
 

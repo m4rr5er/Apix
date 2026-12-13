@@ -328,7 +328,7 @@ let (event_tx, _) = broadcast::channel(8192);
         thinking_level: Option<&str>,
         boundary: bool,
     ) -> Result<Value, String> {
-        self.spawn_session_ex(session_id, cwd, session_file, system_prompt, model, tools, thinking_level, boundary, false)
+        self.spawn_session_ex(session_id, cwd, session_file, system_prompt, model, tools, thinking_level, boundary, false, false)
             .await
     }
 
@@ -345,6 +345,7 @@ let (event_tx, _) = broadcast::channel(8192);
         thinking_level: Option<&str>,
         boundary: bool,
         hr_tool: bool,
+        allow_continuation: bool,
     ) -> Result<Value, String> {
         let mut cmd = json!({"cmd": "spawn_session", "sessionId": session_id, "cwd": cwd, "boundary": boundary});
         if let Some(file) = session_file {
@@ -362,6 +363,7 @@ let (event_tx, _) = broadcast::channel(8192);
         if let Some(t) = tools {
             cmd["tools"] = json!(t);
         }
+        if allow_continuation {cmd["workHandoff"]=json!(true);}
         if hr_tool {
             cmd["hrTool"] = json!(true);
         }

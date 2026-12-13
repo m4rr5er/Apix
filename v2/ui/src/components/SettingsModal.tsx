@@ -8,6 +8,7 @@ import type { AppSettings } from "../bridge";
 import { useT } from "../i18n";
 import { ModelTab } from "./settings/ModelTab";
 import { NotebookLocation } from "./settings/NotebookLocation";
+import { configureDrafts, draftPolicyAtom } from "./DraftRecovery";
 import { ArchiveTab } from "./settings/ArchiveTab";
 
 type TabId = "notebook" | "general" | "appearance" | "models" | "shortcuts" | "runtime" | "archive" | "about";
@@ -47,6 +48,16 @@ export function SettingsModal() {
   const setToast = useSetAtom(toastAtom);
   const dirtyRef = useRef(false);
   const t = useT();
+  const draftPolicy = useAtomValue(draftPolicyAtom);
+  const [savingDrafts, setSavingDrafts] = useState(false);
+  async function updateDraftPolicy(value:boolean){
+    if(savingDrafts || !draftPolicy || draftPolicy.enabled===value)return;
+    if(!value && !window.confirm(t("确认清除本机已保存的全部草稿？")))return;
+    setSavingDrafts(true);
+    try { await configureDrafts(value);dirtyRef.current=true; }
+    catch {setError(t("草稿保存失败，请检查本地存储。"))}
+    finally {setSavingDrafts(false)}
+  }
 
   // Settings write through live on every control change; closing the modal after
   // any change earns the user a confirmation that nothing was lost in transit.
@@ -131,6 +142,9 @@ export function SettingsModal() {
                           </button>
                         ))}
                       </div>
+                    </SettingRow>
+                    <SettingRow label={t("在本机恢复草稿")} hint={t("保存已建立会话的文字、图片和粘贴内容。仅在本机存储，不自动发送。关闭会清除已保存的草稿。")}>
+                      <div className="settings-segmented">{[true,false].map(value=><button key={String(value)} type="button" className={"settings-seg"+(draftPolicy?.enabled===value?" active":"")} aria-pressed={draftPolicy?.enabled===value} disabled={savingDrafts||!draftPolicy} onClick={()=>void updateDraftPolicy(value)}>{t(value?"开":"关")}</button>)}</div>
                     </SettingRow>
                     <SettingRow label={t("开机自启动")} hint={t("登录系统时自动启动 Apix——agent 宿主类应用适合常驻")}>
                       <div className="settings-segmented">

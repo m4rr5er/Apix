@@ -368,7 +368,8 @@ pub async fn sessions_delete(path: String, session_id: String) -> Result<(), Str
     let user_data = crate::user_data_dir();
     tokio::task::spawn_blocking(move || {
         let p = std::path::PathBuf::from(&path);
-        crate::core::sessions::delete_session_file(&p, &session_id, &user_data)
+        crate::core::sessions::delete_session_file(&p, &session_id, &user_data)?;
+        crate::outbox::retire(&user_data,&session_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -811,6 +812,7 @@ pub async fn company_send(
     text: String,
     mentions: Option<Vec<Value>>,
     image:Option<crate::core::company::pictures::Picture>,
+    audience:Option<Value>,
 ) -> Result<Value, String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     let parsed: Vec<crate::core::company::types::Mention> = mentions
@@ -818,7 +820,7 @@ pub async fn company_send(
         .into_iter()
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect();
-    let outcome = state.company.clone().send_picture(&room_id,&text,Some(parsed),image).await?;
+    let outcome = state.company.clone().send_scoped(&room_id,&text,Some(parsed),image,audience).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
@@ -921,7 +923,7 @@ pub async fn company_hr_ensure(state: State<'_, Arc<AppState>>) -> Result<Value,
     let boundary = state.settings.lock().await.settings.boundary_constraint;
     let persona = hr_persona(&state.company.skill_catalog());
     match host
-        .spawn_session_ex(HR_SESSION_ID, &cwd.to_string_lossy(), None, Some(&persona), None, None, None, boundary, true)
+        .spawn_session_ex(HR_SESSION_ID, &cwd.to_string_lossy(), None, Some(&persona), None, None, None, boundary, true, false)
         .await
     {
         Ok(_) => Ok(json!({ "sessionId": HR_SESSION_ID, "hrTool": true })),
@@ -947,147 +949,38 @@ pub async fn pi_prompt(app: AppHandle, state: State<'_, Arc<AppState>>, session_
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     let host = state.require_host()?;
 
-    // ---- send-with-retry state machine -------------------------------------
-    // The host acks a prompt within milliseconds when healthy (preflightResult
-    // semantics — see host.mjs). A timeout therefore means something is genuinely
-    // wrong, but NOT necessarily that the prompt never landed — the ack itself
-    // may be the only casualty. Blindly retrying would double-send the user's
-    // message, so every retry is gated on a get_state probe: idle host ⇒ the
-    // prompt provably never registered ⇒ safe to resend; streaming host ⇒ the
-    // prompt almost certainly DID land ⇒ reconcile as success and let the event
-    // stream carry the turn. Only a wedged host (probe also times out) burns a
-    // retry attempt on backoff.
-    const ACK_CEILING: Duration = Duration::from_secs(25); // in-host ack timer is 15s; margin for transport
-    const PROBE_CEILING: Duration = Duration::from_secs(6);
-    const MAX_ATTEMPTS: u32 = 3;
-    const TIMEOUT_ERR: &str = "pi-host response timeout";
-
-    let mut cmd = json!({"cmd": "prompt", "sessionId": session_id, "message": message});
+    // A lost acknowledgement can mean that a fast tool action has already
+    // completed. Neither idle nor streaming proves delivery of this request.
+    // Reconcile only by its receipt; never resend an ambiguous prompt.
+    let operation = uuid::Uuid::new_v4().to_string();
+    let mut cmd = json!({"cmd": "prompt", "sessionId": session_id, "message": message,"operation":operation});
     if let Some(imgs) = images.as_ref().filter(|i| !i.is_empty()) {
         cmd["images"] = json!(imgs);
     }
 
-    let emit_status = |phase: &str, extra: Value| {
-        let mut payload = json!({"type": "send_status", "phase": phase});
-        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
-            for (k, v) in e {
-                p.insert(k.clone(), v.clone());
+    match host.call_with_timeout(cmd, Duration::from_secs(25)).await {
+        Err(e) if matches!(e.as_str(),"pi-host response timeout"|"prompt_ack_timeout") => {
+            let receipt = host.call_with_timeout(json!({"cmd":"prompt_receipt","sessionId":session_id,"operation":operation}), Duration::from_secs(3)).await;
+            if let Ok(v)=receipt {
+                if v["accepted"]==true && v["operation"]==operation { return Ok(v); }
             }
+            let _ = app.emit("pihost://event", json!({"sessionId":session_id,"payload":{"type":"send_status","phase":"failed","reason":"unconfirmed"}}));
+            Err("Delivery unconfirmed; verify the session before resending".into())
         }
-        let _ = app.emit("pihost://event", json!({"sessionId": session_id, "payload": payload}));
-    };
-
-    let started = std::time::Instant::now();
-    let elapsed = move || started.elapsed().as_millis() as u64;
-
-    // fast path — the overwhelmingly common case: healthy host acks at once.
-    match host.call_with_timeout(cmd.clone(), ACK_CEILING).await {
-        Ok(v) => return Ok(v),
-        Err(e) if e == TIMEOUT_ERR => {
-            emit_status("timeout_detected", json!({"elapsedMs": elapsed()}));
-        }
-        // validation/auth/compaction errors surface synchronously and are real
-        // failures — retrying them would fail identically. pass through.
-        Err(e) => return Err(e),
-    }
-
-    let epoch_at_start = prompt_epochs()
-        .lock()
-        .ok()
-        .and_then(|e| e.get(&session_id).copied())
-        .unwrap_or(0);
-    let cancelled = |session_id: &str| {
-        prompt_epochs()
-            .lock()
-            .ok()
-            .and_then(|e| e.get(session_id).copied())
-            .unwrap_or(0)
-            != epoch_at_start
-    };
-
-    let mut attempt = 0u32;
-    loop {
-        if cancelled(&session_id) {
-            emit_status("cancelled", json!({"elapsedMs": elapsed()}));
-            return Err("发送已取消".to_string());
-        }
-        if attempt >= MAX_ATTEMPTS {
-            // final failure — user ruling: declare total failure, terminate the
-            // turn (best-effort abort; a wedged host may not even hear it).
-            let _ = host.abort(&session_id).await;
-            emit_status("failed", json!({"elapsedMs": elapsed(), "reason": "retry_exhausted"}));
-            return Err("pi-host 无响应：重试 3 次均失败，已终止本轮".to_string());
-        }
-        attempt += 1;
-        emit_status("retrying", json!({"attempt": attempt, "maxAttempts": MAX_ATTEMPTS, "elapsedMs": elapsed()}));
-
-        let probe = host
-            .call_with_timeout(json!({"cmd": "get_state", "sessionId": session_id}), PROBE_CEILING)
-            .await;
-        match probe {
-            Ok(state) => {
-                let streaming = state.get("isStreaming").and_then(|v| v.as_bool()).unwrap_or(false);
-                if streaming {
-                    // prompt almost certainly landed — do NOT double-send.
-                    emit_status("reconciled", json!({"elapsedMs": elapsed()}));
-                    return Ok(json!({"accepted": true, "status": "reconciled"}));
-                }
-                // host alive + idle ⇒ prompt never registered ⇒ safe resend.
-                match host.call_with_timeout(cmd.clone(), ACK_CEILING).await {
-                    Ok(v) => {
-                        emit_status("success", json!({"attempt": attempt, "elapsedMs": elapsed()}));
-                        return Ok(v);
-                    }
-                    Err(e) if e == TIMEOUT_ERR => continue,
-                    Err(e) => {
-                        emit_status("failed", json!({"elapsedMs": elapsed(), "reason": e}));
-                        return Err(e);
-                    }
-                }
-            }
-            Err(_) => {
-                // host wedged — resending into a frozen host is meaningless;
-                // burn the attempt on backoff and let the loop probe again.
-                let backoff = match attempt {
-                    1 => Duration::from_secs(5),
-                    2 => Duration::from_secs(10),
-                    _ => Duration::from_secs(20),
-                };
-                tokio::time::sleep(backoff).await;
-                continue;
-            }
-        }
+        result => result,
     }
 }
 
 #[tauri::command]
 pub async fn pi_abort(state: State<'_, Arc<AppState>>, session_id: String) -> Result<Value, String> {
-    // bump the send-retry epoch FIRST — an in-flight pi_prompt retry loop for
-    // this session must observe the user's stop intent before its next probe,
-    // otherwise "probe idle ⇒ prompt never landed ⇒ resend" resurrects the
-    // very message the user just aborted. epoch check is cheap insurance.
-    {
-        let mut epochs = prompt_epochs().lock().map_err(|e| e.to_string())?;
-        *epochs.entry(session_id.clone()).or_insert(0) += 1;
-    }
     state.require_host()?.abort(&session_id).await
 }
 
 #[tauri::command]
 pub async fn pi_steer(state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
-    // deliberately outside the pi_prompt retry state machine: steer either
-    // queues instantly or degrades into an ack-fast prompt — a timeout here is
-    // a wedged host, and the honest error beats a stealth resend of a message
-    // whose timing intent ("into the running turn") has already expired.
+    // A steer is a time-sensitive action. Never repeat it after a lost acknowledgement.
     state.require_host()?.steer(&session_id, &message, images.unwrap_or_default()).await
-}
-
-/// Per-session abort epoch — the cancellation channel between pi_abort and the
-/// pi_prompt retry state machine. std Mutex (never held across await).
-fn prompt_epochs() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
-    static EPOCHS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::OnceLock::new();
-    EPOCHS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Inspect a live session's runtime state (streaming/idle/model/message count).

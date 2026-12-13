@@ -31,8 +31,84 @@ pub(super) fn fixture() -> CompanyStore {
     .unwrap();
     s
 }
+#[tokio::test]
+async fn a_stale_audience_cannot_publish_or_dispatch_a_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = super::CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let old = svc.get_room("r").unwrap();
+    svc.update_room(
+        "r",
+        super::service::RoomPatch {
+            employee_ids: Some(vec!["chen".into(), "xu".into(), "lin".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = svc
+        .send_scoped("r", "private", None, None, Some(json!([old.project_id, old.employee_ids])))
+        .await;
+    assert!(result.is_err(), "stale audience published");
+    assert!(svc.list_messages("r", None, 10).unwrap().is_empty());
+    assert!(svc.list_turns("r").unwrap().is_empty());
+}
 fn plan() -> Plan {
     serde_json::from_value(json!({"id":"ticket-one","kind":"main","goal":"small viewport","criteria":"960 px","nodes":[{"owner":"chen","title":"implement","after":[]},{"owner":"xu","title":"review","after":[0]}]})).unwrap()
+}
+#[test]
+fn bounded_model_replacement_needs_an_active_grant_and_no_tool_events() {
+    let s = fixture();
+    let mut p = plan();
+    p.allow_fallback = true;
+    s.create_plan("r", p).unwrap();
+    let mut t = s.active_turns("r").unwrap().remove(0);
+    t.status = TurnStatus::Running;
+    s.update_turn(&t).unwrap();
+    let mut e = s.get_employee(&t.employee_id).unwrap().unwrap();
+    e.model_chain = vec!["v/first".into(), "v/second".into()];
+    s.upsert_employee(&e).unwrap();
+    assert!(s.route_allowed(&t, &e).unwrap());
+    s.control_plan("r", "ticket-one", 1, "pause").unwrap();
+    assert!(!s.route_allowed(&t, &e).unwrap());
+    s.control_plan("r", "ticket-one", 1, "resume").unwrap();
+    let mut changed = e.clone();
+    changed.model_chain.reverse();
+    assert!(!s.route_allowed(&t, &changed).unwrap());
+    s.record_tool(&t, "write", false, false).unwrap();
+    assert!(!s.route_allowed(&t, &e).unwrap());
+    s.record_tool(&t, "write", true, false).unwrap();
+    assert!(!s.route_allowed(&t, &e).unwrap());
+}
+#[test]
+fn unresolved_tool_dispatch_blocks_delivery_and_acceptance() {
+    let s = fixture();
+    s.create_plan("r", plan()).unwrap();
+    let mut t = s.active_turns("r").unwrap().remove(0);
+    t.status = TurnStatus::Running;
+    s.update_turn(&t).unwrap();
+    t.tool_count = 1;
+    t.output = Some("looks good".into());
+    t.status = TurnStatus::Done;
+    assert!(!s.settle_managed(&t).unwrap());
+    let p = s.plans("r").unwrap().remove(0);
+    assert_eq!(p.turns[0].as_ref().unwrap().status, TurnStatus::Blocked);
+    assert!(p.turns[1].is_none());
+}
+#[test]
+fn a_paused_plan_cannot_be_accepted_from_an_outdated_view() {
+    let s = fixture();
+    let mut p = plan();
+    p.nodes.truncate(1);
+    s.create_plan("r", p).unwrap();
+    let mut t = s.active_turns("r").unwrap().remove(0);
+    t.status = TurnStatus::Running;
+    s.update_turn(&t).unwrap();
+    s.control_plan("r", "ticket-one", 1, "pause").unwrap();
+    t.output = Some("candidate".into());
+    t.status = TurnStatus::Done;
+    assert!(s.settle_managed(&t).unwrap());
+    assert!(s.accept_plan("r", "ticket-one", 1, "examined").is_err());
+    assert_eq!(s.plans("r").unwrap()[0].state, "paused");
+    assert!(s.control_plan("r", "ticket-one", 1, "accept").is_err());
 }
 #[test]
 fn active_and_trigger_are_not_limited_by_history_pages() {
@@ -62,8 +138,13 @@ fn plan_is_idempotent_and_requires_a_real_output_and_explicit_acceptance() {
     assert_eq!(a.len(), 1);
     let mut t = a.pop().unwrap();
     assert!(s.control_plan("r", "ticket-one", 1, "accept").is_err());
+    t.status = TurnStatus::Running;
+    s.update_turn(&t).unwrap();
     t.status = TurnStatus::Done;
     t.output = Some("evidence #1".into());
+    // Seed a sealed result without publishing an employee reply: exercise
+    // dispatch independently and verify the private prompt never enters chat.
+    s.checkpoint(&t, "candidate", t.output.as_deref().unwrap()).unwrap();
     s.update_turn(&t).unwrap();
     s.release_dependents(&t).unwrap();
     s.release_dependents(&t).unwrap();
@@ -75,12 +156,35 @@ fn plan_is_idempotent_and_requires_a_real_output_and_explicit_acceptance() {
     let mut t = next.pop().unwrap();
     assert_eq!(t.employee_id, "xu");
     assert!(s.trigger("r", &t.trigger_message_id).unwrap().body.contains("evidence #1"));
+    t.status = TurnStatus::Running;
+    s.update_turn(&t).unwrap();
     t.status = TurnStatus::Done;
     t.output = Some("verified".into());
+    // Seed a sealed result without publishing an employee reply: exercise
+    // dispatch independently and verify the private prompt never enters chat.
+    s.checkpoint(&t, "candidate", t.output.as_deref().unwrap()).unwrap();
     s.update_turn(&t).unwrap();
     s.release_dependents(&t).unwrap();
     assert!(s.control_plan("r", "ticket-one", 2, "accept").is_err());
-    s.control_plan("r", "ticket-one", 1, "accept").unwrap();
+    assert!(s.control_plan("r", "ticket-one", 1, "accept").is_err());
+    assert!(s.accept_plan("r", "ticket-one", 1, "  ").is_err());
+    assert!(s.accept_plan("r", "ticket-one", 2, "stale").is_err());
+    s.conn
+        .execute_batch("CREATE TRIGGER veto BEFORE UPDATE OF state ON work_plans BEGIN SELECT RAISE(ABORT,'disk failure'); END")
+        .unwrap();
+    assert!(s.accept_plan("r", "ticket-one", 1, "test").is_err());
+    assert_eq!(
+        s.conn
+            .query_row("SELECT count(*) FROM work_acceptances", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    s.conn.execute_batch("DROP TRIGGER veto").unwrap();
+    let proof = "Reviewed both deliveries and verified the required output.";
+    s.accept_plan("r", "ticket-one", 1, proof).unwrap();
+    assert!(s.accept_plan("r", "ticket-one", 1, "overwrite").is_err());
+    assert!(s.acceptance("other", "ticket-one", 1).unwrap().is_none());
+    assert_eq!(s.plans("r").unwrap()[0].acceptance.as_ref().unwrap().evidence, proof);
     assert_eq!(s.plans("r").unwrap()[0].state, "accepted");
 }
 #[test]
@@ -232,6 +336,52 @@ fn settlement_writes_a_single_message_and_dispatches_once() {
     );
 }
 #[test]
+fn explicit_live_amendment_survives_restart_and_rejects_stale_results() {
+    let s = fixture();
+    s.create_plan("r", plan()).unwrap();
+    let mut old = s.dispatchable("r").unwrap().remove(0);
+    old.status = TurnStatus::Running;
+    s.update_turn(&old).unwrap();
+    s.record_tool(&old, "upload", false, false).unwrap();
+    let next = |goal: &str| {
+        let mut p = plan();
+        p.goal = goal.to_string();
+        p
+    };
+    let drained = s.amend_plan("r", 1, next("draft two"), true).unwrap();
+    assert_eq!(drained[0].id, old.id);
+    assert!(s.dispatchable("r").unwrap().is_empty());
+    assert!(s.revise_plan("r", 1, next("stale")).is_err());
+    s.revise_plan("r", 2, next("final goal")).unwrap();
+    old.status = TurnStatus::Done;
+    old.output = Some("late result".into());
+    assert!(!s.settle_managed(&old).unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("freeze.db");
+    s.conn.execute("VACUUM INTO ?1", [file.to_str().unwrap()]).unwrap();
+    let s = CompanyStore::open(&file).unwrap();
+    s.quarantine_interrupted().unwrap();
+    let p = s.plans("r").unwrap().remove(0);
+    assert_eq!(p.state, "paused");
+    assert_eq!(p.rev, 3);
+    assert_eq!(p.prior_operations.len(), 1);
+    assert_eq!(p.prior_operations[0].pending, 1);
+    assert!(s.control_plan("r", "ticket-one", 3, "resume").is_err());
+    assert!(s.resume_reviewed("r", "ticket-one", 2, "verified").is_err());
+    assert!(s.resume_reviewed("r", "ticket-one", 3, "  ").is_err());
+    s.resume_reviewed("r", "ticket-one", 3, "checked external log").unwrap();
+    assert!(s.resume_reviewed("r", "ticket-one", 3, "duplicate").is_err());
+    let now = s.dispatchable("r").unwrap();
+    assert_eq!(now.len(), 1);
+    assert_ne!(now[0].id, old.id);
+    assert!(s
+        .trigger("r", &now[0].trigger_message_id)
+        .unwrap()
+        .body
+        .contains("final goal"));
+    assert!(!s.recent_messages("r", 50).unwrap().iter().any(|m| m.body == "late result"));
+}
+#[test]
 fn revision_refuses_an_inflight_node_and_keeps_the_original_attempt() {
     let s = fixture();
     s.create_plan("r", plan()).unwrap();
@@ -337,6 +487,8 @@ fn project_notes_require_an_exact_project_and_a_member() {
     assert!(s.note("r", "lin", "p", "private").is_err());
     assert!(s.note("r", "chen", "other", "wrong").is_err());
 }
+
+mod directory_tests;
 
 /// No network or SDK. Exercise actual stdio dispatch, retry boundaries, and a two-parent join.
 #[tokio::test]

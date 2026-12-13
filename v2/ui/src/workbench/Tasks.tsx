@@ -8,7 +8,18 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { workApi } from "./api";
-import { type BoardPlan, type Plan, type PlanNode, type PlanAction, progress, readyToStart, removeNode, turnName } from "./policy";
+import { Suggestions, AttemptEvidence } from "./Assistance";
+import {
+	type BoardPlan,
+	type Plan,
+	type PlanNode,
+	type PlanAction,
+	progress,
+	readyToStart,
+	removeNode,
+	turnName,
+	validReview,
+} from "./policy";
 
 export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan };
 
@@ -38,6 +49,7 @@ export function PlanEditor({
 				nodes: [{ title: initial.goal, owner: first?.id ?? "", after: [] }],
 			},
 	);
+	const interrupt = initial.previous?.turns.some((t) => t?.status === "running") ?? false;
 	const change = (i: number, patch: Partial<PlanNode>) =>
 		set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)) }));
 	return (
@@ -52,9 +64,9 @@ export function PlanEditor({
 						people.map((p) => p.id),
 					)
 				}
-				yes={ct(initial.previous ? "确认修订" : "确认并派工")}
+				yes={ct(interrupt ? "修订并暂停" : initial.previous ? "确认修订" : "确认并派工")}
 				save={async () => {
-					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan);
+					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan, interrupt);
 					else await workApi.start(room.id, plan);
 					started();
 				}}
@@ -63,6 +75,11 @@ export function PlanEditor({
 					{initial.previous && (
 						<p className="text-caption text-secondary">
 							{ct("修改目标或验收要求会重开全部节点。仅调整步骤时保留无关结果；已暂停的计划仍需恢复。请先核实已执行的操作。")}
+							{interrupt && (
+								<span className="mt-2 block text-danger">
+									{ct("将暂停派工并请求停止受影响的步骤。已发出的操作可能仍会完成，恢复前请核对。")}
+								</span>
+							)}
 						</p>
 					)}
 					<label>
@@ -87,6 +104,7 @@ export function PlanEditor({
 							onChange={(e) => set({ ...plan, criteria: e.target.value })}
 						/>
 					</label>
+					<Suggestions roomId={room.id} plan={plan} people={people} apply={set} />
 					{plan.nodes.map((n, i) => (
 						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
 							<div className="flex items-center gap-2">
@@ -153,6 +171,46 @@ export function PlanEditor({
 						<MIcon name="add" />
 						{ct("增加节点")}
 					</button>
+					{!initial.previous && (
+						<button
+							type="button"
+							className="co-btn is-sm"
+							aria-pressed={!!plan.independent_review}
+							onClick={() => set({ ...plan, independent_review: !plan.independent_review })}
+						>
+							<MIcon name={plan.independent_review ? "check_circle" : "radio_button_unchecked"} />
+							{ct("最后一步独立复核交付文本")}
+						</button>
+					)}
+					{!initial.previous && (
+						<button
+							type="button"
+							className="co-btn is-sm"
+							aria-pressed={!!plan.allow_continuation}
+							onClick={() => set({ ...plan, allow_continuation: !plan.allow_continuation })}
+						>
+							<MIcon name={plan.allow_continuation ? "check_circle" : "radio_button_unchecked"} />
+							{ct("允许员工在上下文紧张时压缩并续作一次（每次执行）")}
+						</button>
+					)}
+					{plan.independent_review && (
+						<p className={validReview(plan) ? "text-caption text-secondary" : "text-caption text-danger"}>
+							{ct(
+								"最后一步须由未参与前序工作的员工负责，并等待所有前序步骤。复核模型只读交付文本，不能执行工具或验证文件。复核未通过时请修订任务。",
+							)}
+						</p>
+					)}
+					{!initial.previous && (
+						<button
+							type="button"
+							className="co-btn is-sm"
+							aria-pressed={!!plan.allow_fallback}
+							onClick={() => set({ ...plan, allow_fallback: !plan.allow_fallback })}
+						>
+							<MIcon name={plan.allow_fallback ? "check_circle" : "radio_button_unchecked"} />
+							{ct("本任务允许同供应商备用模型接手（最多两次）")}
+						</button>
+					)}
 					<p className="text-caption text-secondary">
 						{ct("确认后会真实调用员工模型。后续节点将收到上游回复，不代表测试通过。共享目录没有写隔离，修改同一文件请设置前置依赖。")}
 					</p>
@@ -179,7 +237,7 @@ export function Tasks({
 	reload: () => void;
 }) {
 	const [retry, reviewAttempt] = useState<{ item: BoardPlan; turnId: string; owner: string; title: string } | null>(null);
-	const [confirm, ask] = useState<{ item: BoardPlan; action: "accept" | "cancel" } | null>(null);
+	const [confirm, ask] = useState<{ item: BoardPlan; action: "accept" | "cancel" | "reconcile"; evidence?: string } | null>(null);
 	const toast = useSetAtom(toastAtom);
 	const [busy, setBusy] = useState(false);
 	const canStart = !room.archived && members.some((e) => e.id !== "builtin-hr");
@@ -225,7 +283,21 @@ export function Tasks({
 									</summary>
 									<p className="my-2 whitespace-pre-wrap text-caption text-secondary">
 										{ct("验收要求")} · {p.plan.criteria}
+										{p.plan.independent_review && (
+											<span className="block">
+												{ct(
+													p.review_passed === true ? "文本复核通过" : p.review_passed === false ? "复核未通过" : "最后一步独立复核交付文本",
+												)}
+											</span>
+										)}
 									</p>
+									{p.acceptance && (
+										<p className="my-2 whitespace-pre-wrap break-words text-caption">
+											{ct("验收依据")} · {new Date(p.acceptance.accepted).toLocaleString()}
+											<br />
+											{p.acceptance.evidence}
+										</p>
+									)}
 									{p.plan.nodes.map((n, i) => {
 										const t = p.turns[i],
 											e = members.find((x) => x.id === n.owner);
@@ -242,6 +314,7 @@ export function Tasks({
 													</span>
 												</summary>
 												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
+												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} />}
 												{t && canStart && ["active", "paused"].includes(p.state) && ["blocked", "failed", "aborted"].includes(t.status) && (
 													<button
 														className="co-btn is-sm"
@@ -258,11 +331,15 @@ export function Tasks({
 											<button
 												className="co-btn is-sm"
 												disabled={busy}
-												onClick={() => void act(p, p.state === "paused" ? "resume" : "pause").catch((e) => toast(String(e)))}
+												onClick={() =>
+													p.prior_operations?.length
+														? ask({ item: p, action: "reconcile" })
+														: void act(p, p.state === "paused" ? "resume" : "pause").catch((e) => toast(String(e)))
+												}
 											>
-												{ct(p.state === "paused" ? "恢复派工" : "暂停新派工")}
+												{ct(p.prior_operations?.length ? "核对旧操作" : p.state === "paused" ? "恢复派工" : "暂停新派工")}
 											</button>
-											{!p.turns.some((t) => t && !["queued", "done"].includes(t.status)) && (
+											{!p.turns.some((t) => t && !["queued", "done", "running"].includes(t.status)) && (
 												<button className="co-btn is-sm" onClick={() => revise(p)}>
 													{ct("修订任务")}
 												</button>
@@ -315,18 +392,50 @@ export function Tasks({
 			{confirm && (
 				<div className="staff">
 					<Sheet
-						name={ct(confirm.action === "accept" ? "人工验收" : "取消任务")}
+						name={ct(confirm.action === "reconcile" ? "核对旧操作" : confirm.action === "accept" ? "人工验收" : "取消任务")}
 						close={() => ask(null)}
-						yes={ct(confirm.action === "accept" ? "确认验收" : "确认取消")}
-						save={() => act(confirm.item, confirm.action)}
+						yes={ct(confirm.action === "reconcile" ? "已核对，恢复派工" : confirm.action === "accept" ? "确认验收" : "确认取消")}
+						off={confirm.action !== "cancel" && !confirm.evidence?.trim()}
+						save={async () => {
+							if (confirm.action !== "cancel" && !confirm.evidence?.trim()) throw Error(ct("请填写实际核对的交付证据。"));
+							await workApi.control(room.id, confirm.item, confirm.action, confirm.evidence);
+							reload();
+							ask(null);
+						}}
 					>
 						<h3>{confirm.item.plan.goal}</h3>
+						{confirm.action === "reconcile" &&
+							confirm.item.prior_operations?.map((op) => (
+								<div className="my-2 rounded-lg bg-muted p-3 text-caption" key={op.turn_id}>
+									<b>
+										v{op.rev} · {ct("步骤")} {op.ordinal + 1}
+									</b>
+									<p>
+										{ct("工具调用")} {op.started} · {ct("回执缺失")} {op.pending}
+									</p>
+									<AttemptEvidence roomId={room.id} id={op.turn_id} />
+								</div>
+							))}
+						{confirm.action !== "cancel" && (
+							<label>
+								{ct(confirm.action === "reconcile" ? "请记录已检查的文件、外部操作和核对结果。" : "实际核对了哪些交付物和验收条件？")}
+								<textarea
+									className="field min-h-24 w-full"
+									maxLength={4000}
+									required
+									value={confirm.evidence ?? ""}
+									onChange={(e) => ask({ ...confirm, evidence: e.target.value })}
+								/>
+							</label>
+						)}
 						<p>{confirm.item.plan.criteria}</p>
 						<p>
 							{ct(
-								confirm.action === "accept"
-									? "请先核对实际交付物。这里只记录你的验收，不会提交或发布。"
-									: "已发出的工具操作可能仍会完成。未派发的后续步骤将取消。",
+								confirm.action === "reconcile"
+									? "停止无法撤销外部操作。结果不明时请保留暂停。"
+									: confirm.action === "accept"
+										? "请先核对实际交付物。这里只记录你的验收，不会提交或发布。"
+										: "已发出的工具操作可能仍会完成。未派发的后续步骤将取消。",
 							)}
 						</p>
 					</Sheet>

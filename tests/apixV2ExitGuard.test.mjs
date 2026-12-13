@@ -16,6 +16,12 @@ test("background ordinary composers and image drafts warn once per conversation"
 	const { draftRisks } = loadTsCommonJs("v2/ui/src/workbench/exitPolicy.ts");
 	assert.deepEqual([...draftRisks({ a: "x", b: " " }, ["a", "b"], ["hidden", "current"])], ["chat:current", "chat:hidden", "room:a", "room:b"]);
 });
+test("consent ignores empty queue allocations but not new drafts, requests or workers", () => {
+	const { coversLocal } = loadTsCommonJs("v2/ui/src/workbench/exitPolicy.ts");
+	const s = { version: 3, drafts: ["b"], requests: ["a"], active: ["x"], pending: 1 };
+	assert.equal(coversLocal(s, { ...s, queues: [0], active: [] }), true);
+	for (const change of [{ requests: ["b"] }, { version: 4 }, { active: ["x", "y"] }, { drafts: ["c"] }]) assert.equal(coversLocal(s, { ...s, ...change }), false);
+});
 test("missing or failing notebook owner vetoes exit, replacement during save vetoes it too", async () => {
 	const { registerNotebookFlush, flushForQuit } = loadTsCommonJs("v2/ui/src/workbench/saveParticipant.ts");
 	assert.equal(await flushForQuit(false), true);

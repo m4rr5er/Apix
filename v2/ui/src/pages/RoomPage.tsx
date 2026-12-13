@@ -1,10 +1,12 @@
 // Room-level conversation, controls and the shared workbench.
 import { Input } from '../components/ui-shadcn/input';
+import { bindAudience } from "../components/draftJournal";
+import { DraftRecovery } from "../components/DraftRecovery";
 import { SentPicture, useRoomImage } from '../workbench/Pictures';
 import { Workbench } from '../workbench/Workbench';
 import { PlanEditor, type NewPlan } from '../workbench/Tasks';
 import { mergeMessages, ownsApproval, type Panel } from '../workbench/policy';
-import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { listen } from "@tauri-apps/api/event";
 import {useAnswerAsk} from './StaffInbox';
@@ -14,7 +16,7 @@ import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
 import { Avatar, RoomPortrait } from "../components/RoomPortrait";
 import { RoomCoverSheet } from "./RoomCoverSheet";
-import { roomDraftsAtom, selectedEmployeeAtom, currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
+import { draftAudiencesAtom, roomDraftsAtom, selectedEmployeeAtom, currentRoomIdAtom, openRoomIdsAtom, pageAtom, securityAsksAtom, toastAtom } from "../atoms";
 import {
 	companyApi,
 
@@ -183,8 +185,22 @@ function RoomView() {
 	const answeredTurnIds = new Set(messages.map((m) => m.turn_id).filter(Boolean) as string[]);
 	const pendingTurns = [...running, ...queued].filter((t) => !answeredTurnIds.has(t.id));
 
-	const attachment=useRoomImage(room,members);
+    const attachment=useRoomImage(room,members);
+    const draftImages=useMemo(()=>attachment.picture?.data?[{id:attachment.picture.reader||"unassigned",data:attachment.picture.data,mimeType:"image/png",preview:""}]:[],[attachment.picture]);
+ const [bindings,setBindings]=useAtom(draftAudiencesAtom);
+ const audience=room?JSON.stringify([room.project_id,room.employee_ids]):"";
+ const occupied=!!(draft||attachment.picture);
+ const changed=!!(occupied&&room&&bindings[room.id]&&bindings[room.id]!==audience);
+ useLayoutEffect(()=>{
+  if(!roomId||!audience)return;
+  setBindings(prev=>{
+   const next=bindAudience(prev[roomId],audience,occupied);
+   if(next===prev[roomId])return prev;
+   const updated={...prev};if(next)updated[roomId]=next;else delete updated[roomId];return updated;
+  });
+ },[roomId,occupied,audience,setBindings]);
  const send=async()=>{
+  if(changed)return;
   setPicker({open:false,index:0,query:''});
   if(await attachment.send(draft))await load();
  };
@@ -222,7 +238,7 @@ function RoomView() {
 
 	const duty=members.find(m=>m.id===room.duty_employee_id)??members[0];
  const workingCount = new Set(running.map(t=>t.employee_id)).size;
- const canPlan=!room.archived&&members.some(m=>!m.builtin);
+ const canPlan=!changed&&!room.archived&&members.some(m=>!m.builtin);
 
 	const closeTab = (id: string) => {
 		const rest = openRoomIds.filter((x) => x !== id);
@@ -499,7 +515,15 @@ function RoomView() {
 					}}
 				/>
 			)}
-			<div className="co-composer-wrap">
+            <div className="co-composer-wrap">
+              {changed && <div role="alert" className="mb-2 text-caption text-secondary">{ct("收件范围已变化，请核对后再发送。")}
+                <span className="mx-2">{members.map(e=>e.name).join(", ")}</span>
+                <button className="co-btn is-sm" onClick={()=>setBindings(old=>({...old,[room.id]:audience}))}>{ct("已核对当前成员")}</button></div>}
+              {!changed && !room.archived && <DraftRecovery address={{scope:"room",session:room.id,binding:JSON.stringify([room.project_id,room.employee_ids])}} text={draft} images={draftImages} blocked={attachment.sending||!!(attachment.picture&&!attachment.picture.data)} apply={item=>{
+                const picture=item.images[0];
+                if(draft || attachment.picture || !attachment.restorePicture(picture?.id??"",picture?.data??""))return false;
+                setDraft(item.text);return true;
+              }}/>}
 				<div className="co-composer">
 					{picker.open && (
 						<div className="co-pop">
@@ -587,7 +611,7 @@ function RoomView() {
 							</button>
 						)}
 						<span className="grow" />
-						<button className="co-send" disabled={room.archived||attachment.sending||!attachment.ready||(!draft.trim()&&!attachment.picture)} onClick={() => void send()} title={ct("发送")}>
+						<button className="co-send" disabled={changed||room.archived||attachment.sending||!attachment.ready||(!draft.trim()&&!attachment.picture)} onClick={() => void send()} title={ct("发送")}>
 							<MIcon name="arrow_upward" size={14} />
 						</button>
 					</div>

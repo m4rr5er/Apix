@@ -1,9 +1,26 @@
 import type { Message, Turn } from "../company";
 
 export type PlanNode = { title: string; owner: string; after: number[] };
-export type Plan = { id: string; goal: string; criteria: string; kind: "main" | "quick"; nodes: PlanNode[] };
-export type BoardPlan = { plan: Plan; rev: number; state: "active" | "paused" | "accepted" | "cancelled"; turns: (Turn | null)[] };
-export type PlanAction = "accept" | "pause" | "resume" | "cancel";
+export type Plan = {
+	independent_review?: boolean;
+	allow_continuation?: boolean;
+	allow_fallback?: boolean;
+	id: string;
+	goal: string;
+	criteria: string;
+	kind: "main" | "quick";
+	nodes: PlanNode[];
+};
+export type BoardPlan = {
+	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
+	review_passed?: boolean | null;
+	acceptance?: { evidence: string; accepted: number } | null;
+	plan: Plan;
+	rev: number;
+	state: "active" | "paused" | "accepted" | "cancelled";
+	turns: (Turn | null)[];
+};
+export type PlanAction = "reconcile" | "accept" | "pause" | "resume" | "cancel";
 /** IDs are opaque and frequently contain hyphens. Match the known room and employee
  * before interpreting a generated attempt suffix. Never infer ownership by splitting UUIDs. */
 export function ownsApproval(sid: string, room: string, employee: string) {
@@ -16,7 +33,8 @@ export type Panel = "timeline" | "tasks" | "files" | "versions" | "memory" | "me
 export function progress(p: BoardPlan) {
 	const delivered = p.turns.filter((t) => t?.status === "done" && t.output?.trim()).length;
 	const waiting = p.turns.some((t) => t && ["failed", "aborted", "blocked"].includes(t.status));
-	const review = p.plan.nodes.length > 0 && delivered === p.plan.nodes.length && p.state === "active";
+	const complete = p.plan.nodes.length > 0 && delivered === p.plan.nodes.length && p.state === "active";
+	const review = complete && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
 	return {
 		delivered,
 		review,
@@ -29,9 +47,11 @@ export function progress(p: BoardPlan) {
 						? "暂停新派工"
 						: review
 							? "待你验收"
-							: waiting
-								? "需要处理"
-								: "进行中",
+							: complete
+								? "复核未通过"
+								: waiting
+									? "需要处理"
+									: "进行中",
 	};
 }
 
@@ -49,8 +69,21 @@ export function removeNode(nodes: PlanNode[], index: number) {
 		.filter((_, i) => i !== index)
 		.map((n) => ({ ...n, after: n.after.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)) }));
 }
+/** A review cannot be delegated to one of the authors, or skip part of the work. */
+export function validReview(plan: Plan) {
+	if (!plan.independent_review) return true;
+	const last = plan.nodes[plan.nodes.length - 1];
+	const authors = plan.nodes.slice(0, -1);
+	return (
+		!!last &&
+		authors.length > 0 &&
+		last.after.length === authors.length &&
+		authors.every((n, i) => n.owner !== last.owner && last.after.includes(i))
+	);
+}
 export function readyToStart(plan: Plan, ids: string[]) {
 	return (
+		validReview(plan) &&
 		!!plan.goal.trim() &&
 		!!plan.criteria.trim() &&
 		plan.nodes.length > 0 &&

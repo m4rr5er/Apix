@@ -55,7 +55,10 @@ pub struct SendOutcome {
     pub turn_ids: Vec<String>,
 }
 
+mod dispatch;
+
 struct RunningTurn {
+    directory: PathBuf,
     session_id: String,
     employee_id: String,
     room_id: String,
@@ -75,7 +78,7 @@ pub struct CompanyService {
     running: Mutex<HashMap<String, RunningTurn>>,
     /// 已经 spawn 过、仍存活的 pi 会话（host 对重复 spawn 直接报错，
     /// 所以第二回合起只 prompt 不再 spawn——顺带保住上下文缓存）
-    sessions: Mutex<HashSet<String>>,
+    sessions: Mutex<HashMap<String,PathBuf>>,
     /// Last use is tracked separately from the durable attempt record.
     session_used: Mutex<HashMap<String, std::time::Instant>>,
 }
@@ -164,7 +167,7 @@ impl CompanyService {
             global_cap: DEFAULT_GLOBAL_PARALLEL,
             exiting: std::sync::atomic::AtomicBool::new(false),
             running: Mutex::new(HashMap::new()),
-            sessions: Mutex::new(HashSet::new()),
+            sessions: Mutex::new(HashMap::new()),
             session_used: Mutex::new(HashMap::new()),
         })
     }
@@ -339,7 +342,8 @@ impl CompanyService {
     }
 
     pub fn update_room(&self, room_id: &str, patch: RoomPatch) -> Result<Room, String> {
-        let mut room = self.get_room(room_id)?;
+        let store = self.lock();
+        let mut room = store.get_room(room_id)?.ok_or("Missing room")?;
         if let Some(t) = patch.title {
             room.title = t;
         }
@@ -366,10 +370,14 @@ impl CompanyService {
             room.parallel_limit = super::scheduler::clamp_parallel(v);
         }
         if let Some(c) = patch.cwd {
-            if self.lock().conn.query_row("SELECT EXISTS(SELECT 1 FROM work_trees WHERE room_id=?1)",[room_id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{return Err("Managed worktree cannot be redirected".into())}
+            if self.room_busy(room_id)? || !store.active_turns(room_id)?.is_empty() {
+                return Err("Wait for queued and active work before moving this room".into());
+            }
+            if store.conn.query_row("SELECT EXISTS(SELECT 1 FROM work_trees WHERE room_id=?1)",[room_id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{return Err("Managed worktree cannot be redirected".into())}
             room.cwd = if c.is_empty() { None } else { Some(c) };
         }
-        self.lock().update_room(&room)?;
+        store.update_room(&room)?;
+        drop(store);
         self.emit(json!({ "kind": "rooms", "roomId": room.id }));
         Ok(room)
     }
@@ -504,6 +512,11 @@ impl CompanyService {
         self.send_picture(room_id,text,mentions_raw,None).await
     }
     pub async fn send_picture(self:&Arc<Self>,room_id:&str,text:&str,mentions_raw:Option<Vec<Mention>>,image:Option<super::pictures::Picture>)->Result<SendOutcome,String>{
+        self.send_scoped(room_id,text,mentions_raw,image,None).await
+    }
+    /// Compare the audience the author saw with the live row in the same transaction
+    /// as publication. An edit made while the composer is open cannot silently widen delivery.
+    pub async fn send_scoped(self:&Arc<Self>,room_id:&str,text:&str,mentions_raw:Option<Vec<Mention>>,image:Option<super::pictures::Picture>,audience:Option<serde_json::Value>)->Result<SendOutcome,String>{
         let room = self.get_room(room_id)?;
         if text.trim().is_empty() {
             return Err("消息不能为空".into());
@@ -538,6 +551,12 @@ impl CompanyService {
         let outcome = {
             let store = self.lock();
             let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+            let live=store.get_room(room_id)?.ok_or("Missing room")?;
+            if live.archived || live.employee_ids!=room.employee_ids || live.project_id!=room.project_id
+                || live.duty_employee_id!=room.duty_employee_id || live.reply_mode!=room.reply_mode
+                || audience.as_ref().is_some_and(|a| a!=&json!([live.project_id,live.employee_ids])) {
+                return Err("Room audience changed; review the draft before sending".into());
+            }
             let seq = store.next_seq(room_id)?;
             let mut msg = Message::new(room_id, seq, AuthorKind::Owner, None, text);
             msg.mentions = mentions.clone();
@@ -545,8 +564,7 @@ impl CompanyService {
                 if mentions.iter().any(|m| !matches!(m, Mention::Employee{id,..} if id==who)) {
                     return Err("Only mention the selected image recipient".into());
                 }
-                let live=store.get_room(room_id)?.ok_or("Missing room")?;
-                if live.archived||live.employee_ids!=room.employee_ids || store.get_employee(who)?.is_none(){return Err("Room membership changed".into())}
+                if store.get_employee(who)?.is_none(){return Err("Room membership changed".into())}
                 msg.image_reader=Some(who.clone());
                 tx.execute("INSERT INTO room_images(message_id,room_id,employee_id,png) VALUES(?1,?2,?3,?4)",rusqlite::params![msg.id,room_id,who,bytes]).map_err(|e|e.to_string())?;
             }
@@ -625,6 +643,17 @@ impl CompanyService {
 
     // ---------------- 调度 ----------------
 
+    /// A revision only targets its own attempt. The pool retains it until actual teardown.
+    pub(super) async fn abort_replaced_attempt(&self, turn: &Turn) {
+        if let (Some(host), Some(sid)) = (&self.host, &turn.session_id) {
+            if sid == &format!("company-{}-{}:work:{}",turn.room_id,turn.employee_id,turn.id) {
+                let _ = tokio::time::timeout(Duration::from_secs(3),host.abort(sid)).await;
+            }
+        }
+    }
+    pub(super) fn room_busy(&self, room: &str) -> Result<bool,String> {
+        Ok(self.running.lock().map_err(|_|"Runtime unavailable")?.values().any(|t|t.room_id==room))
+    }
     pub(super) fn ensure_not_draining(&self,store:&CompanyStore,room:&str,id:&str)->Result<(),String>{
         let turns=store.list_chain(id)?;
         let active=self.running.lock().map_err(|_|"runtime unavailable")?;
@@ -632,37 +661,11 @@ impl CompanyService {
     }
     pub(super) fn pump(self: &Arc<Self>, room_id: String) {
         loop {
-            let turn={
-                let store=self.lock();
-                if self.exiting.load(std::sync::atomic::Ordering::Acquire){return}
-                let Ok(Some(room))=store.get_room(&room_id) else{return};
-                if room.archived{return}
-                let Ok(queue)=store.dispatchable(&room_id) else{return};
-                if queue.is_empty(){return}
-                let Ok(active)=store.turns_where("status='running'",&[]) else{return};
-                let mut pool=self.running.lock().unwrap_or_else(|e|e.into_inner());
-                let live = active;
-                // An abort request is not proof that the old runtime released its slot.
-                let draining=pool.iter().filter(|(id,_)|!live.iter().any(|t|&t.id==*id)).map(|(_,x)|x);
-                let local=live.iter().filter(|t|t.room_id==room_id).count()+draining.clone().filter(|x|x.room_id==room_id).count();
-                if available_slots(room.parallel_limit,local as u32,(live.len()+draining.count()) as u32,self.global_cap)==0{return}
-                let busy:HashSet<_>=live.iter().map(|t|t.employee_id.clone()).chain(pool.values().map(|x|x.employee_id.clone())).collect();
-                let candidates:Vec<_>=queue.iter().map(|t|QueuedTurn{turn_id:t.id.clone(), employee_id:t.employee_id.clone(),depth:t.depth,sequence:t.created_at}).collect();
-                let Some(idx)=pick_next(&candidates,&busy) else{return};
-                let mut t=queue[idx].clone();
-                if !room.employee_ids.contains(&t.employee_id) || !matches!(store.get_employee(&t.employee_id),Ok(Some(_))) {
-                    t.status=TurnStatus::Blocked;t.error=Some("Assignee unavailable".into());if store.update_turn(&t).is_err(){return}continue
-                }
-                t.status=TurnStatus::Running;t.started_at=Some(now_ms());
-                // Select and claim under the very same store lock, not two pump iterations.
-                if store.update_turn(&t).is_err(){return}
-                pool.insert(t.id.clone(),RunningTurn{session_id:String::new(),employee_id:t.employee_id.clone(),room_id:room_id.clone()});
-                t
-            };
+            let Ok(Some((turn, directory))) = self.claim_next(&room_id) else { return };
             let me=self.clone();
             tokio::spawn(async move {
                 let id=turn.id.clone(); let employee=turn.employee_id.clone(); let room_id=turn.room_id.clone();
-                me.clone().run_turn(turn).await;
+                me.clone().run_turn(turn, directory).await;
                 // Attempt-only contexts must never be reused by chat, a retry, or another node.
                 let sid=me.running.lock().ok().and_then(|pool|pool.get(&id).map(|t|t.session_id.clone()));
                 if let Some(sid)=sid.filter(|s|!s.is_empty()) {
@@ -683,7 +686,8 @@ impl CompanyService {
         }
     }
 
-    async fn run_turn(self: Arc<Self>, mut turn: Turn) {
+    async fn run_turn(self: Arc<Self>, mut turn: Turn, directory: PathBuf) {
+        if !matches!(self.lock().get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running){return}
         let room = match self.get_room(&turn.room_id) {
             Ok(r) => r,
             Err(e) => {
@@ -691,7 +695,7 @@ impl CompanyService {
                 turn.error = Some(format!("房间不存在：{e}"));
                 turn.ended_at = Some(now_ms());
                 let _ = self.lock().update_turn(&turn);
-                self.running.lock().map(|mut m| m.remove(&turn.id)).ok();
+                // Only the pump retires a directory claim.
                 return;
             }
         };
@@ -718,6 +722,17 @@ impl CompanyService {
 
         if let Err(e)=self.check_worktree(&room).await {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
+            return;
+        }
+        // Text reviewers bypass the tool-enabled employee session and its personal context.
+        let review = self.lock().review_request(&turn);
+        let result=match review {
+            Ok(None)=>None,
+            Ok(Some(request))=>Some(self.run_review(&host,&turn,request).await),
+            Err(e)=>Some(Err(e)),
+        };
+        if let Some(result)=result {
+            self.finish_turn(&mut turn,&employee.id,&employee.name,result,0,vec![]).await;
             return;
         }
         // 上下文快照（锁内取数据，锁外拼串）
@@ -747,6 +762,7 @@ impl CompanyService {
             employee.system_prompt.trim()
         );
 
+        let facts=super::recall::rank(&trigger.body,facts,1800,18);
         let managed=trigger.author_kind==AuthorKind::System;
         let mut visible_room=room.clone();
         if managed {visible_room.digest=None;}
@@ -761,9 +777,10 @@ impl CompanyService {
             baseline: "",
         });
 
-        if room.project_id.is_some() {
-            if let Ok(notes)=self.lock().project_notes(&room.id,&employee.id) {
-                if !notes.is_empty(){ctx.push_str("\n【当前项目的员工记忆，仅作参考】\n");ctx.push_str(&notes.into_iter().take(12).collect::<Vec<_>>().join("\n").chars().take(3200).collect::<String>());}
+        if let Some(project)=room.project_id.as_deref() {
+            let notes=self.lock().recall_project(&room.id,&employee.id,project,&trigger.body);
+            if let Ok(notes)=notes {
+                if !notes.is_empty(){ctx.push_str("\n【当前项目的员工记忆，仅作参考】\n");ctx.push_str(&notes.join("\n"));}
             }
         }
         let mut session_id = format!("company-{}-{}", turn.room_id, turn.employee_id);
@@ -780,11 +797,14 @@ impl CompanyService {
         };
         // pi 的模型引用是 `provider/model`；不合形状的（例如早期占位的 opus-4.6）
         // 一律当作未指定，交给 host 用默认模型，否则 spawn 会报 model not found。
-        let model = employee
-            .model_chain
-            .iter()
-            .find(|m| m.contains('/') && m.len() > 3)
-            .cloned();
+        let selected = self.lock().selected_model(&turn, &employee);
+        let model = match selected {
+            Ok(m) => m,
+            Err(e) => {
+                self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
+                return;
+            }
+        };
 
         // 会话 id 回填（pump 已把状态置 Running）
         turn.session_id = Some(session_id.clone());
@@ -806,19 +826,25 @@ impl CompanyService {
         self.emit(json!({ "kind": "turns", "roomId": turn.room_id, "turnId": turn.id }));
 
         // 起会话（同一 (房间, 员工) 只 spawn 一次，之后直接 prompt 复用上下文）
-        let already = self.sessions.lock().map(|s| s.contains(&session_id)).unwrap_or(false);
+        let previous = self.sessions.lock().ok().and_then(|s|s.get(&session_id).cloned());
+        let already = previous.as_ref()==Some(&directory);
+        if previous.is_some() && !already {
+            let _ = host.destroy_session(&session_id).await;
+            if let Ok(mut sessions)=self.sessions.lock(){sessions.remove(&session_id);}
+        }
         if !already {
             // HR 是唯一带「招聘写工具」的会话：它要在群聊/私聊里把候选人建成员工
             let hr_tool = employee.id == super::types::HR_EMPLOYEE_ID;
+            let allow_continuation = managed && self.lock().continuation_enabled(&turn).unwrap_or(false);
             let mut spawned = host
-                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool)
+                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation)
                 .await;
             // host 侧残留（上个进程崩过 / 上一轮没清干净）→ 销毁重来一次
             if let Err(e) = &spawned {
                 if e.contains("already exists") {
                     let _ = host.destroy_session(&session_id).await;
                     spawned = host
-                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool)
+                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation)
                         .await;
                 }
             }
@@ -826,15 +852,23 @@ impl CompanyService {
                 self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("spawn 失败：{e}")), 0, vec![]).await;
                 return;
             }
-            self.sessions.lock().map(|mut s| s.insert(session_id.clone())).ok();
+            self.sessions.lock().map(|mut s| s.insert(session_id.clone(),directory.clone())).ok();
         }
 
         if !matches!(self.lock().get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running){return}
         if self.exiting.load(std::sync::atomic::Ordering::Acquire){return}
         let current=self.get_room(&room.id);
-        if !matches!(current,Ok(ref live) if !live.archived && live.cwd==room.cwd && live.employee_ids.contains(&employee.id)) {
+        if !matches!(current,Ok(ref live) if !live.archived && live.cwd==room.cwd && live.employee_ids.contains(&employee.id))
+            || dispatch::resolve_directory(&self.workspace_root,&room).as_ref()!=Ok(&directory) {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err("Room changed before dispatch".into()),0,vec![]).await;
             return;
+        }
+        if managed {
+            let saved = self.lock().checkpoint(&turn,"dispatch","");
+            if let Err(e)=saved {
+                self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
+                return;
+            }
         }
         let mut rx = host.subscribe();
         let turn_prompt = format!("{}
@@ -868,6 +902,11 @@ impl CompanyService {
         let mut tool_trace: Vec<TurnTool> = Vec::new();
         let mut pending_tools: HashMap<String, (String, String, Instant)> = HashMap::new();
         let mut failure: Option<String> = None;
+        let mut settled = false;
+        let mut saw_content = false;
+        let mut sdk_owns_retry = false;
+        let mut saved_progress=0u32;
+        let mut last_saved=Instant::now();
 
         loop {
             let recv = tokio::time::timeout_at(deadline, rx.recv()).await;
@@ -898,6 +937,31 @@ impl CompanyService {
                 continue;
             }
             let ty = payload.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            if managed {
+                if matches!(ty, "message_update" | "message_end") && payload["message"]["role"]=="assistant" {
+                    saw_content |= payload["message"]["content"].as_array().is_some_and(|v| !v.is_empty());
+                }
+                let result = {
+                    let store = self.lock();
+                    match ty {
+                        "tool_execution_start" | "tool_execution_end" => store.record_tool(&turn, payload["toolCallId"].as_str().unwrap_or(""),ty=="tool_execution_end",payload["isError"]==true),
+                        "compaction_start" | "compaction_end" | "auto_compaction_start" | "auto_compaction_end" => store.checkpoint(&turn,ty,&text).map(|_|()),
+                        // Bound disk traffic on long streams. Never treat a partial reply as delivery.
+                        "message_update" | "message_end" if saved_progress<64 && payload["message"]["role"]=="assistant" && (saved_progress==0 || last_saved.elapsed()>=Duration::from_secs(20))=>{
+                            if let Some(part)=extract_text(&payload).filter(|s|!s.trim().is_empty()) {
+                                saved_progress+=1; last_saved=Instant::now();
+                                store.checkpoint(&turn,"progress",&part).map(|_|())
+                            } else {Ok(())}
+                        }
+                        _ => Ok(()),
+                    }
+                };
+                if let Err(err)=result {
+                    failure=Some(err);
+                    let _=tokio::time::timeout(Duration::from_secs(3),host.abort(&session_id)).await;
+                    break;
+                }
+            }
             match ty {
                 "tool_execution_start" => {
                     let (name, summary) = tool_brief(&payload);
@@ -962,19 +1026,55 @@ impl CompanyService {
                         }
                     }
                 }
-                "auto_retry_end" if payload["success"]==true => {failure=None;}
+                "auto_retry_end" if payload["success"]==true => {failure=None; sdk_owns_retry=false;}
                 "agent_settled" => {
+                    settled=payload["aborted"]==false && !sdk_owns_retry;
                     if payload["aborted"]==true {failure=Some("Interrupted".into());}
+                    if sdk_owns_retry {failure=Some("Missing final retry outcome".into());}
+                    // A checkpoint is an intermediate boundary. Only the ledger may
+                    // issue a fresh prompt, after pi and every tool have settled.
+                    if managed && payload.get("workRequest").is_some() {
+                        if !settled || failure.is_some() || !pending_tools.is_empty() {
+                            failure=Some("Handoff requires reconciliation".into());
+                            break;
+                        }
+                        let mut attempt=turn.clone();
+                        attempt.tool_count=tools;
+                        let resume=self.continue_attempt(&host,&attempt,&employee,&room,payload["workRequest"].clone());
+                        match tokio::time::timeout_at(deadline,resume).await {
+                            Ok(Ok(()))=>{
+                                text.clear();
+                                settled=false;
+                                last_saved=Instant::now();
+                                continue;
+                            }
+                            Ok(Err(reason))=>failure=Some(reason),
+                            Err(_)=>failure=Some("Handoff timed out; check the previous attempt".into()),
+                        }
+                    }
                     break;
                 }
-                "agent_end" if payload.get("willRetry").is_none() => break, // legacy SDK
-                "agent_end" if payload["willRetry"]==true => {text.clear();}
-                "auto_retry_end" if payload["success"]==false => {failure=Some("Model retry failed".into());}
-                "compaction_end" if payload["willRetry"]==true => {text.clear();failure=None;}
+                "agent_end" if payload.get("willRetry").is_none() => break, // legacy SDK, no fallback
+                "agent_end" => { sdk_owns_retry=payload["willRetry"]==true; if sdk_owns_retry{text.clear();} }
+                "auto_retry_start" => {sdk_owns_retry=true;}
+                "auto_retry_end" if payload["success"]==false => {sdk_owns_retry=false;failure.get_or_insert_with(||"Model retry failed".into());}
+                "compaction_end" if payload["willRetry"]==true => {text.clear();failure=None;sdk_owns_retry=true;}
                 _ => {}
             }
         }
 
+        // Only explicit, settled model failures with no partial work may move to
+        // a fresh binding. The normal pool teardown wakes the replacement once.
+        if managed && settled && !saw_content && tools==0 && text.is_empty() && pending_tools.is_empty() {
+            if let (Some(current), Some(reason))=(model.as_deref(),failure.as_deref()) {
+                let replaced=self.lock().route_next(&turn,&employee,current,reason);
+                match replaced {
+                    Ok(true)=>return,
+                    Err(e)=>failure=Some(e),
+                    Ok(false)=>{}
+                }
+            }
+        }
         let outcome = match failure {
             Some(err) if text.trim().is_empty() => Err(err),
             Some(err) => Err(format!("{err}（已产出部分内容）")),
@@ -1024,7 +1124,7 @@ impl CompanyService {
                 Ok(true)=>{
                     if let Ok(text)=&outcome {
                         let _=self.compact_room(&turn.room_id);
-                        self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);
+                        if turn.session_id.is_some() {self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);}
                     } else if let Err(reason)=&outcome {
                         self.system_message(&turn.room_id,&format!("{employee_name}：{}",friendly_turn_error(reason)));
                     }

@@ -1,7 +1,14 @@
 //! Explicit, owner-approved plans. A dependency is a reference to an earlier node;
 //! this topological representation rejects cycles without trusting a UI validator.
+mod amendments;
 mod changes;
+pub use amendments::PriorOperation;
+mod continuation;
+mod ledger;
+mod planning;
 mod records;
+mod review;
+mod routing;
 
 use super::CompanyService;
 use super::{
@@ -84,6 +91,12 @@ impl CompanyService {
     pub fn active_work(&self) -> Result<Vec<Turn>, String> {
         self.lock().turns_where("status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_plans p WHERE p.id=turns.chain_id AND p.state='paused'))", &[])
     }
+    /// A signed-off plan and its review evidence are one transaction, never two IPCs.
+    pub fn accept_plan(&self, room: &str, id: &str, rev: i64, evidence: &str) -> Result<(), String> {
+        self.lock().accept_plan(room, id, rev, evidence)?;
+        self.emit(json!({"kind":"turns","roomId":room}));
+        Ok(())
+    }
     pub fn suspend_for_exit(&self, approved: &std::collections::BTreeSet<String>) -> Result<bool, String> {
         let store = self.lock();
         let live=store.turns_where("status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_plans p WHERE p.id=turns.chain_id AND p.state='paused'))",&[])?;
@@ -111,6 +124,17 @@ pub struct Plan {
     pub goal: String,
     pub criteria: String,
     pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub allow_fallback: bool,
+    #[serde(default)]
+    pub independent_review: bool,
+    #[serde(default)]
+    pub allow_continuation: bool,
+}
+#[derive(Serialize)]
+pub struct Acceptance {
+    pub evidence: String,
+    pub accepted: u64,
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
@@ -118,6 +142,9 @@ pub struct BoardPlan {
     pub rev: i64,
     pub state: String,
     pub turns: Vec<Option<Turn>>,
+    pub acceptance: Option<Acceptance>,
+    pub review_passed: Option<bool>,
+    pub prior_operations: Vec<PriorOperation>,
 }
 fn db(e: rusqlite::Error) -> String {
     e.to_string()
@@ -154,7 +181,28 @@ impl CompanyStore {
                 .ok_or("missing work attempt")?;
             *turns.get_mut(index).ok_or("invalid node")? = Some(t);
         }
-        Ok(BoardPlan { plan, rev, state, turns })
+        let acceptance = if state == "accepted" {
+            self.acceptance(room, id, rev)?
+        } else {
+            None
+        };
+        let review_passed = if plan.independent_review {
+            match turns.last().and_then(Option::as_ref).filter(|t| delivered(t)) {
+                Some(t) => Some(self.review_passed(t)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        Ok(BoardPlan {
+            prior_operations: self.prior_operations(id)?,
+            review_passed,
+            plan,
+            rev,
+            state,
+            turns,
+            acceptance,
+        })
     }
     pub fn plans(&self, room: &str) -> Result<Vec<BoardPlan>, String> {
         let mut stmt=self.conn.prepare("SELECT id FROM work_plans WHERE room_id=?1 ORDER BY state IN ('active','paused') DESC,created DESC,rowid DESC LIMIT 32").map_err(db)?;
@@ -168,6 +216,9 @@ impl CompanyStore {
                 let mut x = self.plan_row(room, id)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
+                        if x.plan.is_reviewer(&t.employee_id) {
+                            *out = review::summary(out)?;
+                        }
                         *out = out.chars().take(1500).collect()
                     }
                     t.tools.clear();
@@ -187,6 +238,7 @@ impl CompanyStore {
             return Err("Invalid task plan".into());
         }
         let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("room unavailable")?;
+        p.validate_review()?;
         for (i, n) in p.nodes.iter().enumerate() {
             if !short(&n.title, 1024)
                 || n.after.len() > i
@@ -247,6 +299,7 @@ impl CompanyStore {
             let mut body=format!("【任务】{}\n【验收要求】{}\n【本节点 {}】{}\n只完成此节点，简短汇报交付结果、证据与未完成项。其他节点由工作台调度。",p.plan.goal,p.plan.criteria,i+1,n.title);
             for k in &n.after {
                 let t = p.turns[*k].as_ref().ok_or("missing input")?;
+                self.verify_delivery(p, *k, t)?;
                 let out = t.output.as_deref().unwrap_or_default();
                 let excerpt: String = out.chars().take(1500).collect();
                 body.push_str(&format!(
@@ -332,9 +385,33 @@ impl CompanyStore {
             tx.commit().map_err(db)?;
             return Ok(false);
         }
+        // A successful model answer is not a substitute for tool completion receipts.
+        if t.status == TurnStatus::Done && !self.tool_receipts_complete(t)? {
+            let mut blocked = t.clone();
+            blocked.status = TurnStatus::Blocked;
+            blocked.error = Some("Missing tool completion; reconcile the previous attempt".into());
+            self.update_turn(&blocked)?;
+            tx.commit().map_err(db)?;
+            return Ok(false);
+        }
+        if delivered(t) && p.plan.is_reviewer(&t.employee_id) {
+            self.seal_review(&p, t)?;
+        }
+        self.checkpoint(
+            t,
+            if delivered(t) { "candidate" } else { "interrupted" },
+            t.output.as_deref().unwrap_or(""),
+        )?;
         self.update_turn(t)?;
         if delivered(t) {
-            let body = t.output.as_deref().ok_or("Missing output")?;
+            let output = t.output.as_deref().ok_or("Missing output")?;
+            let summary;
+            let body = if p.plan.is_reviewer(&t.employee_id) {
+                summary = review::summary(output)?;
+                summary.as_str()
+            } else {
+                output
+            };
             let mut msg = Message::new(&r.id, self.next_seq(&r.id)?, AuthorKind::Employee, Some(&t.employee_id), body);
             msg.turn_id = Some(t.id.clone());
             self.insert_message(&msg)?;

@@ -386,7 +386,7 @@ sessionsReadHistory: (path: string, max?: number) =>
   filesSearch: (root: string, query: string) => invoke<FileEntry[]>("files_search", { root, query }),
   filesMentionIndex: (root: string) => invoke<string[]>("files_mention_index", { root }),
   piPrompt: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
-    invoke<{ status?: string }>("pi_prompt", { sessionId, message, images: images ?? null }),
+    invoke<{ accepted?: boolean; status?: string }>("pi_prompt", { sessionId, message, images: images ?? null }),
   piSteer: (sessionId: string, message: string, images?: { data: string; mimeType: string }[]) =>
     invoke<{ steered: boolean }>("pi_steer", { sessionId, message, images: images ?? null }),
   piAbort: (sessionId: string) => invoke("pi_abort", { sessionId }),

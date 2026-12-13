@@ -3,6 +3,7 @@ pub mod ipc;
 mod extension_ipc;
 mod work_ipc;
 mod exit_guard;
+mod outbox;
 
 use std::path::PathBuf;
 
@@ -345,11 +346,18 @@ pub fn run() {
             ipc::company_list_messages,
             ipc::company_list_turns,
             ipc::company_list_employee_turns,
+            outbox::drafts::draft_policy,
+            outbox::drafts::draft_record,
+            outbox::chat_outbox_load,
+            outbox::chat_outbox_save,
             exit_guard::app_exit_inspect,
             exit_guard::app_exit_background,
             exit_guard::app_exit_finish,
+            work_ipc::company_file_version,
             work_ipc::company_project_baseline,
             work_ipc::company_picture,
+            work_ipc::company_plan_preview,
+            work_ipc::company_attempt_evidence,
             work_ipc::company_plans,
             work_ipc::company_plan_start,
             work_ipc::company_plan_revise,

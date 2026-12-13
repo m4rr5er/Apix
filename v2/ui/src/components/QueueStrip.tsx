@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useT } from '../i18n';
 import type { QueuedMessage } from "../atoms";
 
 /// Mid-turn intent queue, rendered directly above the composer. One row per
@@ -23,6 +24,7 @@ export interface QueueStripProps {
 }
 
 export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReorder }: QueueStripProps) {
+  const t=useT();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -111,13 +113,13 @@ export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReord
                 </button>
                 {item.images.length > 0 && <span className="queue-item-badge">图×{item.images.length}</span>}
                 {item.text.length > 80 && <span className="queue-item-badge">{item.text.length}字</span>}
-                <button type="button" className="queue-act is-primary" onClick={() => onInsert(item)}>
+                {item.held?<span className="queue-item-badge">{t('待核对，不会自动重发')}</span>:item.sending?<span className="queue-item-badge">{t('正在等待发送回执')}</span>:<button type="button" className="queue-act is-primary" onClick={() => onInsert(item)}>
                   {working ? "插入" : "发送"}
+                </button>}
+                <button type="button" className="queue-act" disabled={item.sending} onClick={() => onEdit(item)}>
+                  {item.held?t('核对后编辑'):'修改'}
                 </button>
-                <button type="button" className="queue-act" onClick={() => onEdit(item)}>
-                  修改
-                </button>
-                <button type="button" className="queue-act is-danger" onClick={() => onRemove(item)}>
+                <button type="button" className="queue-act is-danger" disabled={item.sending} onClick={() => onRemove(item)}>
                   删除
                 </button>
               </div>

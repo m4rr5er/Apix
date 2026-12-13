@@ -2,6 +2,60 @@
 use super::*;
 
 impl CompanyStore {
+    /// Atomically seal the exact plan revision the operator reviewed. No transient
+    /// approval is left behind on disk after a failed write or a stale dialog.
+    pub fn accept_plan(&self, room: &str, id: &str, rev: i64, evidence: &str) -> Result<(), String> {
+        let evidence = evidence.trim();
+        if !short(evidence, 16000) || evidence.chars().count() > 4000 {
+            return Err("Review evidence required".into());
+        }
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        let p = self.plan_row(room, id)?;
+        if p.rev != rev || p.state != "active" || p.turns.is_empty() || !p.turns.iter().all(|t| t.as_ref().is_some_and(delivered))
+        {
+            return Err("Task changed or incomplete".into());
+        }
+        if !p.prior_operations.is_empty() {
+            return Err("Outstanding operations require review".into());
+        }
+        self.verify_review(&p)?;
+        let room_record = self.get_room(room)?.filter(|r| !r.archived).ok_or("Room unavailable")?;
+        for (index, t) in p.turns.iter().flatten().enumerate() {
+            if !room_record.employee_ids.contains(&t.employee_id) || !self.tool_receipts_complete(t)? {
+                return Err("Unconfirmed attempt or unavailable member".into());
+            }
+            self.verify_delivery(&p, index, t)?;
+        }
+        if self
+            .list_chain(id)?
+            .iter()
+            .any(|t| matches!(t.status, TurnStatus::Running | TurnStatus::Queued))
+        {
+            return Err("Task is still running".into());
+        }
+        let now = now_ms();
+        tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND room_id=?3 AND rev=?4 AND state='active'",params![now,id,room,rev]).map_err(db)?;
+        tx.execute(
+            "INSERT INTO work_acceptances(plan_id,rev,reviewer,evidence,accepted) VALUES(?1,?2,'owner',?3,?4)",
+            params![id, rev, evidence, now],
+        )
+        .map_err(db)?;
+        if tx
+            .execute(
+                "UPDATE work_plans SET state='accepted' WHERE id=?1 AND room_id=?2 AND rev=?3 AND state='active'",
+                params![id, room, rev],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err("Stale task".into());
+        }
+        tx.commit().map_err(db)
+    }
+    pub fn acceptance(&self, room: &str, id: &str, rev: i64) -> Result<Option<Acceptance>, String> {
+        use rusqlite::OptionalExtension;
+        self.conn.query_row("SELECT a.evidence,a.accepted FROM work_acceptances a JOIN work_plans p ON p.id=a.plan_id AND p.rev=a.rev WHERE a.plan_id=?1 AND p.room_id=?2 AND a.rev=?3 AND p.state='accepted'",params![id,room,rev],|r|Ok(Acceptance{evidence:r.get(0)?,accepted:r.get(1)?})).optional().map_err(db)
+    }
     pub fn control_plan(&self, room: &str, id: &str, rev: i64, action: &str) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let p = self.plan_row(room, id)?;
@@ -9,9 +63,8 @@ impl CompanyStore {
             return Err("Stale task revision or state".into());
         }
         let next = match action {
-            "accept" if p.turns.iter().all(|t| t.as_ref().is_some_and(delivered)) => "accepted",
             "pause" if p.state == "active" => "paused",
-            "resume" if p.state == "paused" => "active",
+            "resume" if p.state == "paused" && p.prior_operations.is_empty() => "active",
             "cancel" => "cancelled",
             _ => return Err("Transition not permitted".into()),
         };
@@ -36,18 +89,26 @@ impl CompanyStore {
     /// In topological order, dirty inputs always precede their consumers. Only a
     /// previously confirmed, unaffected attempt can survive a node-only revision.
     pub fn revise_plan(&self, room: &str, rev: i64, next: Plan) -> Result<(), String> {
+        self.amend_plan(room, rev, next, false).map(|_| ())
+    }
+    pub fn amend_plan(&self, room: &str, rev: i64, next: Plan, interrupt: bool) -> Result<Vec<Turn>, String> {
+        let mut interrupted = Vec::new();
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let r = self.validate_plan(room, &next)?;
         let old = self.plan_row(room, &next.id)?;
-        if old.rev != rev || !matches!(old.state.as_str(), "active" | "paused") || old.plan.kind != next.kind || old.plan == next
+        if old.rev != rev
+            || !matches!(old.state.as_str(), "active" | "paused")
+            || old.plan.kind != next.kind
+            || old.plan.allow_fallback != next.allow_fallback
+            || old.plan.independent_review != next.independent_review
+            || old.plan.allow_continuation != next.allow_continuation
+            || old.plan == next
         {
             return Err("Stale or unchanged plan".into());
         }
         if old.turns.iter().flatten().any(|t| {
-            matches!(
-                t.status,
-                TurnStatus::Running | TurnStatus::Blocked | TurnStatus::Aborted | TurnStatus::Failed
-            )
+            (!interrupt && t.status == TurnStatus::Running)
+                || matches!(t.status, TurnStatus::Blocked | TurnStatus::Aborted | TurnStatus::Failed)
         }) {
             return Err("Review outstanding operations before changing the plan".into());
         }
@@ -63,6 +124,21 @@ impl CompanyStore {
                 continue;
             }
             let Some(t) = t else { continue };
+            if t.status == TurnStatus::Running {
+                // Fence the old writer before asking pi to stop. Its late events
+                // cannot publish a result or release a child on the new revision.
+                tx.execute(
+                    "INSERT INTO work_amendments(turn_id,plan_id,rev,ordinal) VALUES(?1,?2,?3,?4)",
+                    params![t.id, next.id, rev, i],
+                )
+                .map_err(db)?;
+                let mut blocked = t.clone();
+                blocked.status = TurnStatus::Blocked;
+                blocked.error = Some("Superseded during execution; reconcile outstanding actions".into());
+                blocked.ended_at = Some(now);
+                self.update_turn(&blocked)?;
+                interrupted.push(t.clone());
+            }
             tx.execute(
                 "INSERT INTO work_attempts(turn_id,plan_id,ordinal,rev,replaced_at) VALUES(?1,?2,?3,?4,?5)",
                 params![t.id, next.id, i, rev, now],
@@ -82,8 +158,8 @@ impl CompanyStore {
         let data = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         if tx
             .execute(
-                "UPDATE work_plans SET plan=?1,rev=rev+1 WHERE id=?2 AND room_id=?3 AND rev=?4",
-                params![data, next.id, room, rev],
+                "UPDATE work_plans SET plan=?1,rev=rev+1,state=CASE WHEN ?5 THEN 'paused' ELSE state END WHERE id=?2 AND room_id=?3 AND rev=?4",
+                params![data, next.id, room, rev,interrupt],
             )
             .map_err(db)?
             != 1
@@ -93,7 +169,8 @@ impl CompanyStore {
         let notice = format!("v{} · {}", rev + 1, next.goal);
         self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::System, None, &notice))?;
         self.enqueue_ready(&r, &self.plan_row(room, &next.id)?)?;
-        tx.commit().map_err(db)
+        tx.commit().map_err(db)?;
+        Ok(interrupted)
     }
     /// Reassign only an explicitly reviewed unsuccessful node. Paused plans stay paused.
     pub fn reassign(&self, room: &str, id: &str, rev: i64, turn: &str, owner: &str) -> Result<(), String> {
@@ -145,6 +222,7 @@ impl CompanyStore {
         t.ended_at = None;
         t.created_at = now_ms();
         p.plan.nodes[idx].owner = owner.to_owned();
+        p.plan.validate_review()?;
         let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
         if tx
             .execute(

@@ -15,15 +15,40 @@ export const exitApi = {
 import type { BoardPlan, Plan, PlanAction } from "./policy";
 
 export type ProjectBaseline = { root: string; head: string; dirty: boolean };
+export type Evidence = {
+	latest: { seq: number; rev: number; phase: string; progress: string } | null;
+	started: number;
+	completed: number;
+	failed: number;
+};
+export type FileVersion = { id: string; file: string; digest: string; kind: "manual" | "protection" | "restored"; created: number };
+export type RestorePreview = {
+	current: string;
+	target: string;
+	digest: string;
+	changes: { start: number; end: number; from: number; to: number }[];
+};
 export const workApi = {
+	versions: (roomId: string) => invoke<FileVersion[]>("company_file_version", { roomId, request: { action: "list" } }),
+	inspectFile: (roomId: string, file: string) =>
+		invoke<{ digest: string }>("company_file_version", { roomId, request: { action: "inspect", file } }),
+	saveFile: (roomId: string, file: string, digest: string) =>
+		invoke<{ id: string }>("company_file_version", { roomId, request: { action: "save", file, digest } }),
+	previewFile: (roomId: string, id: string) =>
+		invoke<RestorePreview>("company_file_version", { roomId, request: { action: "preview", id } }),
+	restoreFile: (roomId: string, id: string, digest: string, parts: number[] | null) =>
+		invoke<{ id: string; before: string }>("company_file_version", { roomId, request: { action: "restore", id, digest, parts } }),
+	preview: (roomId: string, plan: Plan, planner: string) => invoke<Plan>("company_plan_preview", { roomId, plan, planner }),
+	evidence: (roomId: string, turnId: string) => invoke<Evidence>("company_attempt_evidence", { roomId, turnId }),
 	baseline: (projectId: string) => invoke<ProjectBaseline>("company_project_baseline", { projectId }),
 	list: (roomId: string) => invoke<BoardPlan[]>("company_plans", { roomId }),
-	revise: (roomId: string, rev: number, plan: Plan) => invoke<void>("company_plan_revise", { roomId, rev, plan }),
+	revise: (roomId: string, rev: number, plan: Plan, interrupt = false) =>
+		invoke<void>("company_plan_revise", { roomId, rev, plan, interrupt }),
 	start: (roomId: string, plan: Plan) => invoke<void>("company_plan_start", { roomId, plan }),
 	reassign: (roomId: string, item: BoardPlan, turnId: string, owner: string) =>
 		invoke<void>("company_plan_reassign", { roomId, id: item.plan.id, rev: item.rev, turnId, owner }),
-	control: (roomId: string, item: BoardPlan, action: PlanAction) =>
-		invoke<void>("company_plan_control", { roomId, id: item.plan.id, rev: item.rev, action }),
+	control: (roomId: string, item: BoardPlan, action: PlanAction, evidence?: string) =>
+		invoke<void>("company_plan_control", { roomId, id: item.plan.id, rev: item.rev, action, evidence: evidence ?? null }),
 	notes: (roomId: string, employeeId: string, projectId: string, edit?: [string, boolean]) =>
 		invoke<string[]>("company_project_notes", { roomId, employeeId, projectId, edit }),
 };

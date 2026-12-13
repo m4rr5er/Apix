@@ -579,12 +579,12 @@ if (!(globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY]) {
 // ---- mid-turn message queue ----
 // Client-side intent queue (NOT pi's native queue — pi's clearQueue is
 // batch-only and its queue_update events carry no images, so per-item
-// edit/cancel/insert would all be impossible). Memory-only by design: the
-// queue's semantics are "about to be sent", a minutes-scale lifecycle that
-// persistence complexity cannot justify. Keyed per session so parallel
-// sessions never cross-talk and tab switches lose nothing.
+// edit/cancel/insert would all be impossible). queuePersistence subscribes
+// per ordinary session. Restored entries require explicit manual review.
 
 export interface QueuedMessage {
+  held?: boolean;
+  sending?: boolean;
   id: string;
   text: string;
   images: { id: string; data: string; mimeType: string; preview: string }[];
@@ -593,7 +593,7 @@ export interface QueuedMessage {
 }
 
 // atomFamily is gone from jotai v3's utils — the pattern is six lines anyway:
-// one atom per key, memoized, memory-only.
+// one atom per key, memoized.
 const queueAtoms = new Map<string, ReturnType<typeof atom<QueuedMessage[]>>>();
 /** Exit confirmation must include queues belonging to closed/background tabs. */
 export function queuedMessageCounts(){
@@ -618,6 +618,7 @@ export const inboxRevisionAtom = atom(0);
 export type EmployeeTodo = { id:string; title:string; done:boolean };
 export const employeeTodosAtom = atomWithStorage<Record<string, EmployeeTodo[]>>("apix.staff.todos.v1", {});
 export const selectedEmployeeAtom = atom<string | null>(null);
+export const draftAudiencesAtom = atom<Record<string, string>>({});
 export const roomDraftsAtom = atom<Record<string, string>>({});
 export const pictureDraftsAtom = atom<Record<string, {reader:string;data:string}>>({});
 /** Exit guard needs draft presence, never the contents of ordinary conversations. */

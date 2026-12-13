@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getDefaultStore } from "jotai";
 import { exitApi, type ExitActivity } from "../workbench/api";
-import { draftRisks, localRisks, needsConfirmation } from "../workbench/exitPolicy";
+import { coversLocal, draftRisks, localRisks, needsConfirmation } from "../workbench/exitPolicy";
 import {
 	queuedMessageCounts,
 	ordinaryDraftsAtom,
@@ -11,6 +11,9 @@ import {
 	sessionActivityAtom,
 	notebookOpenAtom,
 } from "../atoms";
+import { configureDrafts, draftGeneration, draftPolicyAtom, flushDrafts } from "./DraftRecovery";
+import { toastAtom } from "../atoms";
+import { flushOutboxes, queueVersion } from "./queuePersistence";
 import { flushForQuit } from "../workbench/saveParticipant";
 import { useT } from "../i18n";
 import "../workbench/utilities.css";
@@ -25,7 +28,9 @@ function localSnapshot() {
 	const queues = queuedMessageCounts();
 	return {
 		drafts,
-		queues,
+		requests: store.get(securityAsksAtom).map((ask) => ask.askId),
+		version: queueVersion() + draftGeneration(),
+		saveDrafts: store.get(draftPolicyAtom)?.enabled === true,
 		pending: localRisks(queues, {}) + drafts.length,
 		asks: store.get(securityAsksAtom).length,
 		active: Object.keys(store.get(sessionActivityAtom)).sort(),
@@ -53,6 +58,9 @@ export function ExitGuard() {
 	const [prompt, show] = useState<Snapshot | null>(null),
 		[busy, lock] = useState(false),
 		[error, fail] = useState("");
+	useEffect(() => {
+		void configureDrafts().catch(() => getDefaultStore().set(toastAtom, t("无法读取草稿设置")));
+	}, []);
 	const clear = () => {
 		show(null);
 		fail("");
@@ -62,10 +70,12 @@ export function ExitGuard() {
 		lock(true);
 		fail("");
 		try {
+			if (!(await flushOutboxes())) throw Error(t("队列未保存，请检查本地存储后重试。"));
+			if (!(await flushDrafts())) throw Error(t("草稿保存失败，请检查本地存储。"));
 			const notebook = getDefaultStore().get(notebookOpenAtom);
 			if (!(await flushForQuit(notebook))) throw Error(t("笔记尚未保存，请返回处理后再退出。"));
 			if (!live.current) return;
-			if (JSON.stringify(localSnapshot()) !== JSON.stringify(snapshot.local) || !(await exitApi.finish(snapshot.activity))) {
+			if (!coversLocal(snapshot.local, localSnapshot()) || !(await exitApi.finish(snapshot.activity))) {
 				show(await inspect());
 				fail(t("工作状态已变化，请重新核对。"));
 			}
@@ -154,9 +164,15 @@ export function ExitGuard() {
 						{t("等待审批")} · {l.asks}
 					</p>
 				)}
-				{l.pending > 0 && (
+				{l.pending > l.drafts.length && (
+					<p>
+						{t("待发队列将保存在本机，重启后需手动核对")} · {l.pending - l.drafts.length}
+					</p>
+				)}
+				{l.drafts.length > 0 && (
 					<p className="text-danger">
-						{t("尚未发送的消息和草稿会丢失")} · {l.pending}
+						{t(l.saveDrafts ? "已建立会话的草稿将保存在本机，未建立的会话或未处理完的附件可能丢失" : "尚未发送的消息和草稿会丢失")} ·{" "}
+						{l.drafts.length}
 					</p>
 				)}
 				<p className="text-secondary">{t("退出会中断本机 AI。已发出的操作可能仍会完成，重新打开后请先核对结果。")}</p>

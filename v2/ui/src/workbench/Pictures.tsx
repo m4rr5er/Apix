@@ -89,7 +89,7 @@ export function useRoomImage(room: Room | null, members: Employee[]) {
 		}
 		store.set(sendingAtom, (prev) => ({ ...prev, [id]: true }));
 		try {
-			await companyApi.send(id, text.trim() ? text : ct("请查看这张图片。"), mentions, picture);
+			await companyApi.send(id, text.trim() ? text : ct("请查看这张图片。"), mentions, picture, [room.project_id, room.employee_ids]);
 			if (picture && store.get(pictureDraftsAtom)[id] === picture) update();
 			store.set(roomDraftsAtom, (old) => (old[id] === text ? { ...old, [id]: "" } : old));
 			return true;
@@ -131,7 +131,16 @@ export function useRoomImage(room: Room | null, members: Employee[]) {
 			</button>
 		</div>
 	);
-	return { picture, ready, sending, preview, attach, send };
+	function restorePicture(reader: string, data: string) {
+		if (!room || room.archived || store.get(sendingAtom)[id] || store.get(pictureDraftsAtom)[id] || store.get(roomDraftsAtom)[id])
+			return false;
+		if (data) {
+			if (reader !== "unassigned" && !members.some((e) => e.id === reader)) return false;
+			update({ reader: reader === "unassigned" ? "" : reader, data });
+		}
+		return true;
+	}
+	return { picture, ready, sending, preview, attach, send, restorePicture };
 }
 
 /** Fetch binary data only on demand, not when scrolling the message history. */

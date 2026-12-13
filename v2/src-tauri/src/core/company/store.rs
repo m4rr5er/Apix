@@ -117,6 +117,8 @@ CREATE INDEX IF NOT EXISTS idx_pending_employee ON memory_pending(employee_id, s
 
 CREATE INDEX IF NOT EXISTS idx_company_active ON turns(status,room_id,created_at);
 CREATE TABLE IF NOT EXISTS chat_retries(original_id TEXT PRIMARY KEY,retry_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS work_files(id TEXT PRIMARY KEY,room TEXT NOT NULL,base TEXT NOT NULL,file TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,kind TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_work_files_room ON work_files(room,base,created);
 CREATE TABLE IF NOT EXISTS work_trees(room_id TEXT PRIMARY KEY,project TEXT NOT NULL,base TEXT NOT NULL,state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
@@ -125,7 +127,15 @@ CREATE TABLE IF NOT EXISTS hr_receipts(operation_key TEXT PRIMARY KEY, fingerpri
 CREATE TABLE IF NOT EXISTS room_images(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,employee_id TEXT NOT NULL,png BLOB NOT NULL CHECK(length(png)<=3145728));
 CREATE TABLE IF NOT EXISTS work_inputs(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_revisions(plan_id TEXT NOT NULL, rev INTEGER NOT NULL, plan TEXT NOT NULL, changed_at INTEGER NOT NULL, PRIMARY KEY(plan_id,rev));
+CREATE TABLE IF NOT EXISTS work_amendments(turn_id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,reviewed_rev INTEGER,evidence TEXT,reviewed_at INTEGER);
+CREATE INDEX IF NOT EXISTS idx_amendment_plan ON work_amendments(plan_id,reviewed_rev);
 CREATE TABLE IF NOT EXISTS work_attempts(turn_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, rev INTEGER NOT NULL, replaced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_continuations(turn_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,owner_seq INTEGER NOT NULL,phase TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_reviews(turn_id TEXT PRIMARY KEY, candidate TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS work_routes(turn_id TEXT PRIMARY KEY, previous_id TEXT NOT NULL UNIQUE, model TEXT NOT NULL, depth INTEGER NOT NULL, grant_chain TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS work_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,turn_id TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,recorded INTEGER NOT NULL,UNIQUE(turn_id,kind,ref));
+CREATE TABLE IF NOT EXISTS work_snapshots(turn_id TEXT NOT NULL,seq INTEGER NOT NULL,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,room TEXT NOT NULL,employee TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(turn_id,seq));
+CREATE TABLE IF NOT EXISTS work_acceptances(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,reviewer TEXT NOT NULL,evidence TEXT NOT NULL,accepted INTEGER NOT NULL,PRIMARY KEY(plan_id,rev),FOREIGN KEY(plan_id,rev) REFERENCES work_revisions(plan_id,rev));
 CREATE TABLE IF NOT EXISTS work_notes(project TEXT NOT NULL, employee TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,employee,body));
 "#;
 

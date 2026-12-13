@@ -17,6 +17,7 @@ import { getDefaultStore } from "jotai";
 import { employeeSpawnPrompt, messageQueueFamily, openTabsAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
 import { bridge, onPiHostEvent } from "../bridge";
 import { composeQueueWire } from "./queueWire";
+import { releaseQueued } from "./queuePersistence";
 import { readModelPref, readThinkingPref } from "./modelPref";
 import {
 	initialQueueTurnState,
@@ -28,7 +29,7 @@ import {
 } from "./queuePumpRules";
 
 /// Page-side release: adds the optimistic echo and latches the turn.
-export type QueueSender = (item: QueuedMessage) => void;
+export type QueueSender = (item: QueuedMessage) => Promise<boolean>;
 
 const senders = new Map<string, QueueSender>();
 const tracks = new Map<string, QueueTurnState>();
@@ -114,15 +115,12 @@ export async function pump(sessionId: string): Promise<void> {
 		// would silently undo that edit
 		const pop = () => store.set(queueAtom, (prev) => prev.filter((item) => item.id !== head.id));
 		const sender = senders.get(sessionId);
-		let released = false;
-		if (sender) {
-			pop();
-			sender(head);
-			released = true;
-		} else if (await sendDirect(sessionId, head)) {
-			pop();
-			released = true;
-		}
+        const seq=trackOf(sessionId).seq;
+        const released=await releaseQueued(sessionId,head.id,async()=>{
+          if(store.get(queueAtom)[0]?.id!==head.id||trackOf(sessionId).seq!==seq)return false;
+          if(senders.get(sessionId)!==sender)return false;
+          return sender ? sender(head) : sendDirect(sessionId,head);
+        },pop);
 		if (released) {
 			// a release is an event: any probe armed for this boundary must not fire
 			// again and pop the NEXT item before the new turn announces itself
@@ -159,10 +157,9 @@ async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boole
 	const text = composeQueueWire(item.text, item.pastes ?? []);
 	const images = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
 	try {
-		await bridge.piPrompt(sessionId, text, images);
-		return true;
-	} catch (error) {
-		if (!String(error).includes("unknown session")) {
+        return (await bridge.piPrompt(sessionId, text, images))?.accepted===true;
+    } catch (error) {
+        if (String(error)!=="unknown session: "+sessionId) {
 			console.warn("[queue] background drain failed:", String(error));
 			return false;
 		}
@@ -176,10 +173,9 @@ async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boole
 		// the persona is spawn-time payload: dropping it here would silently turn
 		// a forged identity into a generic assistant for the rest of the session
 		await bridge.piSpawnSession(sessionId, meta.cwd, meta.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId)), readThinkingPref() || undefined);
-		await bridge.piPrompt(sessionId, text, images);
-		return true;
-	} catch (error) {
-		console.warn("[queue] background drain respawn failed:", String(error));
+        return (await bridge.piPrompt(sessionId, text, images))?.accepted===true;
+    } catch (error) {
+        console.warn("[queue] background drain respawn failed:", String(error));
 		return false;
 	}
 }
@@ -194,7 +190,8 @@ export function startQueuePump(): void {
 	onPiHostEvent((event) => {
 		const sessionId = event.sessionId;
 		const payload = event.payload;
-		if (!sessionId || !payload) return;
+		// Employee turns have a separate durable dispatcher and no ordinary outbox.
+        if (!sessionId || !payload || sessionId.startsWith("company-")) return;
 		const type = payload.type;
 		// every other event still counts as "the run is alive" (noise), which is
 		// what makes an in-flight probe void

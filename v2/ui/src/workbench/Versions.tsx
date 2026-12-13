@@ -4,6 +4,8 @@ import type { Room } from "../company";
 import { ct } from "../companyCopy";
 import { MIcon } from "../components/MIcon";
 import { Sheet } from "../pages/StaffControls";
+import { workApi } from "./api";
+import { FileVersions } from "./FileVersions";
 
 const labels = { staged: "已暂存", workingTree: "未暂存", untracked: "未跟踪", conflicted: "冲突" };
 type Snapshot = { branch: string; changes: GitStatusEntry[]; history: GitCommitEntry[]; logError: string };
@@ -73,6 +75,9 @@ export function Versions({ room }: { room: Room }) {
 						</button>
 					))}
 					{value.changes.length > 200 && <small>{ct("仅显示前 200 条变更")}</small>}
+					{value.branch === "apix/room/" + room.id && !room.archived && (
+						<FileVersions key={room.id} roomId={room.id} reload={() => reload((x) => x + 1)} />
+					)}
 					<h3 className="mb-2 mt-5">{ct("提交历史")}</h3>
 					{value.logError && <p className="break-words text-caption text-secondary">{value.logError}</p>}
 					{!value.logError && !value.history.length && <p className="text-secondary">{ct("没有提交记录")}</p>}
@@ -86,11 +91,48 @@ export function Versions({ room }: { room: Room }) {
 					))}
 				</>
 			)}
-			{cwd && file && <ReadDiff cwd={cwd} file={file} close={() => pick(null)} />}
+			{cwd && file && (
+				<ReadDiff
+					cwd={cwd}
+					file={file}
+					close={() => pick(null)}
+					roomId={!room.archived && value?.branch === "apix/room/" + room.id && file.group === "workingTree" ? room.id : undefined}
+					reload={() => reload((x) => x + 1)}
+				/>
+			)}
 		</>
 	);
 }
-function ReadDiff({ cwd, file, close }: { cwd: string; file: GitStatusEntry; close: () => void }) {
+function ReadDiff({
+	cwd,
+	file,
+	close,
+	roomId,
+	reload,
+}: {
+	cwd: string;
+	file: GitStatusEntry;
+	close: () => void;
+	roomId?: string;
+	reload: () => void;
+}) {
+	const [digest, bind] = useState("");
+	const [problem, fail] = useState("");
+	useEffect(() => {
+		let live = true;
+		if (roomId)
+			void workApi.inspectFile(roomId, file.path).then(
+				(v) => {
+					if (live) bind(v.digest);
+				},
+				(e) => {
+					if (live) fail(String(e));
+				},
+			);
+		return () => {
+			live = false;
+		};
+	}, [roomId, file.path]);
 	const [diff, set] = useState(ct("读取中…"));
 	useEffect(() => {
 		let live = true;
@@ -112,7 +154,29 @@ function ReadDiff({ cwd, file, close }: { cwd: string; file: GitStatusEntry; clo
 	}, [cwd, file]);
 	return (
 		<div className="staff">
-			<Sheet wide name={ct("版本对比")} close={close}>
+			<Sheet
+				wide
+				name={ct("版本对比")}
+				close={close}
+				yes={roomId ? ct("保存文件快照") : undefined}
+				off={!digest}
+				save={
+					roomId
+						? async () => {
+								await workApi.saveFile(roomId, file.path, digest);
+								reload();
+							}
+						: undefined
+				}
+			>
+				{roomId && (
+					<p className="my-2 text-caption text-secondary">{ct("快照将保存完整文件到本机，限未暂存的普通 UTF-8 文本，最大 512 KiB。")}</p>
+				)}
+				{problem && (
+					<p role="alert" className="text-danger">
+						{problem}
+					</p>
+				)}
 				<p className="break-all">{file.path}</p>
 				<pre className="whitespace-pre-wrap break-all text-caption">
 					{diff.split("\n").map((line, i) => (

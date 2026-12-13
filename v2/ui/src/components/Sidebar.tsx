@@ -39,6 +39,8 @@ import {
 } from "../atoms";
 import { bridge, type Project, type ScannedSession } from "../bridge";
 import { RoomPortrait } from "./RoomPortrait";
+import { forgetDraft } from './DraftRecovery';
+import { retireOutbox } from './queuePersistence';
 import { companyApi, relativeTime, type Employee, type Room } from "../company";
 import { MIcon } from "./MIcon";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
@@ -409,6 +411,8 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
     void (async () => {
       try {
         await bridge.sessionsDelete(session.path, session.id);
+        retireOutbox(session.id);
+        forgetDraft(session.id);
         closeTab(session.id);
         await loadSessions();
       } catch {

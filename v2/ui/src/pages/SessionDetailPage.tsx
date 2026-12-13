@@ -40,6 +40,8 @@ import apixWhitePng from "../assets/apix-white.png";
 import apixBluePng from "../assets/apix-blue.png";
 import type { RailTurn } from "../components/SessionRail";
 import { SessionDial } from "../components/SessionDial";
+import { DraftRecovery } from "../components/DraftRecovery";
+import { openOutbox, releaseQueued, canEditQueued } from '../components/queuePersistence';
 import { QueueStrip } from "../components/QueueStrip";
 import { moveQueueItem } from "../components/queueOrder";
 import { composerFor, makeComposerStash, type ComposerStash } from "../components/composerStash";
@@ -110,6 +112,7 @@ export function SessionDetailPage() {
   const [runtime, setRuntime] = useState<SessionModelState | null>(null);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const notify = useSetAtom(toastAtom);
+  const queueT = useT();
   const modelRevision = useRef(0);
   const [openMenu, setOpenMenu] = useState<"workspace" | "model" | "thinking" | "plus" | "mode" | "phrases" | "identity" | null>(null);
   // security mode — the gate resolves defaultLevelId from the shared policy
@@ -409,6 +412,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // mid-turn intent queue — see atoms.ts messageQueueFamily. keyed by session
   // so parallel sessions never cross-talk and tab switches lose nothing.
   const [queue, setQueue] = useAtom(messageQueueFamily(sessionId ?? "∅"));
+  const activeQueueId = useRef(sessionId);
+  useLayoutEffect(()=>{
+    activeQueueId.current=sessionId;
+    if(sessionId)void openOutbox(sessionId,queueT('队列未保存，请检查本地存储后重试。'));
+    return ()=>{activeQueueId.current=undefined};
+  },[sessionId,queueT]);
 
   // prompt-history recall (pi cli parity) — the history source is the session's
   // own user entries: what you said HERE is what you want to re-say here, the
@@ -454,17 +463,19 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const pastesRef = useRef(pasteChips);
   pastesRef.current = pasteChips;
   // Keep the presence marker across navigation. Only a cleared composer removes it.
+  const [composerOwner, setComposerOwner]=useState<string>();
   const hasUnsent = !!(draft.trim() || images.length || pasteChips.length);
   useLayoutEffect(()=>{
-    if(!sessionId)return;
+    if(!sessionId || composerOwner!==sessionId)return;
     markDraft(prev=>{
       if(!!prev[sessionId]===hasUnsent)return prev;
       const next={...prev};if(hasUnsent)next[sessionId]=true;else delete next[sessionId];return next;
     });
-  },[sessionId,hasUnsent,markDraft]);
+  },[sessionId,hasUnsent,markDraft,composerOwner]);
   useEffect(() => {
     if (!sessionId) return;
     const restored = composerFor(sessionDrafts.get(sessionId));
+    setComposerOwner(sessionId);
     setDraft(restored.text);
     setImages(restored.images);
     setPasteChips(restored.pastes);
@@ -1315,7 +1326,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // unknown-session is therefore a RETRYABLE condition, not a failure:
         // re-spawn from the session file (memory survives in the jsonl) and send
         // once more. anything else is a real error and surfaces honestly.
-        if (!String(e).includes("unknown session")) throw e;
+        if (String(e)!=="unknown session: "+session.id) throw e;
         if (liveRun.current !== run) return;
         await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
         if (liveRun.current !== run) return;
@@ -1326,11 +1337,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         clearRun();
         abortPendingRef.current = false;
       }
+      return ack?.accepted === true;
     } catch (e) {
-      if (liveRun.current !== run) return;
+      if (liveRun.current !== run) return false;
       clearRun();
       abortPendingRef.current = false;
       setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `发送失败：${String(e)}` }]);
+      return false;
     }
   };
 
@@ -1446,15 +1459,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // else is sent by the pump directly. aborts and model errors still do not
   // drain — after either, the queued words no longer mean what they meant.
   // the ref indirection follows this file's event-closure discipline.
-  const queueSenderRef = useRef<(item: QueuedMessage) => void>(() => {});
+  const queueSenderRef = useRef<(item: QueuedMessage) => Promise<boolean>>(async() => false);
   queueSenderRef.current = (item) => {
     const pastes = (item.pastes ?? []) as PasteChipData[];
     const wire = composeWire(item.text, pastes);
-    void dispatchNow(wire, item.images, item.text, buildAttachments(item.images, pastes));
+    return dispatchNow(wire, item.images, item.text, buildAttachments(item.images, pastes));
   };
   useEffect(() => {
     if (!sessionId) return;
-    return registerQueueSender(sessionId, (item) => queueSenderRef.current(item));
+    return registerQueueSender(sessionId, (item) => activeQueueId.current===sessionId ? queueSenderRef.current(item) : Promise.resolve(false));
   }, [sessionId]);
 
   // direct insert — pi steer(): delivered after the current tool execution,
@@ -1463,30 +1476,38 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // the echo is optimistic and safe: live message events for user roles are
   // filtered out upstream, so pi's own delivery never double-renders.
   const queueInsert = async (item: QueuedMessage) => {
-    if (!session) return;
-    setQueue((prev) => prev.filter((q) => q.id !== item.id));
-    const pastes = (item.pastes ?? []) as PasteChipData[];
-    const wire = composeWire(item.text, pastes);
-    // a steered message is a new prompt in the turn's story — the settled run
-    // above it must not absorb whatever the steer produces
-    settledRunRef.current = null;
-    setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: item.text, ts: new Date().toISOString(), attachments: buildAttachments(item.images, pastes) }]);
-    try {
-      const imgs = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
-      await bridge.piSteer(session.id, wire, imgs);
-    } catch (e) {
-      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `插入失败：${String(e)}` }]);
-    }
+    if (!session || item.held || item.sending) return;
+    await releaseQueued(session.id,item.id,async()=>{
+      if(activeQueueId.current!==session.id)return false;
+      const pastes = item.pastes ?? [];
+      const wire = composeWire(item.text, pastes);
+      settledRunRef.current = null;
+      setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: item.text, ts: new Date().toISOString(), attachments: buildAttachments(item.images, pastes) }]);
+      try {
+        const imgs = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
+        await bridge.piSteer(session.id, wire, imgs);
+        return true;
+      } catch (e) {
+        if(activeQueueId.current===session.id) setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `插入失败：${String(e)}` }]);
+        return false;
+      }
+    },()=>setQueue((prev) => prev.filter((q) => q.id !== item.id)));
   };
 
-  // edit = refund the draft: content returns to the composer (text + images),
-  // the queue forgets it. no inline editor — the composer IS the editor.
-  const queueEdit = (item: QueuedMessage) => {
-    setQueue((prev) => prev.filter((q) => q.id !== item.id));
-    setDraft(item.text);
-    setImages(item.images);
-    if (item.pastes) setPasteChips(item.pastes as PasteChipData[]);
-    composerRef.current?.focus();
+  // Recreate expired paste files only on review. Never trust restored paths.
+  const queueEdit = async (item: QueuedMessage) => {
+    if(item.sending||!sessionId)return;
+    const empty=()=>!draftRef.current&&!imagesRef.current.length&&!pastesRef.current.length;
+    if(!empty()){notify(queueT('请先处理当前草稿。'));return}
+    try {
+      const pastes = await Promise.all((item.pastes??[]).map(async p=>p.path?p:{...p,...await bridge.pasteFileWrite(p.content)}));
+      if(activeQueueId.current!==sessionId||!empty()||!canEditQueued(sessionId,item.id))return;
+      setQueue((prev) => prev.filter((q) => q.id !== item.id));
+      setDraft(item.text);
+      setImages(item.images);
+      setPasteChips(pastes);
+      composerRef.current?.focus();
+    } catch {notify(queueT('无法恢复队列附件，请重新选择。'))}
   };
 
   const queueRemove = (item: QueuedMessage) => {
@@ -2326,7 +2347,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               {sendStatus.phase === "retrying" &&
                 "正在重试 " + (sendStatus.attempt ?? 1) + "/" + (sendStatus.maxAttempts ?? 3) + " · 已等待 " + elapsedSec + "s"}
               {ok && "已恢复——消息确认送达"}
-              {failed && "发送失败：pi 宿主无响应（重试 3 次均失败，本轮已终止）"}
+              {failed && queueT("没有收到发送回执。请先核对会话，避免重复发送。")}
             </span>
             {failed && (
               <span style={{ flex: "0 0 auto", display: "flex", gap: 6 }}>
@@ -2471,6 +2492,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           {/* the poker hand rides the card's own top-left — tight against the
               input in every mode. the picker strip can't hit-block it anymore:
               that container is hit-transparent now, only its real controls click */}
+          {sessionId && sessionPath && !isDraft && composerOwner===sessionId && <DraftRecovery address={{scope:"chat",session:sessionId,binding:JSON.stringify([sessionCwd,sessionPath,sessionEmployeeBindings.get(sessionId)?.employeeId??null])}} text={draft} images={images} pastes={pasteChips} apply={item=>{
+             if(activeQueueId.current!==sessionId || draftRef.current || imagesRef.current.length || pastesRef.current.length)return false;
+             setDraft(item.text);setImages(item.images);setPasteChips(item.pastes??[]);return true;
+          }}/>}
           <QueueStrip items={queue} working={working} onInsert={(item) => void queueInsert(item)} onEdit={queueEdit} onRemove={queueRemove} onReorder={queueReorder} />
           <ComposerImageDeck images={images} onRemove={(id) => setImages((prev) => prev.filter((img) => img.id !== id))} />
           <PasteChips

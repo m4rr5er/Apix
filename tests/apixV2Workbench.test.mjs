@@ -23,6 +23,17 @@ test("one employee reply is not a verified delivery", () => {
 	assert.notEqual(progress(p).label, progress({ ...p, state: "accepted" }).label);
 	assert.equal(progress({ ...p, state: "cancelled" }).review, false);
 });
+test("independent review covers every author and rejects missing or negative verdicts", () => {
+	const spec = { ...plan, independent_review: true };
+	assert.ok(readyToStart(spec, ["a", "b"]));
+	assert.ok(!readyToStart({ ...spec, nodes: [node("a"), node("a", [0])] }, ["a", "b"]));
+	assert.ok(!readyToStart({ ...spec, nodes: [node("a"), node("b")] }, ["a", "b"]));
+	const reply = { status: "done", output: "reviewed" };
+	const board = { plan: spec, state: "active", turns: [reply, reply] };
+	assert.equal(progress(board).review, false);
+	assert.equal(progress({ ...board, review_passed: false }).review, false);
+	assert.equal(progress({ ...board, review_passed: true }).review, true);
+});
 test("reject non members and forward edges", () => {
 	assert.ok(readyToStart(plan, ["a", "b"]));
 	assert.ok(!readyToStart(plan, ["a"]));

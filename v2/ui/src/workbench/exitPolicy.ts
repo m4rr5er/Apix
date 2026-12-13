@@ -3,6 +3,24 @@ export function draftRisks(rooms: Record<string, string>, pictures: string[], or
 	const roomIds = new Set([...pictures, ...Object.keys(rooms).filter((id) => rooms[id].trim())]);
 	return [...Array.from(roomIds, (id) => "room:" + id), ...ordinary.map((id) => "chat:" + id)].sort();
 }
+interface LocalRiskSet {
+	version: number;
+	drafts: string[];
+	requests: string[];
+	active: string[];
+	pending: number;
+}
+/** Finished work and lazily allocated empty queues are not new risks. A new
+ * approval or new runtime still needs consent even if counts stayed the same. */
+export function coversLocal(approved: LocalRiskSet, now: LocalRiskSet) {
+	return (
+		now.version === approved.version &&
+		now.pending <= approved.pending &&
+		now.drafts.every((id) => approved.drafts.includes(id)) &&
+		now.requests.every((id) => approved.requests.includes(id)) &&
+		now.active.every((id) => approved.active.includes(id))
+	);
+}
 /** An unresponsive host cannot be treated as an idle host. */
 export interface ExitRisk {
 	normal: number;
