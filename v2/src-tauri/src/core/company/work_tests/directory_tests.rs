@@ -65,6 +65,113 @@ async fn overlapping_rooms_wait_until_teardown_even_after_stop() {
         .expect("release wakes eligible work");
     }
 }
+/// Capture the file database after a tool starts and reopen without teardown.
+#[tokio::test(flavor = "current_thread")]
+async fn lost_tool_receipt_blocks_overlapping_room_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("company.db");
+    let root = dir.path().join("shared");
+    let child = root.join("src");
+    std::fs::create_dir_all(&child).unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let a = create(&svc, &root);
+    let b = create(&svc, &child);
+    let first = start(&svc, &a, "first", "chen");
+    {
+        let store = svc.lock();
+        store.record_tool(&first, "incomplete", false, false).unwrap();
+        store.conn.execute("VACUUM INTO ?1", [db.to_str().unwrap()]).unwrap();
+    }
+    let reopened = CompanyStore::open(&db).unwrap();
+    reopened.quarantine_interrupted().unwrap();
+    reopened.quarantine_interrupted().unwrap();
+    let new = CompanyService::new(reopened, dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let second = start(&new, &b, "second", "xu");
+    assert_eq!(
+        second.status,
+        TurnStatus::Queued,
+        "reopening must preserve an unresolved directory claim"
+    );
+    assert_eq!(new.get_room(&a.id).unwrap().cwd, a.cwd);
+    let status = new.directory_status(&a.id).unwrap();
+    assert_eq!(status["holds"][0]["missing"], 1);
+    assert_eq!(new.directory_status(&b.id).unwrap(), json!({"blocked":true,"holds":[]}));
+    assert!(new.review_directory(&b.id, &first.id, "wrong room").is_err());
+    assert!(new.review_directory(&a.id, &first.id, "  ").is_err());
+    assert!(new
+        .update_room(
+            &a.id,
+            RoomPatch {
+                cwd: Some(child.to_string_lossy().to_string()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    assert_eq!(new.list_turns(&b.id).unwrap()[0].status, TurnStatus::Queued);
+    new.review_directory(&a.id, &first.id, "Verified local tool stopped").unwrap();
+    assert!(new.review_directory(&a.id, &first.id, "duplicate").is_err());
+    assert_eq!(new.directory_status(&b.id).unwrap()["blocked"], false);
+    assert_eq!(new.list_turns(&b.id).unwrap()[0].status, TurnStatus::Running);
+    assert_eq!(new.list_turns(&a.id).unwrap()[0].status, TurnStatus::Blocked);
+    assert_eq!(new.work_plans(&a.id).unwrap()[0].state, "paused");
+    assert_eq!(new.attempt_evidence(&a.id, &first.id).unwrap()["completed"], 0);
+}
+#[tokio::test(flavor = "current_thread")]
+async fn session_creation_failure_before_prompt_does_not_hold_a_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let room = create(&svc, dir.path());
+    let mut t = start(&svc, &room, "startup", "chen");
+    t.session_id = Some(format!("company-{}-chen:work:{}", room.id, t.id));
+    t.status = TurnStatus::Failed;
+    t.error = Some("spawn failed".into());
+    let s = svc.lock();
+    s.update_turn(&t).unwrap();
+    s.quarantine_interrupted().unwrap();
+    drop(s);
+    assert_eq!(svc.directory_status(&room.id).unwrap()["blocked"], false);
+}
+#[tokio::test(flavor = "current_thread")]
+async fn dispatch_without_settlement_requires_review_before_the_first_tool_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let a = create(&svc, dir.path());
+    let t = start(&svc, &a, "sent", "chen");
+    let s = svc.lock();
+    // Persisted execution session, but the host never returned a tool event or settlement.
+    let mut sent = t.clone();
+    sent.session_id = Some(format!("company-{}-chen:work:{}", a.id, t.id));
+    s.update_turn(&sent).unwrap();
+    assert!(s.record_settlement(&sent).is_err(), "settlement without a dispatch");
+    s.prepare_dispatch(&sent, true).unwrap();
+    assert!(s.prepare_dispatch(&sent, true).is_err());
+    s.quarantine_interrupted().unwrap();
+    assert!(s.record_settlement(&sent).is_err(), "late settlement after a hold");
+    drop(s);
+    let status = svc.directory_status(&a.id).unwrap();
+    assert_eq!(status["blocked"], true, "unknown dispatch was treated as idle");
+    assert_eq!(status["holds"][0]["missing"], 0);
+    assert_eq!(status["holds"][0]["unknown"], true);
+}
+#[tokio::test(flavor = "current_thread")]
+async fn paired_receipts_do_not_leave_a_permanent_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let a = create(&svc, dir.path());
+    let mut t = start(&svc, &a, "complete", "chen");
+    let s = svc.lock();
+    t.session_id = Some("settled-run".into());
+    s.update_turn(&t).unwrap();
+    s.prepare_dispatch(&t, true).unwrap();
+    for (call, failed) in [("one", false), ("two", true)] {
+        s.record_tool(&t, call, false, false).unwrap();
+        s.record_tool(&t, call, true, failed).unwrap();
+    }
+    s.record_settlement(&t).unwrap();
+    s.quarantine_interrupted().unwrap();
+    drop(s);
+    assert_eq!(svc.directory_status(&a.id).unwrap(), json!({"blocked":false,"holds":[]}));
+}
 #[tokio::test(flavor = "current_thread")]
 async fn adjacent_directories_do_not_interfere() {
     let dir = tempfile::tempdir().unwrap();

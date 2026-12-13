@@ -4,7 +4,7 @@
 use super::*;
 use std::path::Path;
 
-fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() || !path.is_dir() {
         return Err("Working directory unavailable".into());
     }
@@ -32,14 +32,17 @@ pub(super) fn resolve_directory(root: &Path, room: &Room) -> Result<PathBuf, Str
     Ok(resolved)
 }
 
-fn overlap(a: &Path, b: &Path) -> bool {
+pub(super) fn overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
 impl CompanyService {
     /// The caller holds the store lock through final file replacement.
-    pub(in crate::core::company) fn directory_busy(&self, root: &Path) -> Result<bool, String> {
+    pub(in crate::core::company) fn directory_busy(&self, store: &CompanyStore, root: &Path) -> Result<bool, String> {
         let root = canonical_directory(root)?;
+        if store.directory_held(&root)? {
+            return Ok(true);
+        }
         Ok(self
             .running
             .lock()
@@ -104,7 +107,8 @@ impl CompanyService {
                     row.get::<_, bool>(0)
                 })
                 .map_err(|e| e.to_string())?;
-        if (local > 0 && exclusive)
+        if store.directory_held(&directory)?
+            || (local > 0 && exclusive)
             || pool
                 .values()
                 .any(|t| t.room_id != room_id && overlap(&directory, &t.directory))
@@ -144,7 +148,12 @@ impl CompanyService {
             }
             t.status = TurnStatus::Running;
             t.started_at = Some(now_ms());
+            // A crash between claiming the turn and receiving a completion must
+            // leave the original canonical path available for reconciliation.
+            let tx = store.conn.unchecked_transaction().map_err(|e| e.to_string())?;
             store.update_turn(&t)?;
+            store.reserve_directory(&t, &directory)?;
+            tx.commit().map_err(|e| e.to_string())?;
             pool.insert(
                 t.id.clone(),
                 RunningTurn {

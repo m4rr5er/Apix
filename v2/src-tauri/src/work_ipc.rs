@@ -74,6 +74,24 @@ pub async fn company_plan_preview(
     let host = state.pihost.as_ref().ok_or("pi unavailable")?;
     state.company.suggest_plan(host, &room_id, plan, &planner).await
 }
+/// Resolve the directory from the room. A client cannot supply a path to unlock.
+#[tauri::command]
+pub async fn company_directory_status(state: State<'_, Arc<AppState>>, room_id: String) -> Result<serde_json::Value, String> {
+    uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
+    state.company.directory_status(&room_id)
+}
+#[tauri::command]
+pub async fn company_directory_review(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    turn_id: String,
+    evidence: String,
+) -> Result<(), String> {
+    uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
+    uuid::Uuid::parse_str(&turn_id).map_err(|_| "Invalid attempt")?;
+    let _guard = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    state.company.review_directory(&room_id, &turn_id, &evidence)
+}
 #[tauri::command]
 pub async fn company_attempt_evidence(
     state: State<'_, Arc<AppState>>,

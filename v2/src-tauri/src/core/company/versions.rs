@@ -325,7 +325,7 @@ impl CompanyService {
                 if live.archived
                     || live.cwd != room.cwd
                     || live.employee_ids != room.employee_ids
-                    || self.directory_busy(root)?
+                    || self.directory_busy(&store,root)?
                     || !store.active_turns(room_id)?.is_empty()
                     || store
                         .conn

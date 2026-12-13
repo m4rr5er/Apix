@@ -357,6 +357,8 @@ pub fn run() {
             work_ipc::company_project_baseline,
             work_ipc::company_picture,
             work_ipc::company_plan_preview,
+            work_ipc::company_directory_status,
+            work_ipc::company_directory_review,
             work_ipc::company_attempt_evidence,
             work_ipc::company_plans,
             work_ipc::company_plan_start,

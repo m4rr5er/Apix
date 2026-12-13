@@ -133,6 +133,13 @@ CREATE TABLE IF NOT EXISTS work_attempts(turn_id TEXT PRIMARY KEY, plan_id TEXT 
 CREATE TABLE IF NOT EXISTS work_continuations(turn_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,owner_seq INTEGER NOT NULL,phase TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_reviews(turn_id TEXT PRIMARY KEY, candidate TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_routes(turn_id TEXT PRIMARY KEY, previous_id TEXT NOT NULL UNIQUE, model TEXT NOT NULL, depth INTEGER NOT NULL, grant_chain TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS work_dispatches(turn_id TEXT PRIMARY KEY,recorded INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_settlements(turn_id TEXT PRIMARY KEY,recorded INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_directories(
+ turn_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,directory TEXT NOT NULL,
+ phase TEXT NOT NULL CHECK(phase IN ('live','held','reviewed')),updated INTEGER NOT NULL,evidence TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_directory_phase ON work_directories(phase,room_id);
 CREATE TABLE IF NOT EXISTS work_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,turn_id TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,recorded INTEGER NOT NULL,UNIQUE(turn_id,kind,ref));
 CREATE TABLE IF NOT EXISTS work_snapshots(turn_id TEXT NOT NULL,seq INTEGER NOT NULL,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,room TEXT NOT NULL,employee TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(turn_id,seq));
 CREATE TABLE IF NOT EXISTS work_acceptances(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,reviewer TEXT NOT NULL,evidence TEXT NOT NULL,accepted INTEGER NOT NULL,PRIMARY KEY(plan_id,rev),FOREIGN KEY(plan_id,rev) REFERENCES work_revisions(plan_id,rev));

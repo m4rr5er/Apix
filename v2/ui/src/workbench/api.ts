@@ -28,7 +28,12 @@ export type RestorePreview = {
 	digest: string;
 	changes: { start: number; end: number; from: number; to: number }[];
 };
+export type DirectoryHold = { turnId: string; employeeId: string; missing: number; unknown: boolean; updated: number };
+export type DirectoryStatus = { blocked: boolean; holds: DirectoryHold[] };
 export const workApi = {
+	directoryStatus: (roomId: string) => invoke<DirectoryStatus>("company_directory_status", { roomId }),
+	reviewDirectory: (roomId: string, turnId: string, evidence: string) =>
+		invoke<void>("company_directory_review", { roomId, turnId, evidence }),
 	versions: (roomId: string) => invoke<FileVersion[]>("company_file_version", { roomId, request: { action: "list" } }),
 	inspectFile: (roomId: string, file: string) =>
 		invoke<{ digest: string }>("company_file_version", { roomId, request: { action: "inspect", file } }),

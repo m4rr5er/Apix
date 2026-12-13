@@ -56,6 +56,7 @@ pub struct SendOutcome {
 }
 
 mod dispatch;
+mod recovery;
 
 struct RunningTurn {
     directory: PathBuf,
@@ -370,7 +371,7 @@ impl CompanyService {
             room.parallel_limit = super::scheduler::clamp_parallel(v);
         }
         if let Some(c) = patch.cwd {
-            if self.room_busy(room_id)? || !store.active_turns(room_id)?.is_empty() {
+            if self.room_busy(room_id)? || store.has_unresolved_directory(room_id)? || !store.active_turns(room_id)?.is_empty() {
                 return Err("Wait for queued and active work before moving this room".into());
             }
             if store.conn.query_row("SELECT EXISTS(SELECT 1 FROM work_trees WHERE room_id=?1)",[room_id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{return Err("Managed worktree cannot be redirected".into())}
@@ -676,6 +677,8 @@ impl CompanyService {
                 }
                 let pending={
                     let store=me.lock();
+                    // Failure to persist release keeps the claim in place.
+                    if store.retire_directory(&id).is_err() {return;}
                     me.running.lock().unwrap_or_else(|e|e.into_inner()).remove(&id);
                     if store.running_turns().is_ok_and(|v| !v.iter().any(|t|t.status==TurnStatus::Running && t.employee_id==employee)) {let _=store.set_employee_status(&employee,&EmployeeStatus::Idle,"");}
                     store.pending_rooms().unwrap_or_default()
@@ -863,19 +866,12 @@ impl CompanyService {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err("Room changed before dispatch".into()),0,vec![]).await;
             return;
         }
-        if managed {
-            let saved = self.lock().checkpoint(&turn,"dispatch","");
-            if let Err(e)=saved {
-                self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
-                return;
-            }
-        }
         let mut rx = host.subscribe();
         let turn_prompt = format!("{}
 
 【本轮】
 {}", ctx, trigger.body);
-        let sent=if let Some(reader)=trigger.image_reader.as_deref(){
+        let image=if let Some(reader)=trigger.image_reader.as_deref(){
             let source={
                 let store=self.lock();
                 store.get_room(&room.id).and_then(|current| {
@@ -885,9 +881,20 @@ impl CompanyService {
                 })
             };
             match source {
-                Ok(Some(data)) if reader==employee.id=>host.prompt_with_images(&session_id,&turn_prompt,vec![json!({"type":"image","data":data,"mimeType":"image/png"})]).await,
-                _=>Err("Image unavailable for this recipient".into()),
+                Ok(Some(data)) if reader==employee.id=>Some(data),
+                _=>{
+                    self.finish_turn(&mut turn,&employee.id,&employee.name,Err("Image unavailable for this recipient".into()),0,vec![]).await;
+                    return;
+                }
             }
+        }else{None};
+        let prepared=self.lock().prepare_dispatch(&turn,managed);
+        if let Err(e)=prepared {
+            self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
+            return;
+        }
+        let sent=if let Some(data)=image {
+            host.prompt_with_images(&session_id,&turn_prompt,vec![json!({"type":"image","data":data,"mimeType":"image/png"})]).await
         }else{host.prompt(&session_id, &turn_prompt).await};
         if let Err(e) = sent {
             if e.contains("no such session") || e.contains("unknown session:") {if let Ok(mut sessions)=self.sessions.lock(){sessions.remove(&session_id);}}
@@ -937,7 +944,7 @@ impl CompanyService {
                 continue;
             }
             let ty = payload.get("type").and_then(|t| t.as_str()).unwrap_or("");
-            if managed {
+            if managed || matches!(ty,"tool_execution_start"|"tool_execution_end") {
                 if matches!(ty, "message_update" | "message_end") && payload["message"]["role"]=="assistant" {
                     saw_content |= payload["message"]["content"].as_array().is_some_and(|v| !v.is_empty());
                 }
@@ -1052,9 +1059,15 @@ impl CompanyService {
                             Err(_)=>failure=Some("Handoff timed out; check the previous attempt".into()),
                         }
                     }
+                    if payload["aborted"].is_boolean() && !sdk_owns_retry && payload.get("workRequest").is_none() {
+                        if let Err(e)=self.lock().record_settlement(&turn){failure=Some(e);settled=false;}
+                    }
                     break;
                 }
-                "agent_end" if payload.get("willRetry").is_none() => break, // legacy SDK, no fallback
+                "agent_end" if payload.get("willRetry").is_none() => {
+                    failure=Some("Missing final settlement; review the previous attempt".into());
+                    break;
+                }
                 "agent_end" => { sdk_owns_retry=payload["willRetry"]==true; if sdk_owns_retry{text.clear();} }
                 "auto_retry_start" => {sdk_owns_retry=true;}
                 "auto_retry_end" if payload["success"]==false => {sdk_owns_retry=false;failure.get_or_insert_with(||"Model retry failed".into());}

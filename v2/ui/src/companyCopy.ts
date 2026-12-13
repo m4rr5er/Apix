@@ -7,6 +7,14 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+	"执行结果未知": "Execution outcome unknown",
+ "工作目录待核对":"Workspace review required",
+ "工作目录正在等待其他会话核对。":"Another conversation needs to verify this workspace.",
+ "请在原会话核对文件和外部操作，确认任务已停止。解除占用后，等待中的任务可以开始，暂停的任务仍需单独恢复。":"Check files and external actions in the original conversation and verify that the operation has stopped. Releasing the workspace allows waiting tasks to run. Paused tasks still need to be resumed separately.",
+ "核对工作目录":"Review workspace",
+ "核对结果":"Review findings",
+ "确认解除占用":"Release workspace",
+ "无法获取工作目录状态":"Could not check workspace status",
 	"修订并暂停": "Revise and pause",
 	"将暂停派工并请求停止受影响的步骤。已发出的操作可能仍会完成，恢复前请核对。": "Dispatch will pause. Apix will ask affected steps to stop. Check for outstanding actions before resuming.",
 	"核对旧操作": "Review previous actions",

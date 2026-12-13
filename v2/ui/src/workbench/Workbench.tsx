@@ -12,6 +12,7 @@ import { workApi } from "./api";
 import { type BoardPlan, type Panel, contextPercent, progress, turnName } from "./policy";
 import { Tasks, type NewPlan } from "./Tasks";
 import { Versions } from "./Versions";
+import { DirectoryReview } from "./DirectoryReview";
 import "./utilities.css";
 
 const tabs = [
@@ -364,6 +365,7 @@ export function Workbench({
 						{error}
 					</p>
 				)}
+				<DirectoryReview key={room.id} room={room} members={members} turns={turns} revision={revision} />
 				{panel === "files" ? (
 					files
 				) : panel === "versions" ? (

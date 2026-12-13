@@ -6,6 +6,7 @@ impl CompanyStore {
     /// plan as paused; quarantine running work and unstructured chat until reviewed.
     pub fn quarantine_interrupted(&self) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.recover_directories()?;
         tx.execute("UPDATE work_plans SET state='paused' WHERE state='active' AND id IN (SELECT chain_id FROM turns WHERE status IN ('running','queued'))",[]).map_err(db)?;
         tx.execute("UPDATE employees SET status='paused' WHERE status='working' AND id IN (SELECT employee_id FROM turns WHERE status='running')",[]).map_err(db)?;
         tx.execute("UPDATE turns SET status='blocked',error='Interrupted; check previous actions before resubmitting', ended_at=?1 WHERE status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_nodes WHERE turn_id=turns.id))",[now_ms()]).map_err(db)?;
