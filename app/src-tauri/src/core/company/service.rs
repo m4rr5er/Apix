@@ -41,6 +41,7 @@ pub struct CreateRoomInput {
 #[serde(rename_all = "camelCase")]
 pub struct RoomPatch {
     pub title: Option<String>,
+    pub expected_title: Option<String>,
     pub employee_ids: Option<Vec<String>>,
     pub duty_employee_id: Option<String>,
     pub reply_mode: Option<ReplyMode>,
@@ -67,6 +68,7 @@ struct RunningTurn {
 
 pub struct CompanyService {
     store: Mutex<CompanyStore>,
+    pub(super) group_folder: Mutex<Option<super::group_folder::Grant>>,
     memory: MemoryStore,
     host: Option<Arc<PiHostManager>>,
     app: Option<AppHandle>,
@@ -161,6 +163,7 @@ impl CompanyService {
         Arc::new(Self {
             workspace_root,
             store: Mutex::new(store),
+            group_folder: Mutex::new(None),
             memory: MemoryStore::new(memory_root),
             host,
             app,
@@ -346,7 +349,10 @@ impl CompanyService {
         let store = self.lock();
         let mut room = store.get_room(room_id)?.ok_or("Missing room")?;
         if let Some(t) = patch.title {
-            room.title = t;
+            if patch.expected_title.as_ref().is_some_and(|previous| previous != &room.title) {
+                return Err("群聊名称已改变，请重新打开后编辑".into());
+            }
+            room.title = super::group_folder::title(&t)?;
         }
         if let Some(ids) = patch.employee_ids {
             if !ids.is_empty() {

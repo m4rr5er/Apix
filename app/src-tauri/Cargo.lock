@@ -71,6 +71,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

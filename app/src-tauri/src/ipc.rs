@@ -771,9 +771,11 @@ pub async fn company_list_rooms(state: State<'_, Arc<AppState>>, include_archive
 #[tauri::command]
 pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) -> Result<Value, String> {
     let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    let folder=input.get("folder").filter(|v|!v.is_null()).map(|v|serde_json::from_value::<crate::core::company::group_folder::Selection>(v.clone())).transpose().map_err(|_|"Invalid folder selection")?;
     let reviewed=input.get("worktreeHead").filter(|v|!v.is_null()).map(|v|v.as_str().map(str::to_owned).ok_or("Invalid baseline")).transpose()?;
     let parsed: crate::core::company::service::CreateRoomInput =
         serde_json::from_value(input).map_err(|e| format!("room 参数非法：{e}"))?;
+    crate::core::company::group_folder::validate(&parsed,folder.is_some(),reviewed.is_some())?;
     if let Some(id)=parsed.project_id.as_deref(){
         if id==crate::core::projects::CHAT_PROJECT_ID || parsed.employee_ids.iter().any(|e|e==crate::core::company::types::HR_EMPLOYEE_ID) || !state.projects.lock().await.get(id).is_some_and(|p|!p.archived){return Err("Project unavailable".into())}
     }
@@ -781,6 +783,8 @@ pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) 
         let id=parsed.project_id.as_deref().ok_or("Project required")?;
         let project=state.projects.lock().await.get(id).filter(|p|!p.archived).ok_or("Project unavailable")?.path.clone();
         state.company.create_project_room(parsed,std::path::Path::new(&project),&head).await?
+    } else if let Some(selection)=folder {
+        state.company.create_folder_room(parsed,selection).await?
     } else {state.company.create_room(parsed)?};
     serde_json::to_value(room).map_err(|e|e.to_string())
 }

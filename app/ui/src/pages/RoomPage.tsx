@@ -20,6 +20,7 @@ import { MIcon } from "../components/MIcon";
 import { bridge } from "../bridge";
 import { ct } from "../companyCopy";
 import { Avatar } from "../components/RoomPortrait";
+import {RenameGroup} from './RenameGroup';
 import { RoomCoverSheet } from "./RoomCoverSheet";
 import {
 	draftAudiencesAtom,
@@ -69,7 +70,8 @@ function RoomView() {
 		[searching, showSearch] = useState(false);
 	const visible = useMemo(() => filterChat(messages, sender, query, turns), [messages, sender, query, turns]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [editingCover, setEditingCover] = useState(false);
+	const [renaming,rename]=useState<string|null>(null);
+ const [editingCover, setEditingCover] = useState(false);
 	const request = useRef(0);
 	// 房间内审批：公司员工的会话 id 是 `company-<roomId>-<employeeId>`，
 	// 据此把全局审批队列里属于本房间的挑出来，做成房内卡片（全局浮层仍然兜底）。
@@ -381,10 +383,12 @@ function RoomView() {
 						sender={sender}
 						filter={filter}
 					/>
-					{editingCover && room.kind === "group" && <RoomCoverSheet room={room} members={members} close={() => setEditingCover(false)} />}
+					{group&&renaming===room.id&&<RenameGroup key={room.id} room={room} close={()=>rename(null)}/>}
+     {editingCover && room.kind === "group" && <RoomCoverSheet room={room} members={members} close={() => setEditingCover(false)} />}
 					{settingsOpen && (
 						<div className="co-room-settings">
 							<div className="co-pop-head">{ct("房间设置")}</div>
+       {group&&<button className="co-btn is-ghost" onClick={()=>{setSettingsOpen(false);rename(room.id)}}><MIcon name="edit"/>{ct('修改群聊名称')}</button>}
 							{room.kind === "group" && (
 								<button
 									className="co-btn is-ghost"

@@ -54,7 +54,7 @@ export function WorkspaceChoice({
 						{value.root} · {value.head.slice(0, 10)}
 					</p>
 					{value.dirty ? (
-						<p className="red">{ct("原目录有未提交内容，暂不创建工作树。仍可只关联项目记忆。")}</p>
+						<p className="red">{ct("原目录有未提交内容，暂不创建工作树。请选择干净的项目或指定文件夹。")}</p>
 					) : (
 						<>
 							<p>{ct("创建时会从此版本新建 apix/room 分支和独立工作树，不会合并、推送或部署。群成员共享工作树，它不是沙箱。")}</p>

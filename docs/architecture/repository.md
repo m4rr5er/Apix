@@ -12,6 +12,10 @@
 | Local checks and packaging | `scripts` | Run from checkout-relative paths; never install on build |
 | Product walkthroughs | `docs/demos` and `docs/images` | The two READMEs share branding and use separate English and Chinese walkthroughs (`docs/demos/zh-CN/`) |
 
+## Group workspaces
+
+GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
+
 ## Settings center
 
 The sidebar opens `app/ui/src/components/SettingsModal.tsx`. Its three groups, searchable pages and typed drafts live in `components/settings/`. Settings are edited per page. The native store confirms an atomic replacement before the renderer publishes it; notebook directory grants and migration state remain native-owned. The notebook picker, chat draft policy, provider writes and archive commands retain their own confirmation and persistence boundaries. General preferences, hidden model IDs and runtime check preferences are backward-compatible additions. Unapplied settings and in-flight saves participate in the global exit check.

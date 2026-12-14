@@ -80,7 +80,7 @@ export function Sheet({
 					<h2>{name}</h2>
 					<B t={ct("关闭")} i="close" disabled={busy} onClick={close} />
 				</header>
-				<div className="sheetbody">{children}</div>
+				<div className="sheetbody" inert={busy}>{children}</div>
 				{error && (
 					<p className="red" role="alert">
 						{error}

@@ -28,6 +28,7 @@ pub mod store;
 pub mod types;
 pub mod work;
 pub mod workspace;
+pub mod group_folder;
 pub mod versions;
 #[cfg(test)]
 mod work_tests;

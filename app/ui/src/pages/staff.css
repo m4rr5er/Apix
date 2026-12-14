@@ -108,6 +108,19 @@
 
 .staff dialog { margin:auto;inset:0;border:none;outline:none;padding:0;color:var(--fg);background:var(--paper);border-radius:16px;width:min(460px,94vw);max-width:none;max-height:none;box-shadow:0 16px 80px var(--line-strong); }
 .staff dialog.wide { width:min(800px,94vw) }
+.staff .group-setup{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:24px;align-items:start}
+.staff .group-setup>div+div{border-left:1px solid var(--line);padding-left:20px;max-height:60vh;overflow:auto}
+.staff .group-setup .area[aria-pressed=true]{color:var(--accent);background:var(--sel)}
+.staff .group-setup .search{margin:0 0 8px}
+.staff .group-setup .folder-options{display:flex;background:var(--muted);border-radius:9px;padding:3px;margin-bottom:12px}
+.staff .folder-options button{flex:1;font-size:13px;color:var(--sub)}
+.staff .folder-options button[aria-pressed=true]{color:var(--fg);background:var(--paper);box-shadow:0 1px 3px var(--line-strong)}
+.staff .group-setup .folder-picker{width:100%;margin-bottom:12px}
+.staff .group-setup .folder-review{padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:14px}
+.staff .folder-review small,.staff .group-setup small{line-height:1.5}
+.staff .group-setup .group-project{margin-top:16px}
+.staff .group-setup p{font-size:13px}
+@media(max-width:680px){.staff .group-setup{grid-template-columns:minmax(0,1fr)}.staff .group-setup>div+div{border:none;padding:0;max-height:none}}
 .staff dialog::backdrop { background:color-mix(in srgb, black 32%, transparent) }
 
 .staff .sheet { max-height:90dvh }

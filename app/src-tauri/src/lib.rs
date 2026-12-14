@@ -329,6 +329,7 @@ pub fn run() {
             ipc::company_set_room_cover,
             ipc::company_list_rooms,
             ipc::company_create_room,
+            core::company::group_folder::company_pick_group_folder,
             ipc::company_update_room,
             ipc::company_archive_room,
             ipc::company_list_messages,

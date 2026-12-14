@@ -43,6 +43,7 @@ import {
 import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
 import { ownerProjectId } from "./navigationPolicy";
+import {RenameGroup} from '../pages/RenameGroup';
 import { RoomPortrait } from "./RoomPortrait";
 import { forgetDraft } from './DraftRecovery';
 import { retireOutbox } from './queuePersistence';
@@ -232,7 +233,7 @@ function RoomRow({
 
   const t=useT(),store=useStore(),[menu,pop]=useContextMenuState();
   const [pins,setPins]=useAtom(pinnedRoomsAtom),pinned=Array.isArray(pins)&&pins.includes(room.id);
-  const [archiving,working]=useState(false);
+  const [archiving,working]=useState(false),[renaming,rename]=useState(false);
   async function archive(){
     if(archiving)return;
     working(true);
@@ -249,6 +250,7 @@ function RoomRow({
   }
   const options=(e:React.MouseEvent)=>pop(e,[
     {label:t('打开会话'),icon:'arrow_forward',action:onOpen},
+    ...(room.kind==='group'&&!(room.employee_ids.length===1&&room.employee_ids[0]==='builtin-hr')?[{label:t('修改群聊名称'),icon:'edit',action:()=>rename(true)}]:[]),
     {label:t(pinned?'取消置顶':'置顶'),icon:pinned?'keep_off':'keep',action:()=>setPins(prev=>togglePin(Array.isArray(prev)?prev:[],room.id))},
     {divider:true},{label:t('归档会话'),icon:'archive',disabled:archiving,action:()=>void archive()}
   ]);
@@ -256,6 +258,7 @@ function RoomRow({
 	const selected = useAtomValue(pageAtom) === "room" && current === room.id;
 	return (
 		<div className="pref-room-item" onContextMenu={options}>
+        {renaming&&<RenameGroup room={room} close={()=>rename(false)}/>}
         <button aria-label={room.title} className="co-room-row min-h-[64px] gap-3 rounded-xl px-2.5 py-2 border border-solid border-transparent aria-[current=true]:border-edge aria-[current=true]:bg-paper [&_.row-sub]:mt-1 [&_.row-sub]:text-caption [&_.row-name]:text-control [&_.row-name]:font-semibold [&>.co-cluster]:h-10 [&>.co-cluster]:w-10 [&>.co-av]:h-10 [&>.co-av]:w-10" aria-current={selected?"true":undefined} onClick={onOpen}>
 			<RoomPortrait room={room.employee_ids.length===1&&room.employee_ids[0]==='builtin-hr'?{...room,kind:'dm'}:room} people={members} />
 			<span className="row-main">

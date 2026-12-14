@@ -405,6 +405,8 @@
 
 /* 房间设置弹层（⋯ 菜单）：贴着头部右侧展开 */
 .co-room-settings {
+ max-height: calc(100% - 68px);
+ overflow-y: auto;
 	position: absolute;
 	top: 56px;
 	right: 16px;

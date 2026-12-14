@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 semver = "1"
+same-file = "1"
 windows-registry = "0.6"
 # Native notebook: conflict fingerprint and same-directory atomic replacement.
 sha2 = "0.11"
