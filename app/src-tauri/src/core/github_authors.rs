@@ -108,7 +108,21 @@ pub async fn lookup(raw: &str) -> Result<Profile, String> {
     match response.status().as_u16() {
         200 => {}
         404 => return Err("未找到此 GitHub 用户".into()),
-        403 | 429 => return Err("GitHub 暂时限制了查询，请稍后再试".into()),
+        403 | 429 => {
+            let headers = response.headers();
+            let read = |k: &str| headers.get(k)?.to_str().ok()?.parse::<u64>().ok();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let until = read("retry-after")
+                .and_then(|n| now.checked_add(n))
+                .or_else(|| read("x-ratelimit-reset"));
+            if let Some(reset) = until.filter(|n| *n > now && *n <= now + 86400) {
+                return Err(format!("github-rate:{reset}"));
+            }
+            return Err("GitHub 暂时限制了查询，请稍后再试".into());
+        }
         _ => return Err(OFFLINE.into()),
     }
     let mut bytes = Vec::new();
@@ -148,17 +162,34 @@ fn load(dir: &Path) -> Result<(Option<String>, Registry), String> {
 pub fn list(dir: &Path) -> Result<Registry, String> {
     load(dir).map(|(_, r)| r)
 }
-// Save never accepts an arbitrary author from the webview. The newly resolved
-// identity must still equal the exact fields the user approved in the preview.
-pub async fn confirm(expected: Profile) -> Result<Profile, String> {
-    if !expected.validate() {
-        return Err(BAD.into());
+// Only the most recent lookup can authorize a save. Bind to the full native
+// preview, not just a login. A second HTTP request would waste public quota.
+#[derive(Default)]
+pub struct Preview {
+    generation: u64,
+    current: Option<(std::time::Instant, Profile)>,
+}
+impl Preview {
+    pub fn begin(&mut self) -> u64 {
+        self.current = None;
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
     }
-    let actual = lookup(&expected.login).await?;
-    if expected != actual {
-        return Err(CHANGED.into());
+    pub fn finish(&mut self, generation: u64, profile: Profile) -> Result<Profile, String> {
+        if self.generation != generation || !profile.validate() {
+            return Err(CHANGED.into());
+        }
+        self.current = Some((std::time::Instant::now(), profile.clone()));
+        Ok(profile)
     }
-    Ok(actual)
+    pub fn consume(&mut self, expected: Profile) -> Result<Profile, String> {
+        let (at, current) = self.current.as_ref().ok_or(CHANGED)?;
+        if at.elapsed() > Duration::from_secs(300) || current != &expected {
+            return Err(CHANGED.into());
+        }
+        self.current = None;
+        Ok(expected)
+    }
 }
 pub fn change(
     dir: &Path,
@@ -205,6 +236,25 @@ mod tests {
     use super::*;
     fn user() -> User {
         serde_json::from_str(r#"{"id":165,"login":"Octo-cat","name":"Octo Dev","type":"User","email":"ignored@example.invalid"}"#).unwrap()
+    }
+    #[test]
+    fn preview_rejects_late_changed_expired_and_consumed_results() {
+        let mut preview = Preview::default();
+        let p = profile(user(), "octo-cat").unwrap();
+        let earlier = preview.begin();
+        let current = preview.begin();
+        assert!(preview.finish(earlier, p.clone()).is_err());
+        preview.finish(current, p.clone()).unwrap();
+        let mut changed = p.clone();
+        changed.name = "different".into();
+        assert!(preview.consume(changed).is_err());
+        assert_eq!(preview.consume(p.clone()).unwrap(), p);
+        assert!(preview.consume(p.clone()).is_err());
+        preview.current = Some((
+            std::time::Instant::now() - Duration::from_secs(301),
+            p.clone(),
+        ));
+        assert!(preview.consume(p).is_err());
     }
     #[test]
     fn public_profile_is_not_a_login_or_private_email() {

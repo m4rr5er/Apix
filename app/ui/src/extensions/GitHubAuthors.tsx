@@ -38,7 +38,10 @@ export function GitHubAuthors({ registry, updated, close }: { registry?: AuthorR
 			const p = await ext.githubLookup(name);
 			if (seq.current === ticket) display(p);
 		} catch (e) {
-			if (seq.current === ticket) fail(t(String(e)));
+			if (seq.current === ticket) {
+				const reset = /^github-rate:(\d{10})$/.exec(String(e));
+				fail(reset ? t("GitHub 查询限额已用完，请在以下时间后重试：") + new Date(Number(reset[1]) * 1000).toLocaleTimeString() : t(String(e)));
+			}
 		} finally {
 			if (seq.current === ticket) wait(false);
 		}

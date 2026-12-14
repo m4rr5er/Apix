@@ -63,8 +63,17 @@ pub async fn github_author_list(state: App<'_>) -> Result<github_authors::Regist
     github_authors::list(&state.user_data_dir)
 }
 #[tauri::command]
-pub async fn github_author_lookup(login: String) -> Result<github_authors::Profile, String> {
-    github_authors::lookup(&login).await
+pub async fn github_author_lookup(
+    state: App<'_>,
+    login: String,
+) -> Result<github_authors::Profile, String> {
+    let generation = state.github_preview.lock().await.begin();
+    let profile = github_authors::lookup(&login).await?;
+    state
+        .github_preview
+        .lock()
+        .await
+        .finish(generation, profile)
 }
 #[tauri::command]
 pub async fn github_author_change(
@@ -77,7 +86,7 @@ pub async fn github_author_change(
         return Err("Invalid author action".into());
     }
     let confirmed = match save {
-        Some(p) => Some(github_authors::confirm(p).await?),
+        Some(p) => Some(state.github_preview.lock().await.consume(p)?),
         None => None,
     };
     let _guard = state.extension_io.lock().await;

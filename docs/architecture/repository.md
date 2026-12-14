@@ -14,7 +14,7 @@
 
 ## GitHub commit authors
 
-The GitHub card under External connections separates public commit profiles from inbound message routes. The native github_author_lookup command reads only a validated username at the fixed GitHub users API, without credentials or redirects. A profile preview is not sign-in or proof of ownership. The UI never requests access to private mail, repositories or the webhook URL. Saving rechecks the public numeric ID, login and display name, derives the ID-based noreply address, and atomically updates a revisioned, bounded github-authors.json under the Apix data directory. Removing a profile does not rewrite Git configuration. See app/src-tauri/src/core/github_authors.rs and app/ui/src/extensions/GitHubAuthors.tsx.
+The GitHub card under External connections separates public commit profiles from inbound message routes. The native github_author_lookup command reads only a validated username at the fixed GitHub users API, without credentials or redirects. A profile preview is not sign-in or proof of ownership. The UI never requests access to private mail, repositories or the webhook URL. Saving consumes the latest matching native preview within five minutes without a second request, checks the public numeric ID, login and display name, derives the ID-based noreply address, and atomically updates a revisioned, bounded github-authors.json under the Apix data directory. Removing a profile does not rewrite Git configuration. See app/src-tauri/src/core/github_authors.rs and app/ui/src/extensions/GitHubAuthors.tsx.
 
 ## Group workspaces
 

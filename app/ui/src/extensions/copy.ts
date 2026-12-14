@@ -1,4 +1,5 @@
 export const extensionEn: Record<string, string> = {
+	"GitHub 查询限额已用完，请在以下时间后重试：": "GitHub rate limit reached. Try again after: ",
 	提交身份: "Commit authors",
 	"管理建群时的 Git 提交身份，或配置 Issue 与 Pull Request 消息路由。": "Set up commit authors for group workspaces or route issue and pull request events.",
 	"Git 提交身份": "Git commit authors",
