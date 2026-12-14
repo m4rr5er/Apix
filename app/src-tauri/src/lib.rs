@@ -67,18 +67,12 @@ fn install_panic_blackbox() {
 }
 
 /// Apply the autostart setting through the OS (registry Run key on Windows).
-/// Failure is non-fatal — the setting stays stored and the toggle reflects it.
-pub fn apply_autostart(app: &tauri::AppHandle, enabled: bool) {
+/// Startup is best-effort; explicit settings writes propagate failures for rollback.
+pub fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let mgr = app.autolaunch();
-    let cur = mgr.is_enabled().unwrap_or(false);
-    if cur == enabled {
-        return;
-    }
-    let r = if enabled { mgr.enable() } else { mgr.disable() };
-    if let Err(e) = r {
-        eprintln!("[apix] autostart apply failed: {e}");
-    }
+    if mgr.is_enabled().map_err(|e| e.to_string())? == enabled { return Ok(()); }
+    (if enabled { mgr.enable() } else { mgr.disable() }).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -169,7 +163,7 @@ pub fn run() {
                     .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                     .and_then(|v| v.get("autostart").and_then(|c| c.as_bool()))
                     .unwrap_or(false);
-                apply_autostart(&app.handle(), autostart);
+                let _ = apply_autostart(&app.handle(), autostart);
             }
 
             // Windows 11 rounded window chrome (WeCom-style): frameless windows
@@ -276,6 +270,9 @@ pub fn run() {
             core::notebook::notebook_export,
             ipc::settings_get,
             ipc::settings_set,
+            core::runtime_status::runtime_status,
+            core::runtime_status::install::runtime_install,
+            core::runtime_status::install::runtime_cancel,
             ipc::projects_list,
             ipc::projects_add,
             ipc::projects_remove,

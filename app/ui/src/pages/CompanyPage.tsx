@@ -27,7 +27,7 @@ const HR = "builtin-hr";
 const statuses = { idle: "空闲", working: "工作中", ask: "待确认", paused: "已暂停" };
 const sorts = ["默认排序", "最近活跃", "姓名排序", "记忆数量"];
 const tabs = ["概览", "全局记忆", "任务"];
-type Panel = "actions" | "details" | "edit" | "chain" | "avatar" | "skills" | "delete" | "join" | "group" | "dm" | "archive";
+type Panel = "actions" | "details" | "edit" | "chain" | "avatar" | "skills" | "delete" | "join" | "group" | "dm";
 type Open = (kind: Panel, p?: Employee) => void;
 type Enter = (room: Room) => void;
 function Face({ p, size = "s36" }: { p: Employee; size?: string }) {
@@ -480,29 +480,6 @@ function StaffPanels({
 			toast(String(e));
 		}
 	};
-	if (kind === "archive") {
-		const list = rooms.filter((r) => r.archived);
-		return (
-			<Sheet name={ct("归档会话")} close={close}>
-				{!list.length && ct("暂无归档会话")}
-				{list.map((r) => (
-					<B
-						key={r.id}
-						c="area"
-						onClick={() =>
-							void run(async () => {
-								await companyApi.archiveRoom(r.id, false);
-								enter(r);
-							})
-						}
-					>
-						{r.title}
-						<small>{ct("恢复并打开")}</small>
-					</B>
-				))}
-			</Sheet>
-		);
-	}
 	if (kind === "group" || kind === "dm") {
 		const group = kind === "group";
 		return (

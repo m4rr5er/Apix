@@ -7,7 +7,8 @@ import { invoke } from "@tauri-apps/api/core";
 import brandLogoDark from "../assets/apix-white.png";
 import brandLogoLight from "../assets/apix-blue.png";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import {pinnedFirst,togglePin} from './settings/policy';
+import { useAtom, useAtomValue, useSetAtom,useStore } from "jotai";
 import { Input } from './ui-shadcn/input';
 import { useT } from "../i18n";
 import {
@@ -37,7 +38,7 @@ import {
   type PageId,
   propagateSessionRenameAtom,
   currentRoomIdAtom,
-  companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
+  pinnedRoomsAtom,openRoomIdsAtom,companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
 } from "../atoms";
 import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
@@ -125,7 +126,7 @@ export function Sidebar() {
 
       <button type="button" aria-label={label} data-tip={label} aria-controls="core-navigation" aria-expanded={!navCollapsed}
         onClick={() => collapseNav(!navCollapsed)} className="absolute right-3 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink">
-        <MIcon name={navCollapsed ? "expand_more" : "expand_less"} size={18} />
+        <MIcon name={navCollapsed ? "menu" : "menu_open"} size={18} />
       </button>
       <nav id="core-navigation" aria-label={t("主菜单")} className="sidebar-nav shrink-0">
         {NAV_ITEMS.filter(item => !navCollapsed || item.id === "approvals").map(item => (
@@ -137,7 +138,7 @@ export function Sidebar() {
           >
             {item.icon}
             <span>{t(item.label)}</span>
-            {item.id === "approvals" && (
+            {item.id === "approvals" && pendingCount > 1 && (
               <span aria-live="polite" className="ml-auto rounded-full bg-ink px-1.5 text-[11px] text-paper">{pendingCount}</span>
             )}
           </button>
@@ -194,6 +195,7 @@ function MessagesList({query}:{query:string}) {
 		setPage("room");
 	};
 
+ const pins=useAtomValue(pinnedRoomsAtom);
  const needle = query.trim().toLowerCase();
  const matching = new Set(people.filter(p=>p.name.toLowerCase().includes(needle)).map(p=>p.id));
  const visible = needle ? rooms.filter(r=>r.title.toLowerCase().includes(needle)||r.employee_ids.some(id=>matching.has(id))) : rooms;
@@ -210,8 +212,8 @@ function MessagesList({query}:{query:string}) {
  <div className="co-group-head text-caption font-normal text-secondary">
  <button className="flex flex-1 items-center gap-1.5" aria-expanded={expanded} disabled={!!needle} onClick={()=>fold({...folded,[label]:expanded})}><MIcon name={expanded?'expand_more':'chevron_right'} size={14}/>{label}<span className="text-dim">{items.length}</span></button>
  <button className="co-group-add" title={label} onClick={add}><MIcon name="add" size={16}/></button></div>
- {expanded&&items.map(r=><RoomRow key={r.id} room={r} people={people} onOpen={()=>open(r.id)}/>)}</div>})}
- <button className="co-btn is-ghost mt-3" onClick={()=>{action('archive');setPage('company')}}><MIcon name="history"/>{t('归档会话')}</button></div> : null;
+ {expanded&&pinnedFirst(items,Array.isArray(pins)?pins:[]).map(r=><RoomRow key={r.id} room={r} people={people} onOpen={()=>open(r.id)}/>)}</div>})}
+ </div> : null;
 }
 
 function RoomRow({
@@ -228,14 +230,37 @@ function RoomRow({
 		.filter(Boolean) as Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
 	const first = members[0] ?? null;
 
+  const t=useT(),store=useStore(),[menu,pop]=useContextMenuState();
+  const [pins,setPins]=useAtom(pinnedRoomsAtom),pinned=Array.isArray(pins)&&pins.includes(room.id);
+  const [archiving,working]=useState(false);
+  async function archive(){
+    if(archiving)return;
+    working(true);
+    try{
+      await companyApi.archiveRoom(room.id,true);
+      store.set(openRoomIdsAtom,ids=>ids.filter(id=>id!==room.id));
+      if(store.get(currentRoomIdAtom)===room.id){
+        store.set(currentRoomIdAtom,null);
+        if(store.get(pageAtom)==='room')store.set(pageAtom,'company');
+      }
+      store.set(companyRevisionAtom,v=>v+1);
+      store.set(toastAtom,t('已归档，可在设置的归档管理中恢复。'));
+    }catch{store.set(toastAtom,t('归档失败，请重试。'))}finally{working(false)}
+  }
+  const options=(e:React.MouseEvent)=>pop(e,[
+    {label:t('打开会话'),icon:'arrow_forward',action:onOpen},
+    {label:t(pinned?'取消置顶':'置顶'),icon:pinned?'keep_off':'keep',action:()=>setPins(prev=>togglePin(Array.isArray(prev)?prev:[],room.id))},
+    {divider:true},{label:t('归档会话'),icon:'archive',disabled:archiving,action:()=>void archive()}
+  ]);
 	const current = useAtomValue(currentRoomIdAtom);
 	const selected = useAtomValue(pageAtom) === "room" && current === room.id;
 	return (
-		<button className="co-room-row min-h-[64px] gap-3 rounded-xl px-2.5 py-2 border border-solid border-transparent aria-[current=true]:border-edge aria-[current=true]:bg-paper [&_.row-sub]:mt-1 [&_.row-sub]:text-caption [&_.row-name]:text-control [&_.row-name]:font-semibold [&>.co-cluster]:h-10 [&>.co-cluster]:w-10 [&>.co-av]:h-10 [&>.co-av]:w-10" aria-current={selected?"true":undefined} onClick={onOpen}>
+		<div className="pref-room-item" onContextMenu={options}>
+        <button aria-label={room.title} className="co-room-row min-h-[64px] gap-3 rounded-xl px-2.5 py-2 border border-solid border-transparent aria-[current=true]:border-edge aria-[current=true]:bg-paper [&_.row-sub]:mt-1 [&_.row-sub]:text-caption [&_.row-name]:text-control [&_.row-name]:font-semibold [&>.co-cluster]:h-10 [&>.co-cluster]:w-10 [&>.co-av]:h-10 [&>.co-av]:w-10" aria-current={selected?"true":undefined} onClick={onOpen}>
 			<RoomPortrait room={room.employee_ids.length===1&&room.employee_ids[0]==='builtin-hr'?{...room,kind:'dm'}:room} people={members} />
 			<span className="row-main">
 				<span className="row-top">
-					<span className="row-name">{room.title}</span>
+					<span className="row-name">{room.title}</span>{pinned&&<MIcon name="keep" size={14}/>}
 					<span className="row-time">{room.last_message_at && new Date(room.last_message_at).toDateString()===new Date().toDateString()?new Date(room.last_message_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false}):relativeTime(room.last_message_at)}</span>
 				</span>
 				<span className="row-sub">
@@ -244,6 +269,9 @@ function RoomRow({
 				</span>
 			</span>
 		</button>
+        <button className="pref-room-more" title={t('更多操作')} aria-label={room.title+' · '+t('更多操作')} onClick={options}><MIcon name="more_vert"/></button>
+        {menu&&<ContextMenu {...menu}/>}
+    </div>
 	);
 }
 
@@ -755,12 +783,13 @@ function ChatTree() {
 // ---------- bottom utility bar: icons only, tooltip carries the words ----------
 
 function BottomBar() {
+  const collapse=useSetAtom(sidebarCollapsedAtom),t=useT();
   const setPage = useSetAtom(pageAtom);
   const [theme, setTheme] = useAtom(themeAtom);
   const setSettingsOpen = useSetAtom(settingsOpenAtom);
   return (
     <div className="sidebar-bottom">
-      <button className="sidebar-bottom-btn" data-tip="设置" aria-label="设置" onClick={() => setSettingsOpen(true)}>
+      <button className="sidebar-bottom-btn" data-tip={t("设置")} aria-label={t("设置")} onClick={() => setSettingsOpen(true)}>
         <MIcon name="apps" size={20} />
       </button>
       <button className="sidebar-bottom-btn" data-tip="今日用量" aria-label="今日用量" onClick={() => setPage("usage")}>
@@ -776,6 +805,7 @@ function BottomBar() {
         <span className="theme-switch-track" aria-hidden />
         <span className="theme-switch-thumb" aria-hidden />
       </button>
+      <button className="sidebar-bottom-btn" data-tip={t('隐藏左侧栏')+' (Ctrl+B)'} aria-label={t('隐藏左侧栏')} onClick={()=>collapse(true)}><MIcon name="left_panel_close" size={18}/></button>
     </div>
   );
 }

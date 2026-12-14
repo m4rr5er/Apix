@@ -71,6 +71,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -80,6 +81,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows-registry",
  "windows-sys 0.59.0",
 ]
 

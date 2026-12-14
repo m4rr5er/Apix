@@ -40,6 +40,12 @@ pub struct Settings {
     /// corner-cutting). Default ON — the escape hatch exists for open-ended
     /// creative roaming, where rigid scope discipline works against the task.
     pub boundary_constraint: bool,
+    pub hidden_models: Vec<String>,
+    pub compact: bool,
+    pub motion: bool,
+    #[serde(rename = "autoPi")]
+    pub auto_pi: bool,
+    pub route: String,
 }
 
 
@@ -58,6 +64,11 @@ impl Default for Settings {
             autostart: false,
             language: "zh".into(),
             boundary_constraint: true,
+            hidden_models: Vec::new(),
+            compact: false,
+            motion: false,
+            auto_pi: false,
+            route: "auto".into(),
     }
     }
 }
@@ -113,6 +124,28 @@ impl SettingsStore {
             return store;
         }
         Self { dir, settings }
+    }
+
+    /// Publish only after the atomic file replacement succeeds. Native-only
+    /// fields cannot be overwritten by an older renderer snapshot.
+    pub fn commit(&mut self, mut next: Settings) -> Result<(), String> {
+        next.notebook_dir = self.settings.notebook_dir.clone();
+        next.migration_version = self.settings.migration_version;
+        if !matches!(next.route.as_str(), "auto" | "proxy" | "direct" | "mirror")
+            || !matches!(next.theme.as_str(), "light" | "dark" | "system")
+            || !matches!(next.close_behavior.as_str(), "quit" | "tray")
+            || !matches!(next.language.as_str(), "zh" | "en")
+            || !matches!(next.send_shortcut.as_str(), "enter-send" | "shift-enter-send")
+            || !matches!(next.font_scale.as_str(), "small" | "medium" | "large")
+            || !(60..=3600).contains(&next.agent_idle_timeout_secs)
+            || next.hidden_models.len() > 16384
+            || next.hidden_models.iter().any(|id| id.len()>1024 || id.contains(char::is_control)) {
+            return Err("invalid settings".into());
+        }
+        let pending = Self { dir:self.dir.clone(), settings:next };
+        pending.save()?;
+        self.settings = pending.settings;
+        Ok(())
     }
 
     pub fn save(&self) -> Result<(), String> {

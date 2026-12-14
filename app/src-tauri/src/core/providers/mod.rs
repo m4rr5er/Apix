@@ -307,7 +307,13 @@ pub fn save_provider(input: &ProviderSaveInput) -> Result<(), String> {
     // v1 mergeProviderDraft doctrine: unknown fields (oauth/authHeader/custom
     // headers…) survive an edit; only form-owned fields are overwritten.
     let original_name = input.original_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let base_key = original_name.filter(|orig| providers.contains_key(*orig)).unwrap_or(&name);
+    // Recheck after acquiring the provider write lock. A stale directory or
+    // delayed wizard must not replace a newer connection or an account grant.
+    if original_name.is_some_and(|old| !providers.contains_key(old))
+        || (original_name != Some(name.as_str()) && (providers.contains_key(&name) || auth_file.get(&name).is_some())) {
+        return Err("Provider changed or already exists; refresh before saving".into());
+    }
+    let base_key = original_name.unwrap_or(&name);
     let mut entry = providers.get(base_key).and_then(|v| v.as_object()).cloned().unwrap_or_default();
 
     // Passthrough extras first — form-owned fields applied below always win.

@@ -20,7 +20,7 @@ export function DocsPage() {
 		[theme, setTheme] = useAtom(themeAtom);
 	const { book, update, leave, flush, retry, dir, loading, loadError, saveError, saving, locked, message, notify } = useNotebook();
 	const [hidden, collapse] = useState(false),
-		[outline, toc] = useState(() => innerWidth > 1120),
+		[outline, toc] = useState(() => {const saved=localStorage.getItem("apix.note.outline");return saved===null ? innerWidth>1120 : saved==='1'}),
 		[read, reading] = useState(false),
 		[focus, setFocus] = useState(false);
 	const [wide, width] = useState(() => localStorage.getItem("apix.note.width") === "wide"),

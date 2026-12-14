@@ -3,12 +3,15 @@
 // with linear window controls, double-click to maximize/restore like the native strip.
 import { useEffect, useState, type ReactNode } from "react";
 import { useAtom } from "jotai";
+import {MIcon} from './MIcon';
+import {useT} from '../i18n';
 import { sidebarCollapsedAtom } from "../atoms";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const win = getCurrentWindow();
 
 export function TitleBar({ children, notebook = false, trailing }: { children?: ReactNode; notebook?: boolean; trailing?: ReactNode }) {
+  const t=useT();
   const [maximized, setMaximized] = useState(false);
   const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
 
@@ -42,19 +45,10 @@ export function TitleBar({ children, notebook = false, trailing }: { children?: 
         data-tauri-drag-region
         onDoubleClick={() => void win.toggleMaximize().catch(() => {})}
       />
-      {!notebook && <button
+      {!notebook && collapsed && <button
         className="titlebar-btn titlebar-sidebar-toggle"
-        data-tip={collapsed ? "展开侧栏 (Ctrl+B)" : "收起侧栏 (Ctrl+B)"}
-        aria-label="切换侧栏"
-        onClick={() => setCollapsed(!collapsed)}
-      >
-        <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor" aria-hidden>
-          {/* Material Symbols left_panel_close / left_panel_open — the glyph
-              always shows what the click will DO, not the current state */}
-          <path d={collapsed
-            ? "M500-640v320l160-160-160-160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"
-            : "M660-320v-320L500-480l160 160ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm120-80v-560H200v560h120Zm80 0h360v-560H400v560Zm-80 0H200h120Z"} />
-        </svg>
+        data-tip={t('显示左侧栏')+' (Ctrl+B)'} aria-label={t('显示左侧栏')} onClick={()=>setCollapsed(false)}>
+        <MIcon name="left_panel_open" size={18}/>
       </button>}
       <div hidden={notebook} id="room-title-slot" className="workbench-scope" />
       {children}

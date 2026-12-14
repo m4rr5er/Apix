@@ -109,6 +109,11 @@ export function SessionDetailPage() {
   // the picker label repaints instantly; workspace retargets the virtual draft
   const [modelPref, setModelPref] = useState(readModelPref);
   const [thinkingPref, setThinkingPref] = useState(readThinkingPref);
+  useEffect(()=>{
+    const refresh=()=>{setModelPref(readModelPref());setThinkingPref(readThinkingPref())};
+    window.addEventListener('apix-model-preferences',refresh);
+    return ()=>window.removeEventListener('apix-model-preferences',refresh);
+  },[]);
   const [runtime, setRuntime] = useState<SessionModelState | null>(null);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const notify = useSetAtom(toastAtom);

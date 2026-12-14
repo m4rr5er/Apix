@@ -291,9 +291,17 @@ export interface AppSettings {
   /** Apix-side UI preference (`provider/modelId` entries), never written into
       pi-owned files. v2 settings keys use snake_case. */
   hidden_models?: string[];
+  compact?: boolean;
+  motion?: boolean;
+  autoPi?: boolean;
+  route?: string;
 }
 
+export type RuntimeReport={installed:string|null; invalid:boolean; latest:string|null; newer:boolean; lines:{route:string; ms:number|null;version:string|null}[];selected:string|null};
 export const bridge = {
+  runtimeInstall:(route:string,expected:string,previous:string|null,ticket:string)=>invoke<void>('runtime_install',{route,expected,previous,ticket}),
+  runtimeCancel:(ticket:string)=>invoke<boolean>('runtime_cancel',{ticket}),
+  runtimeStatus:(route:string,online:boolean)=>invoke<RuntimeReport>('runtime_status',{route,online}),
   settingsGet: () => invoke<AppSettings>("settings_get"),
   settingsSet: (settings: AppSettings) => invoke<void>("settings_set", { settings }),
 

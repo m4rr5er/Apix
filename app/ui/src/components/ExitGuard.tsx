@@ -10,6 +10,7 @@ import {
 	securityAsksAtom,
 	sessionActivityAtom,
 	notebookOpenAtom,
+	settingsRiskAtom,
 } from "../atoms";
 import { configureDrafts, draftGeneration, draftPolicyAtom, flushDrafts } from "./DraftRecovery";
 import { toastAtom } from "../atoms";
@@ -28,6 +29,7 @@ function localSnapshot() {
 	const queues = queuedMessageCounts();
 	return {
 		drafts,
+		settings: store.get(settingsRiskAtom),
 		requests: store.get(securityAsksAtom).map((ask) => ask.askId),
 		version: queueVersion() + draftGeneration(),
 		saveDrafts: store.get(draftPolicyAtom)?.enabled === true,
@@ -45,7 +47,7 @@ function warn({ activity: a, local: l }: Snapshot) {
 	return needsConfirmation({
 		normal: a.normal.length,
 		rooms: a.rooms.length,
-		pending: l.pending + l.asks + l.active.length,
+		pending: l.pending + l.asks + l.active.length + Number(!!(l.settings?.busy || l.settings?.dirty)),
 		unknown: a.unknown,
 	});
 }
@@ -75,7 +77,8 @@ export function ExitGuard() {
 			const notebook = getDefaultStore().get(notebookOpenAtom);
 			if (!(await flushForQuit(notebook))) throw Error(t("笔记尚未保存，请返回处理后再退出。"));
 			if (!live.current) return;
-			if (!coversLocal(snapshot.local, localSnapshot()) || !(await exitApi.finish(snapshot.activity))) {
+			const now = localSnapshot();
+            if (now.settings?.busy || (now.settings?.dirty && now.settings !== snapshot.local.settings) || !coversLocal(snapshot.local, now) || !(await exitApi.finish(snapshot.activity))) {
 				show(await inspect());
 				fail(t("工作状态已变化，请重新核对。"));
 			}
@@ -147,7 +150,9 @@ export function ExitGuard() {
 				<h2 id="quit-caption" className="text-heading">
 					{t("确认退出 Apix？")}
 				</h2>
-				{a.unknown && <p className="text-gold">{t("暂时无法核实后台工作状态。")}</p>}
+				{l.settings?.busy && <p>{t("设置正在保存，请稍后重试。")}</p>}
+                {l.settings?.dirty && <p>{t(l.settings.volatile ? "未保存的设置或接入凭据会丢失。" : "设置草稿已保留，尚未应用。")}</p>}
+                {a.unknown && <p className="text-gold">{t("暂时无法核实后台工作状态。")}</p>}
 				{a.rooms.length > 0 && (
 					<p>
 						{t("工作中的员工会话")} · {a.rooms.length}

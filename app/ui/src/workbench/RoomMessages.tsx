@@ -40,7 +40,7 @@ export function MessageRow({
 						{renderMentions(message.body)}
 					</div>
 					<div className="co-time mt-1 flex items-center justify-end gap-1 text-[11px] text-dim">
-						{timeOf(message.created_at)}
+						<time>{timeOf(message.created_at)}</time>
 						<span className="text-mark" title={ct("已发送")}>
 							<MIcon name="check" size={13} />
 						</span>

@@ -12,6 +12,14 @@
 | Local checks and packaging | `scripts` | Run from checkout-relative paths; never install on build |
 | Product walkthroughs | `docs/demos` and `docs/images` | The two READMEs share branding and use separate English and Chinese walkthroughs (`docs/demos/zh-CN/`) |
 
+## Settings center
+
+The sidebar opens `app/ui/src/components/SettingsModal.tsx`. Its three groups, searchable pages and typed drafts live in `components/settings/`. Settings are edited per page. The native store confirms an atomic replacement before the renderer publishes it; notebook directory grants and migration state remain native-owned. The notebook picker, chat draft policy, provider writes and archive commands retain their own confirmation and persistence boundaries. General preferences, hidden model IDs and runtime check preferences are backward-compatible additions. Unapplied settings and in-flight saves participate in the global exit check.
+
+The archive uses the company room list, session archive scan and project store, not a second message database. Sorting uses last activity, not a fabricated archive timestamp. Message pins are a local ordered ID list independent of archive visibility. Restoring does not resubmit work. Room restores offer undo; session file moves and workspace access changes require an explicit archive operation rather than a blind rollback.
+
+The runtime check and install contracts are documented in [provider contracts](providers.md). The product label is Apix-beta, separate from build metadata. App updates remain unavailable until releases are enabled.
+
 ## Verify from the repository root
 
 ```powershell

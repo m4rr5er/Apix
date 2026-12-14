@@ -13,5 +13,6 @@ pub mod projects;
 pub mod providers;
 pub mod sessions;
 pub mod settings;
+pub mod runtime_status;
 pub mod terminal;
 pub mod usage;

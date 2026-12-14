@@ -103,7 +103,7 @@ fn sort_model_rows(mut rows: Vec<FetchedModel>) -> Vec<FetchedModel> {
     rows
 }
 
-pub async fn fetch_models(base_url: &str, api_key: Option<&str>, _api: Option<&str>) -> Result<Vec<FetchedModel>, String> {
+pub async fn fetch_models(base_url: &str, api_key: Option<&str>, api: Option<&str>) -> Result<Vec<FetchedModel>, String> {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
         return Err("baseUrl must not be empty".into());
@@ -111,26 +111,39 @@ pub async fn fetch_models(base_url: &str, api_key: Option<&str>, _api: Option<&s
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Err("baseUrl must start with http:// or https://".into());
     }
-    let url = format!("{base}/models");
+    let url = reqwest::Url::parse(&format!("{base}/models")).map_err(|_| "invalid provider endpoint")?;
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err("provider endpoint must not include credentials, query or fragment".into());
+    }
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| format!("http client build failed: {e}"))?;
-    let mut request = client.get(&url);
+    let mut request = client.get(url);
     if let Some(key) = api_key.map(str::trim).filter(|s| !s.is_empty()) {
-        request = request.header("Authorization", format!("Bearer {key}"));
+        request = match api {
+            Some("anthropic-messages")=>request.header("x-api-key",key).header("anthropic-version","2023-06-01"),
+            Some("google-generative-ai")=>request.header("x-goog-api-key",key),
+            _=>request.header("Authorization", format!("Bearer {key}")),
+        };
     }
-    let response = request.send().await.map_err(|e| {
+    let mut response = request.send().await.map_err(|e| {
         if e.is_timeout() {
             "request timed out (20s)".to_string()
         } else {
-            format!("request failed: {e}")
+            "provider request failed".to_string()
         }
     })?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    let body: Value = response.json().await.map_err(|e| format!("response is not valid JSON: {e}"))?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "incomplete provider response")? {
+        if bytes.len() + chunk.len() > 4*1024*1024 { return Err("provider list too large".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid provider response")?;
     let models = parse_models_response(&body);
     if models.is_empty() {
         return Err("endpoint returned an empty model list".into());

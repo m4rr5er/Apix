@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { bridge, type FetchedModel, type ModelItem, type ProviderInfo, type ProviderSaveInput } from "../../bridge";
+import { MIcon } from '../MIcon';
 import { useT } from "../../i18n";
 import { ProviderConnectionForm, type ProviderCompatDraft } from "./ProviderConnectionForm";
 import { FetchedModelCombobox } from "./FetchedModelCombobox";
@@ -30,6 +31,7 @@ export function ProviderEditor(props: {
   existingNames: string[];
   initialHiddenIds: string[];
   onBack: () => void;
+  onDirty: () => void;
   onSave: (input: ProviderSaveInput, hiddenModelIds: string[]) => Promise<void>;
 }) {
   const { original } = props;
@@ -61,16 +63,25 @@ export function ProviderEditor(props: {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
 
+  const revision=useRef(0);
+  const previous=useRef<unknown[]>([]);
+  useEffect(()=>{
+    const fields=[name,baseUrl,api,apiKey,userAgent,compat,models,modelOverrides,hiddenModelIds,apiKeyTouched,userAgentTouched];
+    if(previous.current.length && fields.some((v,i)=>v!==previous.current[i])){revision.current++;props.onDirty()}
+    previous.current=fields;
+  },[name,baseUrl,api,apiKey,userAgent,compat,models,modelOverrides,hiddenModelIds,apiKeyTouched,userAgentTouched]);
+  useEffect(()=>{setFetchedModels(null);setSelectedFetchedIds([])},[baseUrl,api,apiKey]);
   const trimmedName = name.trim();
   const nameValid = isValidProviderName(trimmedName);
   const duplicate = trimmedName !== editName && props.existingNames.includes(trimmedName);
-  const canSave = nameValid && !duplicate && !saving;
+  const endpointChanged=!!original?.hasKey&&(original.baseUrl??'').trim()!==baseUrl.trim();
+  const canSave = nameValid && !duplicate && !saving && (!endpointChanged||!!apiKey.trim());
   const rowKey = (index: number) => models[index]?.id || `row-${index}`;
   const existingModelIds = useMemo(() => models.map((model) => model.id), [models]);
 
   const setApiKey = (value: string) => {
     setApiKeyState(value);
-    setApiKeyTouched(true);
+    setApiKeyTouched(value.length>0);
   };
   const setUserAgent = (value: string) => {
     setUserAgentState(value);
@@ -84,10 +95,12 @@ export function ProviderEditor(props: {
       setNotice({ kind: "error", text: t("请先填写 Base URL 和 API Key") });
       return;
     }
+    const request=revision.current;
     setFetching(true);
     setNotice(null);
     try {
       const result = await bridge.providerFetchModels({ baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), api: api || undefined });
+      if(request!==revision.current)return;
       setFetchedModels(result);
       setSelectedFetchedIds([]);
       if (result.length === 0) setNotice({ kind: "error", text: t("接口返回了空模型列表") });
@@ -122,6 +135,7 @@ export function ProviderEditor(props: {
     const model = models[index];
     if (!model?.id) return;
     const key = rowKey(index);
+    const request=revision.current;
     setResettingKey(key);
     try {
       let listing: FetchedModel | undefined;
@@ -134,6 +148,7 @@ export function ProviderEditor(props: {
         }
       }
       const spec = specFor(model.id, model.name);
+      if(request!==revision.current)return;
       const template = mergeAdaptiveModelTemplate(listing, spec, model.id);
       const next = applyAdaptiveTemplateReset(model, template);
       setModels((previous) => previous.map((item, i) => (i === index ? next : item)));
@@ -214,7 +229,7 @@ export function ProviderEditor(props: {
   return (
     <div className="provider-editor">
       <div className="provider-editor-head">
-        <button type="button" className="btn btn-ghost pv-icon-btn" onClick={props.onBack} data-tip={t("返回")}>←</button>
+        <button type="button" className="btn btn-ghost pv-icon-btn" onClick={props.onBack} data-tip={t("返回")}><MIcon name="arrow_back"/></button>
         <div>
           <div className="settings-section-title">{original ? t("编辑供应商") : t("添加供应商")}</div>
           <div className="pv-muted-text">{t("连接、模型与兼容性在保存时一次写入")}</div>
@@ -237,7 +252,7 @@ export function ProviderEditor(props: {
           apiKey={apiKey}
           userAgent={userAgent}
           editHasKey={Boolean(original?.hasKey)}
-          onChangeBaseUrl={setBaseUrl}
+          onChangeBaseUrl={value=>{setBaseUrl(value);setApiKey("")}}
           onChangeApi={setApi}
           onChangeApiKey={setApiKey}
           onChangeUserAgent={setUserAgent}
@@ -245,6 +260,7 @@ export function ProviderEditor(props: {
           onChangeCompat={setCompat}
         />
 
+        {endpointChanged&&!apiKey.trim()&&<div className="pv-notice error">{t('更改服务地址后，请重新填写密钥。')}</div>}
         <div className="pv-model-section">
           <div className="pv-model-toolbar">
             <div className="pv-model-title">

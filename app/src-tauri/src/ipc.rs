@@ -232,15 +232,17 @@ pub async fn settings_get(state: State<'_, Arc<AppState>>) -> Result<Value, Stri
 
 #[tauri::command]
 pub async fn settings_set(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, settings: Value) -> Result<(), String> {
-    let mut parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
-    crate::apply_autostart(&app, parsed.autostart);
+    let parsed: crate::core::settings::Settings = serde_json::from_value(settings).map_err(|e| e.to_string())?;
     let mut store = state.settings.lock().await;
-    // Only the native picker can grant a new notebook directory.
-    parsed.notebook_dir = store.settings.notebook_dir.clone();
-    store.settings = parsed;
-    let saved = store.save();
-    drop(store);
-    saved
+    let before = store.settings.clone();
+    store.commit(parsed)?;
+    if store.settings.autostart != before.autostart {
+        if let Err(error) = crate::apply_autostart(&app, store.settings.autostart) {
+            store.commit(before)?;
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 // ---- projects commands ----

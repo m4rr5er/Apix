@@ -26,7 +26,8 @@ const GitPage = lazy(() => import("./pages/GitPage").then((m) => ({ default: m.G
 const CompanyPage = lazy(() => import("./pages/CompanyPage").then((m) => ({ default: m.CompanyPage })));
 const RoomPage = lazy(() => import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })));
 import { SettingsModal } from "./components/SettingsModal";
-import { SettingsPage } from "./pages/SettingsPage";
+import { SettingsPage } from './pages/SettingsPage';
+import { AutoCheck } from "./components/settings/Runtime";
 import { startQueuePump } from "./components/queuePump";
 import { listen } from "@tauri-apps/api/event";
 import { inboxRevisionAtom, pendingErrorAtom, pendingMemoriesAtom, companyRevisionAtom, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache } from "./atoms";
@@ -51,7 +52,7 @@ function RoutePage({ page }: { page: PageId }) {
     case "room": return <RoomPage />;
     case "terminal": return <TerminalPage />;
     case "git": return <GitPage />;
-    case "settings": return <SettingsPage />;
+    case "settings": return <SettingsPage/>;
     case "extensions": return <ArsenalPage />;
     case "usage": return <UsagePage />;
     default: return <StubPage {...(PAGE_META[page] ?? PAGE_META.settings)} />;
@@ -186,6 +187,11 @@ export function App() {
     document.documentElement.dataset.fontScale = scale === "small" || scale === "large" ? scale : "medium";
   }, [settings?.font_scale]);
 
+  useEffect(()=>{
+    const update=()=>{try{document.documentElement.classList.toggle('compact-room-times',localStorage.getItem('apix.room.times')==='0')}catch{/* default to visible */}};
+    update();window.addEventListener('apix-room-times',update);
+    return ()=>window.removeEventListener('apix-room-times',update);
+  },[]);
   const shellReady = splashPhase === "exit" || splashPhase === "done";
 
   return (
@@ -216,6 +222,7 @@ export function App() {
       </div>
       {notebook && <Suspense fallback={<div className="page-suspense" />}><DocsPage /></Suspense>}
       <SecurityApprovalLayer />
+      <AutoCheck />
       <ExitGuard />
       <WindowResizeHandles />
     </div>

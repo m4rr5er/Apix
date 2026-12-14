@@ -48,6 +48,16 @@ impl PiInstall {
 
 /// Probe well-known node installations, then fall back to `npm root -g`.
 pub fn locate_pi() -> Option<PiInstall> {
+    if let Some(managed) = crate::core::runtime_status::managed() { return Some(managed); }
+    locate_global()
+}
+
+pub(crate) fn bundled_node() -> Option<PathBuf> {
+    node_candidates().into_iter().map(|p| p.join("node.exe"))
+        .find(|file| file.is_file() && file.with_file_name("node_modules/npm/bin/npm-cli.js").is_file())
+}
+
+fn locate_global() -> Option<PiInstall> {
     for node_dir in node_candidates() {
         let node_exe = node_dir.join("node.exe");
         let sdk = node_dir.join("node_modules").join("@earendil-works").join("pi-coding-agent").join("dist").join("index.js");
@@ -71,10 +81,22 @@ fn node_candidates() -> Vec<PathBuf> {
 
 /// Last resort: ask npm where global modules live. Slowish (~200ms) but authoritative.
 fn locate_via_npm() -> Option<PiInstall> {
-    let output = std::process::Command::new("npm")
-        .args(["root", "-g"])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new("npm");
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child=cmd.args(["root", "-g"]).stdout(std::process::Stdio::piped())
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let now=std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_))=>break,
+            Ok(None) if now.elapsed().as_secs()<3=>std::thread::sleep(std::time::Duration::from_millis(20)),
+            _=>{let _=child.kill();let _=child.wait();return None;}
+        }
+    }
+    let output=child.wait_with_output().ok()?;
     if !output.status.success() {
         return None;
     }

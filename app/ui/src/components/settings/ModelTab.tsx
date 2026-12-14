@@ -1,305 +1,424 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useRef } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { settingsAtom, updateSettingsAtom } from "../../atoms";
 import { bridge, type ProviderInfo, type ProvidersSnapshot, type ProviderSaveInput } from "../../bridge";
 import { useT } from "../../i18n";
+import { MIcon } from "../MIcon";
+import { directory } from "./directory";
+import { connection, type Connection } from "./connection";
+import { endpoint, matches } from "./policy";
+import { Confirm, Head, Logo, Notice, Row, Section, Seg, useCenter } from "./kit";
+import { Connect } from "./Connect";
+import { QoderModelsTable } from "./QoderModels";
 import { pickProviderHiddenIds, replaceProviderHiddenIds, sameHiddenModelEntries } from "./lib/hiddenModels";
 
-// The editor carries the bundled pi-ai catalog (~1MB raw). Lazy-loading keeps the
-// settings shell and provider list fast; the chunk is fetched only when editing.
-const ProviderEditor = lazy(() => import("./ProviderEditor").then((module) => ({ default: module.ProviderEditor })));
-
-type EditorView = { kind: "list" } | { kind: "add" } | { kind: "edit"; name: string };
-
-function formatTokens(value: number | undefined): string {
-  if (!value) return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}M`;
-  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
-  return String(value);
+const Editor = lazy(() => import("./ProviderEditor").then((m) => ({ default: m.ProviderEditor })));
+function identify(provider: ProviderInfo) {
+	const host = endpoint(provider.baseUrl || "")?.hostname;
+	return directory.find((c) => c.url && endpoint(c.url)?.hostname === host);
 }
-
-function QoderModelsTable({ models, refreshing, epoch }: { models: ProvidersSnapshot["qoder"]["models"]; refreshing: boolean; epoch: number }) {
-  const t = useT();
-  return (
-    <div className={`qoder-table-frame${refreshing ? " refreshing" : ""}`}>
-      {refreshing ? <div className="qoder-refresh-veil" /> : null}
-      <div className="qoder-table-wrap">
-        <table className="qoder-table">
-        <thead>
-          <tr>
-            <th>{t("模型 ID")}</th>
-            <th className="num">{t("倍率")}</th>
-            <th className="num">{t("上下文")}</th>
-            <th className="num">{t("最大输出")}</th>
-            <th className="center">{t("推理")}</th>
-            <th className="center">{t("图片")}</th>
-          </tr>
-        </thead>
-        <tbody key={epoch}>
-          {models.map((model, idx) => (
-            <tr key={`${model.provider ?? "qoder"}/${model.id}`} style={{ animationDelay: `${Math.min(idx * 24, 240)}ms` }}>
-              <td>
-                <div className="qoder-model-name">{model.name ?? model.id}</div>
-                <div className="qoder-model-id">{model.provider ? `${model.provider}/` : ""}{model.id}</div>
-              </td>
-              <td className={`factor${model.priceFactor != null ? model.priceFactor <= 0.6 ? " factor-low" : model.priceFactor >= 2 ? " factor-high" : " factor-mid" : ""}`}>{model.priceFactor != null ? `${model.priceFactor}×` : "—"}</td>
-              <td className="num">{formatTokens(model.contextWindow)}</td>
-              <td className="num">{formatTokens(model.maxTokens)}</td>
-              <td className={`center${model.reasoning ? " cap-reasoning" : " cap-none"}`}>{model.reasoning ? "✓" : "—"}</td>
-              <td className={`center${model.images || model.input?.includes("image") ? " cap-vision" : " cap-none"}`}>{model.images || model.input?.includes("image") ? "✓" : "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-/** 模型 tab: Qoder first-class card + custom pi providers from models.json. */
-export function ModelTab() {
-  const t = useT();
-  const settings = useAtomValue(settingsAtom);
-  const updateSettings = useSetAtom(updateSettingsAtom);
-  const [snapshot, setSnapshot] = useState<ProvidersSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<EditorView>({ kind: "list" });
-  const [pat, setPat] = useState("");
-  const [patDirty, setPatDirty] = useState(false);
-  const [qoderBusy, setQoderBusy] = useState(false);
-  const [qoderRefreshing, setQoderRefreshing] = useState(false);
-  const [qoderEpoch, setQoderEpoch] = useState(0);
-  const [qoderMessage, setQoderMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const reload = useCallback(async (qoderModels?: ProvidersSnapshot["qoder"]["models"]) => {
-    setError(null);
-    try {
-      const next = await bridge.providersList();
-      if (qoderModels && qoderModels.length > 0) next.qoder = { configured: true, models: qoderModels };
-      setSnapshot(next);
-      // providers_list deliberately avoids the slow qoder subprocess; when qoder
-      // is configured, fill its models in the background via qoder_status — the
-      // backend's fast path reads the extension cache, so this is near-instant
-      // on repeat visits and only pays the subprocess once ever.
-      if (next.qoder.configured) {
-        void bridge
-          .qoderStatus(false)
-          .then((status) => {
-            setSnapshot((current) => (current ? { ...current, qoder: status } : current));
-          })
-          .catch(() => {
-            // keep the cheap configured/empty snapshot — a probe failure must not break the tab
-          });
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  const hiddenModels = settings?.hidden_models ?? [];
-
-  const persistHidden = async (savedProvider: string, finalProvider: string, ids: readonly string[]) => {
-    if (!settings) return;
-    const next = replaceProviderHiddenIds(settings.hidden_models, savedProvider, finalProvider, ids);
-    if (!sameHiddenModelEntries(settings.hidden_models ?? [], next)) await updateSettings({ hidden_models: next });
-  };
-
-  const saveProvider = async (input: ProviderSaveInput, hiddenIds: string[]) => {
-    await bridge.providerSave(input);
-    await persistHidden(input.originalName ?? "", input.name, hiddenIds);
-    await reload();
-    setView({ kind: "list" });
-  };
-
-  const deleteProvider = async (provider: ProviderInfo) => {
-    setDeleting(true);
-    setError(null);
-    try {
-      await bridge.providerDelete(provider.name);
-      await persistHidden(provider.name, "", []);
-      await reload();
-      setConfirmDelete(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const setupQoder = async () => {
-    if (!pat.trim()) return;
-    setQoderBusy(true);
-    setQoderMessage(null);
-    try {
-      const result = await bridge.qoderSetup(pat.trim());
-      if (result.ok) {
-        setPat("");
-        setPatDirty(false);
-        setQoderMessage({ kind: "ok", text: t("Qoder 已配置完成") });
-        await reload(result.models);
-      } else {
-        setQoderMessage({ kind: "error", text: result.error || t("Qoder 配置失败") });
-      }
-    } catch (e) {
-      setQoderMessage({ kind: "error", text: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setQoderBusy(false);
-    }
-  };
-
-  // Explicit model-list refresh: the ONLY path that pays the pi subprocess.
-  // Rows stay visible under a shimmer veil while reloading — never a flash of
-  // empty table — and re-enter with a stagger when fresh data lands.
-  const refreshQoderModels = async () => {
-    if (qoderRefreshing) return;
-    setQoderRefreshing(true);
-    try {
-      const status = await bridge.qoderStatus(true);
-      setSnapshot((current) => (current ? { ...current, qoder: status } : current));
-      setQoderEpoch((n) => n + 1);
-    } catch {
-      // refresh failure keeps the existing rows — stale beats empty
-    } finally {
-      setQoderRefreshing(false);
-    }
-  };
-
-  if (view.kind !== "list") {
-    const original = view.kind === "edit" ? snapshot?.providers.find((provider) => provider.name === view.name) : undefined;
-    if (view.kind === "edit" && !original) {
-      return (
-        <section className="settings-section">
-          <div className="settings-section-title">{t("编辑供应商")}</div>
-          <div className="state-detail">{loading ? t("正在读取供应商…") : t("供应商不存在或已被删除")}</div>
-          <button type="button" className="btn" onClick={() => setView({ kind: "list" })}>{t("返回")}</button>
-        </section>
-      );
-    }
-    return (
-      <Suspense fallback={<div className="state-block pv-loading"><div className="state-spinner" /><div className="state-title">{t("正在读取供应商…")}</div></div>}>
-        <ProviderEditor
-          key={view.kind === "edit" ? `edit-${view.name}` : "add-provider"}
-          original={original}
-          existingNames={(snapshot?.providers ?? []).map((provider) => provider.name)}
-          initialHiddenIds={pickProviderHiddenIds(hiddenModels, original?.name ?? "")}
-          onBack={() => setView({ kind: "list" })}
-          onSave={saveProvider}
-        />
-      </Suspense>
-    );
-  }
-
-  const qoder = snapshot?.qoder;
-  return (
-    <div className="model-tab">
-      <section className="settings-section qoder-card">
-        <div className="provider-card-head">
-          <div>
-            <div className="settings-section-title qoder-title-row">
-              Qoder
-              {qoder ? (
-                <>
-                  <span className={`qoder-status-dot${qoder.configured ? " ok" : " off"}`} />
-                  <span className="qoder-status-text">{qoder.configured ? t("已配置") : t("未配置")}</span>
-                </>
-              ) : null}
-            </div>
-            <div className="settings-row-hint">{t("国际版 Qoder 模型服务——使用 Personal Access Token 配置，凭据写入 pi 的 auth.json")}</div>
-          </div>
-          {qoder?.configured ? (
-            <button type="button" className="btn" disabled={qoderRefreshing} onClick={() => void refreshQoderModels()}>
-              {qoderRefreshing ? t("更新中…") : t("更新模型列表")}
-            </button>
-          ) : null}
-        </div>
-        {qoder?.configured ? (
-          <div className="qoder-status">
-            <div className="pv-muted-text">{t("可用模型")}: {qoder.models.length}</div>
-          </div>
-        ) : null}
-        <div className="qoder-setup">
-          <input
-            type="password"
-            value={patDirty || !qoder?.configured ? pat : "••••••••••••••••"}
-            onFocus={() => {
-              if (!patDirty && qoder?.configured) {
-                setPat("");
-                setPatDirty(true);
-              }
-            }}
-            onChange={(event) => {
-              setPat(event.target.value);
-              setPatDirty(true);
-            }}
-            placeholder={qoder?.configured ? t("输入新 PAT 以更新凭据") : "Personal Access Token"}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <button type="button" className="btn btn-primary" disabled={!pat.trim() || qoderBusy} onClick={() => void setupQoder()}>
-            {qoderBusy ? t("配置中…") : qoder?.configured ? t("更新凭据") : t("保存并获取模型")}
-          </button>
-        </div>
-        {qoderMessage ? <div className={`pv-notice ${qoderMessage.kind}`}>{qoderMessage.text}</div> : null}
-        {qoder && qoder.models.length > 0 ? <QoderModelsTable models={qoder.models} refreshing={qoderRefreshing} epoch={qoderEpoch} /> : qoder?.configured ? <div className="pv-muted-text qoder-empty-models">{t("已配置，但暂未探测到模型")}</div> : null}
-      </section>
-
-      <section className="settings-section">
-        <div className="provider-card-head">
-          <div>
-            <div className="settings-section-title">{t("自定义供应商")}</div>
-            <div className="settings-row-hint">{t("直接读写 pi 的 models.json/auth.json；未知字段原样保留")}</div>
-          </div>
-          <button type="button" className="btn btn-primary" onClick={() => setView({ kind: "add" })}>+ {t("添加供应商")}</button>
-        </div>
-
-        {error ? <div className="pv-notice error">{error}</div> : null}
-        {loading ? (
-          <div className="state-block pv-loading"><div className="state-spinner" /><div className="state-title">{t("正在读取供应商…")}</div></div>
-        ) : snapshot && snapshot.providers.length > 0 ? (
-          <div className="provider-list">
-            {snapshot.providers.map((provider) => (
-              <div key={provider.name} className="provider-list-row">
-                <div className="provider-list-main">
-                  <div className="provider-name-line">
-                    <strong className="pv-mono">{provider.name}</strong>
-                    <span className={`provider-status-badge${provider.hasKey ? " ok" : ""}`}>{provider.hasKey ? t("密钥已配置") : t("无密钥")}</span>
-                  </div>
-                  <div className="provider-meta">
-                    <span>{provider.baseUrl || t("未设置 Base URL")}</span>
-                    <span>{provider.api || t("默认 API")}</span>
-                    <span>{provider.models.length} {t("个模型")}</span>
-                  </div>
-                </div>
-                <div className="provider-list-actions">
-                  <button type="button" className="btn" onClick={() => setView({ kind: "edit", name: provider.name })}>{t("编辑")}</button>
-                  {confirmDelete === provider.name ? (
-                    <>
-                      <button type="button" className="btn btn-danger" disabled={deleting} onClick={() => void deleteProvider(provider)}>{deleting ? t("删除中…") : t("确认删除")}</button>
-                      <button type="button" className="btn btn-ghost" disabled={deleting} onClick={() => setConfirmDelete(null)}>{t("取消")}</button>
-                    </>
-                  ) : (
-                    <button type="button" className="btn btn-danger-ghost" onClick={() => setConfirmDelete(provider.name)}>{t("删除")}</button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="provider-empty">
-            <div>{t("尚未配置自定义供应商")}</div>
-            <button type="button" className="btn" onClick={() => setView({ kind: "add" })}>{t("添加第一个供应商")}</button>
-          </div>
-        )}
-      </section>
-    </div>
-  );
+export function ModelTab({
+	snapshot,
+	reload,
+	error,
+	draft,
+	setDraft,
+	view,
+	show,
+	dirty,
+	mark,
+}: {
+	snapshot: ProvidersSnapshot | null;
+	reload: () => void;
+	error: boolean;
+	draft: Connection | null;
+	setDraft: (v: Connection | null) => void;
+	view: string;
+	show: (v: string) => void;
+	dirty: boolean;
+	mark: (v: boolean) => void;
+}) {
+	const t = useT(),
+		{ go, busy, lock, toast } = useCenter(),
+		settings = useAtomValue(settingsAtom),
+		write = useSetAtom(updateSettingsAtom);
+	const [filter, select] = useState("全部"),
+		[query, find] = useState(""),
+		[remove, ask] = useState<ProviderInfo>(),
+		[replace, switchTo] = useState(""),
+		[edit, choose] = useState<ProviderInfo>(),
+		[refreshing, refresh] = useState(false),
+		[qoder, setQoder] = useState<ProvidersSnapshot["qoder"]>();
+	const providers = snapshot?.providers ?? [],
+		names = providers.map((c) => c.name),
+		service = view.startsWith("service:") ? directory[Number(view.slice(8))] : undefined;
+	const current = qoder ?? snapshot?.qoder,
+		revision = useRef(0);
+	useEffect(() => {
+		setQoder(undefined);
+		refresh(false);
+		if (!snapshot?.qoder.configured) return;
+		const id = ++revision.current;
+		void bridge
+			.qoderStatus(false)
+			.then((q) => {
+				if (id === revision.current) setQoder(q);
+			})
+			.catch(() => {});
+		return () => {
+			revision.current++;
+		};
+	}, [snapshot]);
+	const start = (source: string) => {
+		if (draft && draft.source !== source) {
+			switchTo(source);
+			return;
+		}
+		setDraft(draft ?? connection(source));
+		show("connect");
+	};
+	async function persist(from: string, to: string, ids: string[]) {
+		const next = replaceProviderHiddenIds(settings?.hidden_models, from, to, ids);
+		if (!sameHiddenModelEntries(settings?.hidden_models ?? [], next)) await write({ hidden_models: next });
+	}
+	async function save(input: ProviderSaveInput, ids: string[]) {
+		lock(true);
+		try {
+			await bridge.providerSave(input);
+			try {
+				await persist(input.originalName || "", input.name, ids);
+			} catch {
+				toast(t("供应商已保存，隐藏偏好未保存。"));
+			}
+			mark(false);
+			choose(undefined);
+			show("");
+			reload();
+		} finally {
+			lock(false);
+		}
+	}
+	async function erase(row: ProviderInfo) {
+		lock(true);
+		ask(undefined);
+		try {
+			await bridge.providerDelete(row.name);
+			show("");
+			reload();
+			try {
+				await persist(row.name, "", []);
+			} catch {
+				toast(t("隐藏偏好未保存。"));
+			}
+		} catch {
+			toast(t("删除失败，请重试。"));
+		} finally {
+			lock(false);
+		}
+	}
+	const count = providers.length + Number(!!current?.configured);
+	const list = providers.filter(
+		(p) =>
+			(!["第三方中转", "官方服务"].includes(filter) || (identify(p) ? "官方服务" : "第三方中转") === filter) && matches(query, p.name, ...p.models.map((m) => m.id)),
+	);
+	const detail = view.startsWith("detail:") ? providers.find((p) => p.name === view.slice(7)) : undefined;
+	const qVisible = current?.configured && filter !== "第三方中转" && matches(query, "Qoder", ...current.models.map((m) => m.id));
+	const openEditor = (provider?: ProviderInfo) => {
+		if (dirty) {
+			show("edit");
+			return;
+		}
+		choose(provider);
+		show("edit");
+	};
+	const guide = service?.method === "授权说明" || view === "help";
+	const products = directory.filter(
+		(c) =>
+			(filter === "全部" || filter === c.region || filter === c.method || (filter === "官方套餐" && ["套餐密钥", "访问令牌"].includes(c.method))) &&
+			matches(query, c.name, c.alias, c.plan, t(c.method)),
+	);
+	useEffect(() => {
+		if (view === "") {
+			select("全部");
+			find("");
+		}
+	}, [view]);
+	const back = () => {
+		select("全部");
+		find("");
+		show("");
+	};
+	return (
+		<>
+			{error && (
+				<Notice warn>
+					{t("无法读取供应商")}{" "}
+					<button className="link" onClick={reload}>
+						{t("重试")}
+					</button>
+				</Notice>
+			)}
+			{view === "connect" && draft ? (
+				<Connect
+					key={draft.source}
+					names={names}
+					draft={draft}
+					set={setDraft}
+					done={() => {
+						back();
+						reload();
+					}}
+				/>
+			) : view === "official" ? (
+				<>
+					<Head title={t("官方订阅与服务")} sub={t("选择已有的服务。应用会员、编程套餐和开发者 API 的权益并不通用。")} />
+					<div className="finder big">
+						<MIcon name="search" />
+						<input value={query} placeholder={t("搜索平台，如 Codex、智谱、Kimi…")} onChange={(e) => find(e.target.value)} />
+					</div>
+					<div className="filters">
+						<Seg items={["全部", "国内", "海外", "官方套餐", "开发者 API", "授权说明"]} value={filter} on={select} />
+						<small>
+							{products.length} / {directory.length}
+						</small>
+					</div>
+					<div className="products">
+						{products.map((c) => (
+							<button className="product" key={c.name} onClick={() => (c.method === "授权说明" ? show("service:" + directory.indexOf(c)) : start(c.name))}>
+								<Logo name={c.logo} />
+								<div className="grow">
+									<b>{t(c.name)}</b>
+									<small>{t(c.plan)}</small>
+								</div>
+								<span className="method">{t(c.method)}</span>
+								<MIcon name="chevron_right" />
+							</button>
+						))}
+					</div>
+					{!products.length && <div className="empty">{t("没有匹配的服务")}</div>}
+				</>
+			) : guide ? (
+				<>
+					<Head title={service ? t(service.name) : t("如何选择接入方式？")} sub={t(service?.plan || "按服务商提供的授权方式选择。")} />
+					<Notice warn>{t("网页会员不等于 API 授权。请核对官方支持的第三方接入方式，不要提供网页登录资料。")}</Notice>
+					<Section title={t("接入方式")}>
+						<Row title={t("开发者 API")} desc={t("已有服务地址和独立密钥？费用与会员分开。")}>
+							<button className="btn" onClick={() => start("relay")}>
+								{t("配置 API")}
+							</button>
+						</Row>
+						<Row title={t("官方订阅与服务")} desc={t("Qoder 支持官方 PAT。其他账号授权暂未接通。")}>
+							<button className="btn" onClick={() => show("official")}>
+								{t("浏览平台")}
+							</button>
+						</Row>
+					</Section>
+				</>
+			) : service ? (
+				<>
+					<Head title={t(service.name)} sub={t(service.plan)} />
+					<button className="btn primary" onClick={() => start(service.name)}>
+						{t("配置接入")}
+					</button>
+				</>
+			) : detail ? (
+				<>
+					<Head title={detail.name} sub={detail.api || t("默认 API")}>
+						<button className="btn" disabled={dirty && edit?.name !== detail.name} onClick={() => openEditor(detail)}>
+							{t("编辑")}
+						</button>
+					</Head>
+					<Section title={t("模型列表")}>
+						{detail.models.map((m) => (
+							<Row key={m.id} title={m.name || m.id} desc={m.id}>
+								{settings?.hidden_models?.includes(detail.name + "/" + m.id) && <small>{t("已隐藏")}</small>}
+							</Row>
+						))}
+					</Section>
+					<button className="btn danger" disabled={dirty} onClick={() => ask(detail)}>
+						{t("删除供应商")}
+					</button>
+				</>
+			) : view === "qoder" ? (
+				<>
+					<Head title="Qoder" sub={t("访问令牌")}>
+						<button className="btn" onClick={() => start("Qoder")}>
+							{t("更新凭据")}
+						</button>
+					</Head>
+					<button
+						className="btn"
+						disabled={refreshing}
+						onClick={async () => {
+							const id = ++revision.current;
+							refresh(true);
+							try {
+								const status = await bridge.qoderStatus(true);
+								if (id === revision.current) setQoder(status);
+							} catch {
+								if (id === revision.current) toast(t("更新失败"));
+							} finally {
+								if (id === revision.current) refresh(false);
+							}
+						}}
+					>
+						{t("更新模型列表")}
+					</button>
+					<QoderModelsTable models={current?.models ?? []} refreshing={refreshing} epoch={0} />
+				</>
+			) : view === "edit" ? null : (
+				<>
+					<Head title={t("模型接入")} sub={t("连接订阅账号或 API 服务，统一管理团队可用的模型。")} />
+					<div className="paths">
+						{[true, false].map((official) => (
+							<button
+								className="path"
+								key={String(official)}
+								onClick={() => {
+									if (official) {
+										select("全部");
+										find("");
+										show("official");
+									} else start("relay");
+								}}
+							>
+								<div className="logoRow">
+									{(official ? ["openai", "claude", "gemini", "qwen"] : ["openrouter", "siliconcloud", "aihubmix", "router"]).map((id) => (
+										<Logo key={id} name={id} />
+									))}
+									{official && <span className="logo count">+{directory.length - 4}</span>}
+								</div>
+								<h2>{t(official ? "官方订阅" : "第三方中转")}</h2>
+								<p>{t(official ? "使用官方账号、套餐或 API 接入。" : "填入服务地址与密钥，自动识别模型。")}</p>
+								<span className="action">
+									{t(official ? "浏览平台" : "添加中转")}
+									<MIcon name="arrow_forward" size={16} />
+								</span>
+							</button>
+						))}
+					</div>
+					{(draft || dirty) && (
+						<div className="resume">
+							<MIcon name="edit_note" />
+							<div className="grow">
+								<b>{t("待完成的接入")}</b>
+								<small>{draft?.name || edit?.name || t("未命名中转")}</small>
+							</div>
+							<button className="btn" onClick={() => go("drafts")}>
+								{t("继续配置")}
+							</button>
+						</div>
+					)}
+					<Section
+						plain
+						title={
+							<>
+								{t("已接入")} <em>{count}</em>
+							</>
+						}
+						right={<Seg items={["全部", "官方服务", "第三方中转"]} value={filter} on={select} />}
+					>
+						{count > 4 && (
+							<div className="finder">
+								<MIcon name="search" />
+								<input placeholder={t("搜索服务或模型")} value={query} onChange={(e) => find(e.target.value)} />
+							</div>
+						)}
+						<div className="box connections">
+							{qVisible && (
+								<button className="connection" onClick={() => show("qoder")}>
+									<Logo name="qoder" />
+									<b className="grow">Qoder</b>
+									<span className="modelsCount">
+										{current.models.length} {t("个模型")}
+									</span>
+									<span className="pill positive">
+										<i />
+										{t("已配置")}
+									</span>
+									<MIcon name="chevron_right" />
+								</button>
+							)}
+							{list.map((p) => (
+								<button className="connection" key={p.name} onClick={() => show("detail:" + p.name)}>
+									<Logo name={identify(p)?.logo ?? "router"} />
+									<div className="grow">
+										<b>{p.name}</b>
+										<small>
+											{p.api || t("默认 API")} · {endpoint(p.baseUrl || "")?.hostname}
+										</small>
+									</div>
+									<span className="modelsCount">
+										{p.models.length} {t("个模型")}
+									</span>
+									<span className={"pill " + (p.hasKey ? "positive" : "")}>
+										<i />
+										{t(p.hasKey ? "密钥已配置" : "无密钥")}
+									</span>
+									<MIcon name="chevron_right" />
+								</button>
+							))}
+							{!qVisible && !list.length && (
+								<div className="empty">{t(!snapshot && !error ? "正在读取供应商…" : count ? "没有匹配的服务" : "尚未配置自定义供应商")}</div>
+							)}
+						</div>
+					</Section>
+					<div className="endlink">
+						<button onClick={() => go("models")}>
+							<MIcon name="route" />
+							{t("模型与路由")}
+							<MIcon name="chevron_right" />
+						</button>
+						<button onClick={() => openEditor()}>{t(dirty ? "继续高级编辑" : "高级配置")}</button>
+						<button onClick={() => show("help")}>
+							<MIcon name="help" />
+							{t("如何选择接入方式？")}
+						</button>
+					</div>
+				</>
+			)}
+			{(view === "edit" || dirty) && (
+				<div hidden={view !== "edit"} className="pref-editor">
+					<Suspense fallback={t("正在读取供应商…")}>
+						<Editor
+							key={edit?.name ?? ""}
+							original={edit}
+							existingNames={names}
+							initialHiddenIds={pickProviderHiddenIds(settings?.hidden_models, edit?.name ?? "")}
+							onDirty={() => mark(true)}
+							onSave={save}
+							onBack={back}
+						/>
+					</Suspense>
+				</div>
+			)}
+			{replace && (
+				<Confirm title={t("替换当前接入草稿？")} desc={t("此操作不能撤销。")} cancel={() => switchTo("")}>
+					<button className="btn" onClick={() => switchTo("")}>
+						{t("取消")}
+					</button>
+					<button
+						className="btn red"
+						onClick={() => {
+							setDraft(connection(replace));
+							switchTo("");
+							show("connect");
+						}}
+					>
+						{t("替换")}
+					</button>
+				</Confirm>
+			)}
+			{remove && (
+				<Confirm title={t("删除供应商") + " · " + remove.name} desc={t("此操作不能撤销。")} cancel={() => ask(undefined)}>
+					<button className="btn" onClick={() => ask(undefined)}>
+						{t("取消")}
+					</button>
+					<button className="btn red" disabled={busy} onClick={() => erase(remove)}>
+						{t("确认删除")}
+					</button>
+				</Confirm>
+			)}
+		</>
+	);
 }

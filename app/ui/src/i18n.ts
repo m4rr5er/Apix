@@ -284,7 +284,8 @@ const en: Record<string, string> = {
 import { companyEn } from "./companyCopy";
 import { notebookEn } from "./notebook/copy";
 import { extensionEn } from "./extensions/copy";
-Object.assign(en, companyEn, notebookEn, extensionEn);
+import { settingsEn } from "./components/settings/copy";
+Object.assign(en, companyEn, notebookEn, extensionEn, settingsEn);
 
 export function translate(zh: string, lang: string | undefined): string {
   if (lang !== "en") return zh;

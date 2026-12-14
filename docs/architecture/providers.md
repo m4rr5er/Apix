@@ -18,23 +18,29 @@ Reference v1 types: `src/renderer/src/config/configTypes.ts`
    - reads models.json; marks which providers have auth.json keys; qoder exposed separately
 2. `provider_save(input) -> null`
    - `input = { originalName?: string|null, name, baseUrl?, api?, apiKey?, userAgent?, compat?, models: ModelItem[], modelOverrides? }`
-   - upsert into models.json (rename when originalName differs); write apiKey through to auth.json; atomic write (tmp+rename); preserve unknown fields of untouched providers verbatim
+   - create or edit using originalName; reject stale originals and name collisions (including an existing grant); write apiKey through to auth.json; atomic write (tmp+rename); preserve unknown fields of untouched providers verbatim
 3. `provider_delete(name) -> null` — remove from models.json AND auth.json
 4. `provider_fetch_models({ baseUrl, apiKey?, api? }) -> FetchedModel[]`
    - `FetchedModel = { id, name?, contextWindow?, maxTokens?, reasoning?, images? }`
-   - HTTP GET `{baseUrl}/models` (OpenAI-compatible), `Authorization: Bearer <key>` when present; 20s timeout; parse `data[]` entries
+   - HTTP GET `{baseUrl}/models`; Bearer by default, x-api-key for Anthropic or x-goog-api-key for Gemini. No redirects, URL credentials, query or fragment; 20s timeout, 4 MiB response limit. Empty lists allow manual model IDs.
 5. `qoder_setup({ pat }) -> { ok, models: FetchedModel[], error? }`
-   - FAITHFUL PORT of `src/main/config/qoderProviderSetup.ts` — READ IT FIRST. International only:
+   - International only:
      env `QODER_PERSONAL_ACCESS_TOKEN`, region fixed `global`; steps: spawn `node.exe <sdk_entry> --list-models`;
      if no qoder models found AND package not registered in `~/.pi/agent/settings.json` `packages[]` → install
-     following v1 exactly; retry list; write auth.json `qoder` entry
+     using the existing pi CLI; retry list; write auth.json `qoder` entry
    - pi location: `app/src-tauri/src/core/pihost/locate.rs` `locate_pi()` yields node_exe + sdk_entry
 6. `qoder_status() -> { configured: bool, models: FetchedModel[] }`
    - configured = auth.json has `qoder` key; models from fresh `--list-models` run when configured (reuse setup parsing)
 
 ## Frontend
 
-Use `app/ui/src/bridge.ts` for typed commands and `app/ui/src/components/settings/` for provider drafts. Locale strings live in `app/ui/src/i18n.ts`.
+Use `app/ui/src/bridge.ts` for typed commands and `app/ui/src/components/settings/` for provider drafts. Locale strings are merged into app/ui/src/i18n.ts from components/settings/copy.ts. The directory distinguishes API or plan credentials, PAT setup and informational entries. A listing does not grant account access. Standard connection drafts retain only bounded identifiers, protocol and a preset reference. User-entered endpoints, keys, headers, retrieved metadata and authorization are not in the journal. Advanced provider edits stay in memory and require save or discard.
+
+## Runtime packages
+
+- `runtime_status(route, online)` reads bounded package metadata from the selected SDK. Automatic checks are opt-in. Online checks compare fixed npm and mirror metadata endpoints and the Windows manual HTTPS proxy route. A fixed route never silently falls back. Timings represent metadata requests, not throughput. A conflicting mirror cannot supersede official metadata.
+- `runtime_install(route, expected, previous, ticket)` requires separate confirmation in the settings UI. Only direct and proxy routes to the official registry are eligible. Recheck local identity, stable upgrade direction, idle work and the exact release; validate the top-level tarball against the fresh npm SHA-512 before invoking bundled npm with lifecycle scripts disabled, no shell, isolated configuration and bounded execution. Dependencies use npm registry integrity checks. The mirror is never used to authorize an install. A one-shot runtime_cancel(ticket) request applies only to the matching operation before the publication step.
+- A new UUID directory under ApixData/runtime holds the isolated SDK. Verify the entry and version, check idle state again under the admission lock and atomically replace active.json. No global package changes, live host replacement, automatic restart or release publishing. Host configuration is captured on startup; the new SDK takes effect on next launch. Incomplete slots are not selected. Existing installations remain on disk. A supported Node distribution with bundled npm is required.
 
 ## Hard rules
 

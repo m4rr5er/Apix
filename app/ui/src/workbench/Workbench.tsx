@@ -256,7 +256,12 @@ export function Workbench({
 		[expanded, toggle] = useState(room.employee_ids.length === 1),
 		[memory, choose] = useState(""),
 		[project, scope] = useState<boolean | "shared">(false);
-	useEffect(() => {
+	useEffect(()=>{
+      const update=()=>resize(clamp(Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382)));
+      window.addEventListener('apix-work-width',update);
+      return ()=>window.removeEventListener('apix-work-width',update);
+    },[room]);
+    useEffect(() => {
 		if (panel === "project") scope(true);
 		else if (panel === "memory") scope(false);
 	}, [panel]);

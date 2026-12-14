@@ -16,6 +16,7 @@ export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
 
 /// Settings is a modal overlay, not a page — the sidebar gear toggles this.
 export const settingsOpenAtom = atom(false);
+export const settingsRiskAtom=atom<{busy:boolean; dirty:boolean; volatile:boolean}|null>(null);
 // Overlay, not a navigation replacement: keep the previous route and unsent drafts mounted.
 export const notebookOpenAtom = atom(false);
 
@@ -50,18 +51,25 @@ export const settingsAtom = atom<AppSettings | null>(null);
 
 export const loadSettingsAtom = atom(null, async (_get, set) => {
   try {
-    set(settingsAtom, await bridge.settingsGet());
+    const result=await bridge.settingsGet();
+    set(settingsAtom, current=>current??result);
   } catch {
     // settings read failure leaves null — pages render their own error states
   }
 });
 
-export const updateSettingsAtom = atom(null, async (get, set, patch: Partial<AppSettings>) => {
-  const cur = get(settingsAtom);
-  if (!cur) return;
-  const next = { ...cur, ...patch };
-  set(settingsAtom, next);
-  await bridge.settingsSet(next);
+// Serialize complete snapshots. A rejected write leaves the last confirmed
+// settings visible and must not poison the next unrelated save.
+let writes = Promise.resolve();
+export const updateSettingsAtom = atom(null, (get, set, patch: Partial<AppSettings>) => {
+  const request = writes.then(async () => {
+    const current = get(settingsAtom);
+    if (!current) throw Error("Settings are not available");
+    await bridge.settingsSet({ ...current, ...patch });
+    set(settingsAtom, latest => latest ? { ...latest,...patch } : latest);
+  });
+  writes = request.catch(() => undefined);
+  return request;
 });
 
 // ---- sessions ----
@@ -499,12 +507,20 @@ export const sidebarTabAtom = atom<SidebarTabId>("messages");
 // settings.theme already exists in the backend store ("dark" default) — the
 // atom layer derives + persists, App syncs document.documentElement.dataset.theme.
 
+export const pinnedRoomsAtom = atomWithStorage<string[]>("apix.ui.pinnedRooms", [], undefined, {getOnInit:true});
+const systemLight = atom(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: light)').matches);
+systemLight.onMount = set => {
+  const query=matchMedia('(prefers-color-scheme: light)');
+  const update=()=>set(query.matches);
+  update();query.addEventListener('change',update);
+  return ()=>query.removeEventListener('change',update);
+};
 export const themeAtom = atom(
-  (get) => (get(settingsAtom)?.theme === "light" ? "light" : "dark"),
+  (get) => (get(settingsAtom)?.theme === "light" || (get(settingsAtom)?.theme==='system' && get(systemLight)) ? "light" : "dark"),
   (get, set, next: "dark" | "light") => {
     const cur = get(settingsAtom);
     if (!cur) return;
-    void set(updateSettingsAtom, { theme: next });
+    void set(updateSettingsAtom, { theme: next }).catch(() => set(toastAtom, "Theme update failed"));
   },
 );
 
@@ -625,7 +641,7 @@ export const roomDraftsAtom = atom<Record<string, string>>({});
 export const pictureDraftsAtom = atom<Record<string, {reader:string;data:string}>>({});
 /** Exit guard needs draft presence, never the contents of ordinary conversations. */
 export const ordinaryDraftsAtom = atom<Record<string, true>>({});
-export const companyActionAtom = atom<"group" | "dm" | "archive" | null>(null);
+export const companyActionAtom = atom<"group" | "dm" | null>(null);
 export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.sessionId.startsWith("company-")));
 
 /// 员工名单版本 —— 只随「员工变更」推进。
