@@ -4,9 +4,15 @@ mod amendments;
 mod changes;
 pub use amendments::PriorOperation;
 mod continuation;
+pub mod knowledge;
+mod knowledge_guard;
 mod ledger;
 mod planning;
 mod records;
+mod restart;
+pub(crate) use restart::Rebuild;
+mod actions;
+pub use actions::ActionReview;
 mod review;
 mod routing;
 
@@ -130,6 +136,11 @@ pub struct Plan {
     pub independent_review: bool,
     #[serde(default)]
     pub allow_continuation: bool,
+    /// A pinned room checkpoint opts each tool-enabled attempt into a fresh worktree.
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub workspace_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge: Vec<knowledge::KnowledgeRef>,
 }
 #[derive(Serialize)]
 pub struct Acceptance {
@@ -138,6 +149,7 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub knowledge_stale: bool,
     pub plan: Plan,
     pub rev: i64,
     pub state: String,
@@ -195,6 +207,7 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
+            knowledge_stale: self.knowledge_input(room, &plan).is_err(),
             prior_operations: self.prior_operations(id)?,
             review_passed,
             plan,
@@ -205,7 +218,12 @@ impl CompanyStore {
         })
     }
     pub fn plans(&self, room: &str) -> Result<Vec<BoardPlan>, String> {
-        let mut stmt=self.conn.prepare("SELECT id FROM work_plans WHERE room_id=?1 ORDER BY state IN ('active','paused') DESC,created DESC,rowid DESC LIMIT 32").map_err(db)?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM work_plans WHERE room_id=?1 ORDER BY state IN ('active','paused') DESC,created DESC,rowid DESC LIMIT 32",
+            )
+            .map_err(db)?;
         let ids = stmt
             .query_map([room], |r| r.get::<_, String>(0))
             .map_err(db)?
@@ -237,7 +255,10 @@ impl CompanyStore {
         {
             return Err("Invalid task plan".into());
         }
+        if self.scene_pending(room)? {return Err("Reconcile the interrupted restore first".into())}
         let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("room unavailable")?;
+        if let Some(id)=&p.workspace_version { self.validate_scene(&r,id)?; }
+        self.knowledge_input(room, p)?;
         p.validate_review()?;
         for (i, n) in p.nodes.iter().enumerate() {
             if !short(&n.title, 1024)
@@ -259,7 +280,12 @@ impl CompanyStore {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let r = self.validate_plan(room, &p)?;
         let raw = serde_json::to_string(&p).map_err(|e| e.to_string())?;
-        let inserted=tx.execute("INSERT INTO work_plans(id,room_id,rev,state,plan,created) VALUES(?1,?2,1,'active',?3,?4) ON CONFLICT(id) DO NOTHING",params![p.id,room,raw,now_ms()]).map_err(db)?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO work_plans(id,room_id,rev,state,plan,created) VALUES(?1,?2,1,'active',?3,?4) ON CONFLICT(id) DO NOTHING",
+                params![p.id, room, raw, now_ms()],
+            )
+            .map_err(db)?;
         if inserted == 0 {
             if self.plan_row(room, &p.id)?.plan != p {
                 return Err("Task ID collision".into());
@@ -284,6 +310,7 @@ impl CompanyStore {
         if p.state != "active" || r.archived {
             return Ok(());
         }
+        let knowledge = self.knowledge_input(&r.id, &p.plan)?;
         for (i, n) in p.plan.nodes.iter().enumerate() {
             if p.turns[i].is_some()
                 || !n
@@ -296,7 +323,13 @@ impl CompanyStore {
             if !r.employee_ids.contains(&n.owner) || self.get_employee(&n.owner)?.is_none() {
                 return Err("Assignee is no longer a member".into());
             }
-            let mut body=format!("【任务】{}\n【验收要求】{}\n【本节点 {}】{}\n只完成此节点，简短汇报交付结果、证据与未完成项。其他节点由工作台调度。",p.plan.goal,p.plan.criteria,i+1,n.title);
+            let mut body = format!(
+                "【任务】{}\n【验收要求】{}\n【本节点 {}】{}\n只完成此节点，简短汇报交付结果、证据与未完成项。其他节点由工作台调度。",
+                p.plan.goal,
+                p.plan.criteria,
+                i + 1,
+                n.title
+            );
             for k in &n.after {
                 let t = p.turns[*k].as_ref().ok_or("missing input")?;
                 self.verify_delivery(p, *k, t)?;
@@ -309,14 +342,10 @@ impl CompanyStore {
                     excerpt
                 ));
             }
+            body.push_str(&knowledge);
             // Only the dispatch note is conversation history. Keep upstream excerpts in the assigned input.
             let employee = self.get_employee(&n.owner)?.ok_or("Assignee unavailable")?;
-            let notice = format!(
-                "{} · {} · {}",
-                i + 1,
-                employee.name,
-                n.title.chars().take(100).collect::<String>()
-            );
+            let notice = format!("{} · {} · {}", i + 1, employee.name, n.title.chars().take(100).collect::<String>());
             let m = Message::new(&r.id, self.next_seq(&r.id)?, AuthorKind::System, None, &notice);
             self.conn
                 .execute(
@@ -376,11 +405,11 @@ impl CompanyStore {
         if !matches!(p.state.as_str(), "active" | "paused") || !p.turns.iter().flatten().any(|x| x.id == t.id) {
             return Ok(false);
         }
-        if !r.employee_ids.contains(&t.employee_id) || self.get_employee(&t.employee_id)?.is_none() {
+        if p.knowledge_stale || !r.employee_ids.contains(&t.employee_id) || self.get_employee(&t.employee_id)?.is_none() {
             let mut blocked = current;
             blocked.status = TurnStatus::Blocked;
             blocked.ended_at = Some(now_ms());
-            blocked.error = Some("Assignee no longer a member".into());
+            blocked.error = Some("Assignee or task reference unavailable".into());
             self.update_turn(&blocked)?;
             tx.commit().map_err(db)?;
             return Ok(false);
@@ -393,6 +422,9 @@ impl CompanyStore {
             self.update_turn(&blocked)?;
             tx.commit().map_err(db)?;
             return Ok(false);
+        }
+        if delivered(t) && p.plan.workspace_version.is_some() && !p.plan.is_reviewer(&t.employee_id) {
+            self.node_candidate(t)?;
         }
         if delivered(t) && p.plan.is_reviewer(&t.employee_id) {
             self.seal_review(&p, t)?;
@@ -413,9 +445,14 @@ impl CompanyStore {
                 output
             };
             let mut msg = Message::new(&r.id, self.next_seq(&r.id)?, AuthorKind::Employee, Some(&t.employee_id), body);
+            // A reply can quote a restricted input. Keep it in the task, outside
+            // room history, digests, candidate extraction and future chat sessions.
+            if !p.plan.knowledge.is_empty() {
+                msg.body = "交付已保存，请在任务中核对本次依据。".into();
+            }
             msg.turn_id = Some(t.id.clone());
             self.insert_message(&msg)?;
-            self.touch_room(&r.id, &body.chars().take(40).collect::<String>(), true)?;
+            self.touch_room(&r.id, &msg.body.chars().take(40).collect::<String>(), true)?;
             self.enqueue_ready(&r, &self.plan_row(&r.id, &t.chain_id)?)?;
         }
         tx.commit().map_err(db)?;

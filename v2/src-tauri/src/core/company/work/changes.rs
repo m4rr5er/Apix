@@ -11,8 +11,7 @@ impl CompanyStore {
         }
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let p = self.plan_row(room, id)?;
-        if p.rev != rev || p.state != "active" || p.turns.is_empty() || !p.turns.iter().all(|t| t.as_ref().is_some_and(delivered))
-        {
+        if p.rev != rev || p.state != "active" || p.turns.is_empty() || !p.turns.iter().all(|t| t.as_ref().is_some_and(delivered)) {
             return Err("Task changed or incomplete".into());
         }
         if !p.prior_operations.is_empty() {
@@ -62,6 +61,9 @@ impl CompanyStore {
         if p.rev != rev || !matches!(p.state.as_str(), "active" | "paused") {
             return Err("Stale task revision or state".into());
         }
+        if action=="resume" && tx.query_row("SELECT EXISTS(SELECT 1 FROM work_rebuilds b JOIN turns t ON b.replacement=t.id WHERE t.chain_id=?1 AND t.room_id=?2 AND t.status='running')",params![id,room],|r|r.get::<_,bool>(0)).map_err(db)? {
+            return Err("Wait for text recovery to finish".into());
+        }
         let next = match action {
             "pause" if p.state == "active" => "paused",
             "resume" if p.state == "paused" && p.prior_operations.is_empty() => "active",
@@ -102,29 +104,38 @@ impl CompanyStore {
             || old.plan.allow_fallback != next.allow_fallback
             || old.plan.independent_review != next.independent_review
             || old.plan.allow_continuation != next.allow_continuation
+            || old.plan.workspace_version != next.workspace_version
             || old.plan == next
         {
             return Err("Stale or unchanged plan".into());
         }
-        if old.turns.iter().flatten().any(|t| {
-            (!interrupt && t.status == TurnStatus::Running)
-                || matches!(t.status, TurnStatus::Blocked | TurnStatus::Aborted | TurnStatus::Failed)
-        }) {
+        if !old.knowledge_stale
+            && old.turns.iter().flatten().any(|t| {
+                (!interrupt && t.status == TurnStatus::Running)
+                    || matches!(t.status, TurnStatus::Blocked | TurnStatus::Aborted | TurnStatus::Failed)
+            })
+        {
             return Err("Review outstanding operations before changing the plan".into());
         }
-        let all = old.plan.goal != next.goal || old.plan.criteria != next.criteria;
+        let all = old.plan.knowledge != next.knowledge || old.plan.goal != next.goal || old.plan.criteria != next.criteria;
         let mut changed = vec![true; next.nodes.len()];
         for (i, n) in next.nodes.iter().enumerate() {
             changed[i] = all || old.plan.nodes.get(i) != Some(n) || n.after.iter().any(|k| changed[*k]);
         }
         let now = now_ms();
-        tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",params![now,next.id,rev]).map_err(db)?;
+        tx.execute(
+            "INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",
+            params![now, next.id, rev],
+        )
+        .map_err(db)?;
         for (i, t) in old.turns.iter().enumerate() {
             if !changed.get(i).copied().unwrap_or(true) {
                 continue;
             }
             let Some(t) = t else { continue };
-            if t.status == TurnStatus::Running {
+            if t.status == TurnStatus::Running
+                || (old.knowledge_stale && matches!(t.status, TurnStatus::Blocked | TurnStatus::Failed | TurnStatus::Aborted))
+            {
                 // Fence the old writer before asking pi to stop. Its late events
                 // cannot publish a result or release a child on the new revision.
                 tx.execute(
@@ -137,7 +148,9 @@ impl CompanyStore {
                 blocked.error = Some("Superseded during execution; reconcile outstanding actions".into());
                 blocked.ended_at = Some(now);
                 self.update_turn(&blocked)?;
-                interrupted.push(t.clone());
+                if t.status == TurnStatus::Running {
+                    interrupted.push(t.clone());
+                }
             }
             tx.execute(
                 "INSERT INTO work_attempts(turn_id,plan_id,ordinal,rev,replaced_at) VALUES(?1,?2,?3,?4,?5)",
@@ -159,7 +172,7 @@ impl CompanyStore {
         if tx
             .execute(
                 "UPDATE work_plans SET plan=?1,rev=rev+1,state=CASE WHEN ?5 THEN 'paused' ELSE state END WHERE id=?2 AND room_id=?3 AND rev=?4",
-                params![data, next.id, room, rev,interrupt],
+                params![data, next.id, room, rev,interrupt || old.knowledge_stale],
             )
             .map_err(db)?
             != 1
@@ -175,10 +188,23 @@ impl CompanyStore {
     /// Reassign only an explicitly reviewed unsuccessful node. Paused plans stay paused.
     pub fn reassign(&self, room: &str, id: &str, rev: i64, turn: &str, owner: &str) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.replace_attempt(room, id, rev, turn, owner)?;
+        tx.commit().map_err(db)
+    }
+    pub(super) fn replace_attempt(&self, room: &str, id: &str, rev: i64, turn: &str, owner: &str) -> Result<Turn, String> {
+        let tx = &self.conn;
         let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("Room unavailable")?;
         let mut p = self.plan_row(room, id)?;
         if p.rev != rev
             || !matches!(p.state.as_str(), "active" | "paused")
+            || p.knowledge_stale
+            || tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM work_directories WHERE turn_id=?1 AND phase IN ('live','held'))",
+                    [turn],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db)?
             || owner == HR_EMPLOYEE_ID
             || !r.employee_ids.iter().any(|x| x == owner)
             || self.get_employee(owner)?.is_none()
@@ -202,7 +228,11 @@ impl CompanyStore {
         {
             return Err("Downstream work already started".into());
         }
-        tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",params![now_ms(),id,rev]).map_err(db)?;
+        tx.execute(
+            "INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",
+            params![now_ms(), id, rev],
+        )
+        .map_err(db)?;
         tx.execute(
             "INSERT INTO work_attempts(turn_id,plan_id,ordinal,rev,replaced_at) VALUES(?1,?2,?3,?4,?5)",
             params![turn, id, idx, rev, now_ms()],
@@ -245,6 +275,6 @@ impl CompanyStore {
         {
             return Err("Attempt changed".into());
         }
-        tx.commit().map_err(db)
+        Ok(t)
     }
 }

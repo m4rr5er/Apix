@@ -183,14 +183,27 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
             return Err(format!("invalid model ref: {m}"));
         }
     }
-    // Compatibility: older hosts omitted this key. New clients derive it from the
-    // session and tool call, never from names or model-supplied role card fields.
+    // Preserve legacy SDK receipts. Company HR is bound to the original owner
+    // message, even when the SDK regenerates tool IDs or restarts the model.
     use rusqlite::{params,OptionalExtension};
     use sha2::{Sha256,Digest};
     let operation=if v.get("operationKey").is_some(){Some(field(&v,"operationKey",512)?)}else{None};
     let normalized=serde_json::to_vec(&(&name,&role,&purpose,&persona,&skills,&chain)).map_err(|e|e.to_string())?;
     let fingerprint=Sha256::digest(normalized).iter().map(|b|format!("{b:02x}")).collect::<String>();
     let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+    let mut operation=operation;
+    let mut authorized=true;
+    if v.get("turnId").is_some() {
+        let turn=field(&v,"turnId",128)?;
+        let (room,message,live):(String,String,bool)=tx.query_row(
+            "SELECT t.room_id,m.id,t.status='running' AND r.archived=0 AND NOT EXISTS(SELECT 1 FROM work_settlements WHERE turn_id=t.id)
+             FROM turns t JOIN rooms r ON t.room_id=r.id JOIN messages m ON m.id=t.trigger_message_id AND m.room_id=r.id
+             JOIN work_dispatches d ON d.turn_id=t.id WHERE t.id=?1 AND t.employee_id='builtin-hr' AND m.author_kind='owner'
+             AND EXISTS(SELECT 1 FROM json_each(r.employee_ids) WHERE value=t.employee_id)",
+            [&turn],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(|_|"Missing HR instruction")?;
+        operation=Some(json!(["hr-owner-v1",room,message]).to_string());
+        authorized=live;
+    }
     if let Some(key)=&operation {
         let prior:Option<(String,String)>=tx.query_row("SELECT fingerprint,employee_id FROM hr_receipts WHERE operation_key=?1",[key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
         if let Some((hash,id))=prior {
@@ -198,6 +211,7 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
             return store.get_employee(&id)?.ok_or_else(||"Previous hire was removed; review the roster".to_string());
         }
     }
+    if !authorized {return Err("Inactive HR instruction".into())}
     let now = now_ms();
     let employee = Employee {
         id: uuid::Uuid::new_v4().to_string(),
@@ -348,6 +362,24 @@ mod tests {
         assert_eq!(s.list_employees().unwrap().len(),2);
     }
 
+    #[test]
+    fn recovery_hire_uses_the_owner_message_across_calls_and_reopen() {
+        let dir=tempfile::tempdir().unwrap(); let db=dir.path().join("company.db");
+        let s=CompanyStore::open(&db).unwrap();
+        s.conn.execute_batch("INSERT INTO rooms(id,kind,title,employee_ids,created_at,updated_at) VALUES('r','dm','test','[\"builtin-hr\"]',0,0);
+        INSERT INTO messages(id,room_id,seq,author_kind,body,created_at) VALUES('msg','r',1,'owner','test',0);
+        INSERT INTO turns(id,room_id,chain_id,trigger_message_id,employee_id,reason,status,created_at) VALUES('hr','r','c','msg','builtin-hr','owner-dm','running',0);
+        INSERT INTO work_dispatches VALUES('hr',0);").unwrap();
+        let request=|id:&str,name:&str|body(json!({"turnId":"hr","operationKey":id,"name":name,"role":"editor","purpose":"fixture"}));
+        let first=hire(&s,&request("sdk1","A")).unwrap();drop(s);
+        let s=CompanyStore::open(&db).unwrap();
+        assert_eq!(hire(&s,&request("sdk2","A")).unwrap().id,first.id);
+        assert!(hire(&s,&request("sdk3","B")).is_err());
+        s.quarantine_interrupted().unwrap();
+        assert_eq!(hire(&s,&request("sdk4","A")).unwrap().id,first.id);
+        s.delete_employee(&first.id).unwrap();assert!(hire(&s,&request("sdk5","A")).is_err());
+        assert!(s.list_employees().unwrap().is_empty());
+    }
     #[test]
     fn hire_rejects_blank_name_and_bad_model_ref() {
         let store = store();

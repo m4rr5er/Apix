@@ -10,7 +10,7 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 	const [status, setStatus] = useState<DirectoryStatus | null>(null);
 	const [error, setError] = useState(false);
 	const [reload, refresh] = useState(0);
-	const [review, select] = useState<{ turnId: string; evidence: string } | null>(null);
+	const [review, select] = useState<{ turnId: string; evidence: string; decisions: Record<string, string> } | null>(null);
 	useEffect(() => {
 		let active = true;
 		void workApi.directoryStatus(room.id).then(
@@ -44,6 +44,7 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 			</div>
 		);
 	const current = status.holds.find((h) => h.turnId === review?.turnId);
+	const uncertain = current?.actions.filter((a) => a.status !== "end") ?? [];
 	return (
 		<section className="mb-3 rounded-lg border border-solid border-edge p-3">
 			<b>{ct("工作目录待核对")}</b>
@@ -60,7 +61,7 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 							</span>
 						)}
 					</span>
-					<button className="co-btn is-sm" type="button" onClick={() => select({ turnId: hold.turnId, evidence: "" })}>
+					<button className="co-btn is-sm" type="button" onClick={() => select({ turnId: hold.turnId, evidence: "", decisions: {} })}>
 						{ct("核对工作目录")}
 					</button>
 				</div>
@@ -71,15 +72,55 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 						name={ct("核对工作目录")}
 						close={() => select(null)}
 						yes={ct("确认解除占用")}
-						off={!review.evidence.trim()}
+						off={!review.evidence.trim() || uncertain.some((a) => !review.decisions[a.reference])}
 						save={async () => {
-							await workApi.reviewDirectory(room.id, current.turnId, review.evidence.trim());
+							await workApi.reviewDirectory(
+								room.id,
+								current.turnId,
+								review.evidence.trim(),
+								uncertain.map((a) => ({
+									reference: a.reference,
+									decision: review.decisions[a.reference],
+									evidence: review.evidence.trim(),
+								})),
+							);
 							refresh((n) => n + 1);
 						}}
 					>
 						<p>{ct("请在原会话核对文件和外部操作，确认任务已停止。解除占用后，等待中的任务可以开始，暂停的任务仍需单独恢复。")}</p>
 						<p className="break-all text-caption text-secondary">{room.cwd}</p>
 						<AttemptEvidence roomId={room.id} id={current.turnId} />
+						{current.hire && (
+							<p className="break-all">
+								{ct("已查到建档回执，请勿重复招聘")} · {current.hire}
+							</p>
+						)}
+						{uncertain.map((a) => (
+							<div className="my-2 text-caption" key={a.reference}>
+								<b>
+									{a.name} · {a.reference.slice(0, 10)}
+								</b>{" "}
+								· {ct(a.status === "failed" ? "执行失败" : "执行结果未知")}
+								<div className="mt-1 flex flex-wrap gap-1">
+									{[
+										["applied", "已生效"],
+										["absent", "未生效"],
+										["resolved", "已另行处理"],
+									].map(([value, label]) => (
+										<button
+											type="button"
+											className={"co-btn is-sm " + (review.decisions[a.reference] === value ? "is-primary" : "")}
+											key={value}
+											aria-pressed={review.decisions[a.reference] === value}
+											onClick={() => select({ ...review, decisions: { ...review.decisions, [a.reference]: value } })}
+										>
+											{ct(label)}
+										</button>
+									))}
+								</div>
+							</div>
+						))}
+						{uncertain.length > 0 && <p className="text-caption text-secondary">{ct("请逐项核对后填写依据。结果不明时请保留占用。")}</p>}
 						<label>
 							{ct("核对结果")}
 							<textarea

@@ -553,7 +553,7 @@ impl CompanyService {
             let store = self.lock();
             let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
             let live=store.get_room(room_id)?.ok_or("Missing room")?;
-            if live.archived || live.employee_ids!=room.employee_ids || live.project_id!=room.project_id
+            if store.scene_pending(room_id)? || live.archived || live.employee_ids!=room.employee_ids || live.project_id!=room.project_id
                 || live.duty_employee_id!=room.duty_employee_id || live.reply_mode!=room.reply_mode
                 || audience.as_ref().is_some_and(|a| a!=&json!([live.project_id,live.employee_ids])) {
                 return Err("Room audience changed; review the draft before sending".into());
@@ -767,6 +767,7 @@ impl CompanyService {
 
         let facts=super::recall::rank(&trigger.body,facts,1800,18);
         let managed=trigger.author_kind==AuthorKind::System;
+        let restricted=managed && self.lock().has_knowledge(&turn.chain_id).unwrap_or(true);
         let mut visible_room=room.clone();
         if managed {visible_room.digest=None;}
         let mut ctx = compose_turn_context(&ContextInput {
@@ -790,7 +791,14 @@ impl CompanyService {
         if managed {session_id.push_str(&format!(":work:{}",turn.id));}
         else if trigger.image_reader.is_some(){session_id.push_str(&format!(":vision:{}",turn.id));}
         // 房间没绑工作区时，用它自己的目录——绝不把文件写进 app 的启动目录
-        let cwd = match room.cwd.clone() {
+        let variant=if managed {
+            match self.prepare_node_copy(&room,&turn).await {
+                Ok(copy)=>copy,
+                Err(reason)=>{self.finish_turn(&mut turn,&employee.id,&employee.name,Err(reason),0,vec![]).await;return}
+            }
+        }else{None};
+        if variant.is_some(){ctx.push_str("\n本节点在独立工作树中执行。仅修改当前副本的已跟踪文本，勿暂存、提交、改分支或写入其他目录。结果由工作台保存，等待人工核对。\n");}
+        let cwd = match variant.clone().or_else(||room.cwd.clone()) {
             Some(c) => c,
             None => {
                 let dir = self.workspace_root.join(&room.id);
@@ -867,10 +875,10 @@ impl CompanyService {
             return;
         }
         let mut rx = host.subscribe();
-        let turn_prompt = format!("{}
+        let turn_prompt = if managed { ctx } else { format!("{}
 
 【本轮】
-{}", ctx, trigger.body);
+{}", ctx, trigger.body) };
         let image=if let Some(reader)=trigger.image_reader.as_deref(){
             let source={
                 let store=self.lock();
@@ -888,12 +896,20 @@ impl CompanyService {
                 }
             }
         }else{None};
+        if variant.is_some() {
+            if let Err(reason)=self.verify_node_copy(&room,&turn,&cwd).await {
+                self.finish_turn(&mut turn,&employee.id,&employee.name,Err(reason),0,vec![]).await;return;
+            }
+        }
         let prepared=self.lock().prepare_dispatch(&turn,managed);
         if let Err(e)=prepared {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
             return;
         }
-        let sent=if let Some(data)=image {
+        let sent=if employee.id==HR_EMPLOYEE_ID {
+            let images=image.map(|data|vec![json!({"type":"image","data":data,"mimeType":"image/png"})]);
+            host.call(json!({"cmd":"prompt","sessionId":session_id,"message":turn_prompt,"hrTurn":turn.id,"images":images})).await
+        }else if let Some(data)=image {
             host.prompt_with_images(&session_id,&turn_prompt,vec![json!({"type":"image","data":data,"mimeType":"image/png"})]).await
         }else{host.prompt(&session_id, &turn_prompt).await};
         if let Err(e) = sent {
@@ -951,7 +967,7 @@ impl CompanyService {
                 let result = {
                     let store = self.lock();
                     match ty {
-                        "tool_execution_start" | "tool_execution_end" => store.record_tool(&turn, payload["toolCallId"].as_str().unwrap_or(""),ty=="tool_execution_end",payload["isError"]==true),
+                        "tool_execution_start" | "tool_execution_end" => store.observe_tool(&turn,&payload),
                         "compaction_start" | "compaction_end" | "auto_compaction_start" | "auto_compaction_end" => store.checkpoint(&turn,ty,&text).map(|_|()),
                         // Bound disk traffic on long streams. Never treat a partial reply as delivery.
                         "message_update" | "message_end" if saved_progress<64 && payload["message"]["role"]=="assistant" && (saved_progress==0 || last_saved.elapsed()>=Duration::from_secs(20))=>{
@@ -1010,7 +1026,7 @@ impl CompanyService {
                     // 不是增量（已核对 pi SDK）。所以推快照，UI 直接替换，不做拼接。
                     if payload.get("message").and_then(|m| m.get("role")).and_then(|r| r.as_str()) == Some("assistant") {
                         if let Some(text) = extract_text(&payload) {
-                            if !text.trim().is_empty() {
+                            if !restricted && !text.trim().is_empty() {
                                 self.emit(json!({ "kind": "turn-text", "roomId": turn.room_id, "turnId": turn.id, "text": text }));
                             }
                         }
@@ -1088,6 +1104,9 @@ impl CompanyService {
                 }
             }
         }
+        if failure.is_none() && !text.trim().is_empty() && variant.is_some(){
+            if let Err(reason)=self.seal_node_copy(&room,&turn).await{failure=Some(reason);}
+        }
         let outcome = match failure {
             Some(err) if text.trim().is_empty() => Err(err),
             Some(err) => Err(format!("{err}（已产出部分内容）")),
@@ -1137,7 +1156,7 @@ impl CompanyService {
                 Ok(true)=>{
                     if let Ok(text)=&outcome {
                         let _=self.compact_room(&turn.room_id);
-                        if turn.session_id.is_some() {self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);}
+                        if turn.session_id.is_some() && matches!(self.lock().has_knowledge(&turn.chain_id),Ok(false)) {self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);}
                     } else if let Err(reason)=&outcome {
                         self.system_message(&turn.room_id,&format!("{employee_name}：{}",friendly_turn_error(reason)));
                     }

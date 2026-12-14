@@ -1,7 +1,27 @@
 import type { Message, Turn } from "../company";
 
 export type PlanNode = { title: string; owner: string; after: number[] };
+export type KnowledgeRef = { key: string; rev: number; digest: string };
+export type KnowledgeScope = { room: string; project: string; members: string[]; epoch: number };
+export type Publication = {
+	reference: KnowledgeRef;
+	active: boolean;
+	body: string | null;
+	source: string;
+	created: number;
+	members: string[];
+	epoch: number;
+};
+export type KnowledgeBoard = { scope: KnowledgeScope; items: Publication[] };
+export type KnowledgeEdit = { scope: KnowledgeScope; key: string; expected: number; source: string; body: string | null };
+/** Replacement is explicit, even when a newer edition has the same text. */
+export function selectReference(items: KnowledgeRef[], next: KnowledgeRef) {
+	const rest = items.filter((i) => i.key !== next.key);
+	return items.some((i) => i.key === next.key && i.rev === next.rev && i.digest === next.digest) ? rest : [...rest, next];
+}
 export type Plan = {
+	workspace_version?: string;
+	knowledge?: KnowledgeRef[];
 	independent_review?: boolean;
 	allow_continuation?: boolean;
 	allow_fallback?: boolean;
@@ -12,6 +32,7 @@ export type Plan = {
 	nodes: PlanNode[];
 };
 export type BoardPlan = {
+	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
 	review_passed?: boolean | null;
 	acceptance?: { evidence: string; accepted: number } | null;
@@ -34,7 +55,7 @@ export function progress(p: BoardPlan) {
 	const delivered = p.turns.filter((t) => t?.status === "done" && t.output?.trim()).length;
 	const waiting = p.turns.some((t) => t && ["failed", "aborted", "blocked"].includes(t.status));
 	const complete = p.plan.nodes.length > 0 && delivered === p.plan.nodes.length && p.state === "active";
-	const review = complete && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
+	const review = complete && !p.knowledge_stale && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
 	return {
 		delivered,
 		review,
@@ -43,15 +64,17 @@ export function progress(p: BoardPlan) {
 				? "已验收"
 				: p.state === "cancelled"
 					? "已取消"
-					: p.state === "paused"
-						? "暂停新派工"
-						: review
-							? "待你验收"
-							: complete
-								? "复核未通过"
-								: waiting
-									? "需要处理"
-									: "进行中",
+					: p.knowledge_stale
+						? "依据待核对"
+						: p.state === "paused"
+							? "暂停新派工"
+							: review
+								? "待你验收"
+								: complete
+									? "复核未通过"
+									: waiting
+										? "需要处理"
+										: "进行中",
 	};
 }
 

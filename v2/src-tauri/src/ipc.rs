@@ -158,6 +158,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
         boundary,
     );
 
+    company.sync_project_access(&projects)?;
     // 记忆索引补齐 + 空闲会话回收（都是「开机一次、后台常驻」的维护任务）
     // 内置 HR 必须在册（幂等）：它是「招人 / 改员工」的唯一入口
     if let Err(err) = company.ensure_hr() {
@@ -270,13 +271,17 @@ pub async fn projects_add(state: State<'_, Arc<AppState>>, path: String, name: O
 #[tauri::command]
 pub async fn projects_remove(state: State<'_, Arc<AppState>>, id: String) -> Result<bool, String> {
     let mut store = state.projects.lock().await;
+    if store.get(&id).is_some() && id!=crate::core::projects::CHAT_PROJECT_ID {state.company.set_project_access(&id,false).await?;}
     store.remove(&id)
 }
 
 #[tauri::command]
 pub async fn projects_set_archived(state: State<'_, Arc<AppState>>, id: String, archived: bool) -> Result<(), String> {
     let mut store = state.projects.lock().await;
-    store.set_archived(&id, archived)
+    if archived && store.get(&id).is_some(){state.company.set_project_access(&id,false).await?;}
+    store.set_archived(&id, archived)?;
+    if !archived {state.company.set_project_access(&id,true).await?;}
+    Ok(())
 }
 
 #[tauri::command]
@@ -733,7 +738,8 @@ pub async fn company_delete_employee(state: State<'_, Arc<AppState>>, employee_i
     if employee_id == crate::core::company::types::HR_EMPLOYEE_ID {
         return Err("内置员工不能移除".to_string());
     }
-    state.company.delete_employee(&employee_id)
+    state.company.delete_employee(&employee_id)?;
+    state.company.refresh_access(None).await
 }
 
 #[tauri::command]
@@ -781,12 +787,15 @@ pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) 
 pub async fn company_update_room(state: State<'_, Arc<AppState>>, room_id: String, patch: Value) -> Result<Value, String> {
     let parsed: crate::core::company::service::RoomPatch =
         serde_json::from_value(patch).map_err(|e| format!("patch 参数非法：{e}"))?;
-    serde_json::to_value(state.company.update_room(&room_id, parsed)?).map_err(|e| e.to_string())
+    let room=state.company.update_room(&room_id, parsed)?;
+    state.company.refresh_access(Some(&room_id)).await?;
+    serde_json::to_value(room).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn company_archive_room(state: State<'_, Arc<AppState>>, room_id: String, archived: bool) -> Result<(), String> {
-    state.company.archive_room(&room_id, archived)
+    state.company.archive_room(&room_id, archived)?;
+    state.company.refresh_access(Some(&room_id)).await
 }
 
 #[tauri::command]

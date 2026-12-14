@@ -7,6 +7,8 @@ import { Avatar } from "../components/RoomPortrait";
 import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
+import { ScenePicker } from "./Scenes";
+import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
 import { Suggestions, AttemptEvidence } from "./Assistance";
 import {
@@ -104,6 +106,21 @@ export function PlanEditor({
 							onChange={(e) => set({ ...plan, criteria: e.target.value })}
 						/>
 					</label>
+					{room.project_id && room.kind === "group" && !room.employee_ids.includes("builtin-hr") && (
+						<ScenePicker
+							key={room.id}
+							roomId={room.id}
+							locked={!!initial.previous}
+							selected={plan.workspace_version}
+							choose={(workspace_version) => set((p) => ({ ...p, workspace_version }))}
+						/>
+					)}
+					<ReferencePicker
+						key={room.id}
+						room={room}
+						selected={plan.knowledge ?? []}
+						change={(knowledge) => set((p) => ({ ...p, knowledge }))}
+					/>
 					<Suggestions roomId={room.id} plan={plan} people={people} apply={set} />
 					{plan.nodes.map((n, i) => (
 						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
@@ -283,6 +300,11 @@ export function Tasks({
 									</summary>
 									<p className="my-2 whitespace-pre-wrap text-caption text-secondary">
 										{ct("验收要求")} · {p.plan.criteria}
+										{p.plan.workspace_version && (
+											<span className="block">
+												{ct("节点独立工作树")} · {p.plan.workspace_version.slice(0, 8)}
+											</span>
+										)}
 										{p.plan.independent_review && (
 											<span className="block">
 												{ct(
@@ -291,6 +313,17 @@ export function Tasks({
 											</span>
 										)}
 									</p>
+									{!!p.plan.knowledge?.length && (
+										<div className="my-2 break-words text-caption">
+											<b>{ct("本次依据")}</b>
+											{p.plan.knowledge.map((k) => (
+												<div key={k.key}>
+													{k.key} · v{k.rev} · {k.digest.slice(0, 10)}
+												</div>
+											))}
+											{p.knowledge_stale && <p className="text-danger">{ct("资料已变更或授权失效。旧结果仅供核对，继续前请修订任务。")}</p>}
+										</div>
+									)}
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
 											{ct("验收依据")} · {new Date(p.acceptance.accepted).toLocaleString()}
@@ -314,15 +347,19 @@ export function Tasks({
 													</span>
 												</summary>
 												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
-												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} />}
-												{t && canStart && ["active", "paused"].includes(p.state) && ["blocked", "failed", "aborted"].includes(t.status) && (
-													<button
-														className="co-btn is-sm"
-														onClick={() => reviewAttempt({ item: p, turnId: t.id, owner: n.owner, title: n.title })}
-													>
-														{ct("核对后重派")}
-													</button>
-												)}
+												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} reload={reload} />}
+												{t &&
+													!p.knowledge_stale &&
+													canStart &&
+													["active", "paused"].includes(p.state) &&
+													["blocked", "failed", "aborted"].includes(t.status) && (
+														<button
+															className="co-btn is-sm"
+															onClick={() => reviewAttempt({ item: p, turnId: t.id, owner: n.owner, title: n.title })}
+														>
+															{ct("核对后重派")}
+														</button>
+													)}
 											</details>
 										);
 									})}
@@ -330,7 +367,7 @@ export function Tasks({
 										<div className="mt-2 flex flex-wrap gap-1">
 											<button
 												className="co-btn is-sm"
-												disabled={busy}
+												disabled={busy || p.knowledge_stale}
 												onClick={() =>
 													p.prior_operations?.length
 														? ask({ item: p, action: "reconcile" })
@@ -339,7 +376,7 @@ export function Tasks({
 											>
 												{ct(p.prior_operations?.length ? "核对旧操作" : p.state === "paused" ? "恢复派工" : "暂停新派工")}
 											</button>
-											{!p.turns.some((t) => t && !["queued", "done", "running"].includes(t.status)) && (
+											{(p.knowledge_stale || !p.turns.some((t) => t && !["queued", "done", "running"].includes(t.status))) && (
 												<button className="co-btn is-sm" onClick={() => revise(p)}>
 													{ct("修订任务")}
 												</button>

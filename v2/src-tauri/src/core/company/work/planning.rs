@@ -71,7 +71,10 @@ impl CompanyService {
         let t = s.get_turn(turn)?.filter(|t| t.room_id == room).ok_or("Attempt unavailable")?;
         let latest = s.verified_checkpoint(&t)?;
         let (started,completed,failed):(i64,i64,i64)=s.conn.query_row("SELECT count(*) FILTER(WHERE kind='start'), count(*) FILTER(WHERE kind IN ('end','failed')), count(*) FILTER(WHERE kind='failed') FROM work_events WHERE turn_id=?1",[turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db)?;
-        Ok(json!({"latest":latest,"started":started,"completed":completed,"failed":failed}))
+        let recovery = s.rebuild_preview(&t).ok();
+        Ok(
+            json!({"latest":latest,"started":started,"completed":completed,"failed":failed,"actions":s.action_log(turn)?,"recovery":recovery}),
+        )
     }
 }
 #[cfg(test)]

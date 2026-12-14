@@ -50,11 +50,8 @@ pub(super) fn rank(query: &str, items: Vec<String>, mut chars: usize, limit: usi
 }
 impl CompanyStore {
     pub fn recall_project(&self, room: &str, employee: &str, project: &str, query: &str) -> Result<Vec<String>, String> {
-        let live = self
-            .get_room(room)?
-            .filter(|r| !r.archived && r.project_id.as_deref() == Some(project) && r.employee_ids.iter().any(|id| id == employee))
-            .ok_or("Project unavailable")?;
-        if employee == super::types::HR_EMPLOYEE_ID || project.is_empty() || live.project_id.is_none() {
+        // Management and automatic recall must agree, including after project archival.
+        if self.note_scope(room, employee)? != project {
             return Err("Invalid memory scope".into());
         }
         let mut stmt = self

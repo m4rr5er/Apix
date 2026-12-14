@@ -8,7 +8,11 @@ impl CompanyStore {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         self.recover_directories()?;
         tx.execute("UPDATE work_plans SET state='paused' WHERE state='active' AND id IN (SELECT chain_id FROM turns WHERE status IN ('running','queued'))",[]).map_err(db)?;
-        tx.execute("UPDATE employees SET status='paused' WHERE status='working' AND id IN (SELECT employee_id FROM turns WHERE status='running')",[]).map_err(db)?;
+        tx.execute(
+            "UPDATE employees SET status='paused' WHERE status='working' AND id IN (SELECT employee_id FROM turns WHERE status='running')",
+            [],
+        )
+        .map_err(db)?;
         tx.execute("UPDATE turns SET status='blocked',error='Interrupted; check previous actions before resubmitting', ended_at=?1 WHERE status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_nodes WHERE turn_id=turns.id))",[now_ms()]).map_err(db)?;
         tx.commit().map_err(db)
     }
@@ -85,11 +89,14 @@ impl CompanyStore {
             )
             .map_err(db)
     }
-    pub(super) fn note_scope(&self, room: &str, who: &str) -> Result<String, String> {
+    pub(in crate::core::company) fn note_scope(&self, room: &str, who: &str) -> Result<String, String> {
+        if self.get_employee(who)?.is_none() {
+            return Err("Employee unavailable".into());
+        }
         self.get_room(room)?
-            .filter(|r| r.employee_ids.iter().any(|x| x == who) && who != HR_EMPLOYEE_ID)
+            .filter(|r| !r.archived && r.employee_ids.iter().any(|x| x == who) && who != HR_EMPLOYEE_ID)
             .and_then(|r| r.project_id)
-            .filter(|id| !id.trim().is_empty())
+            .filter(|id| !id.trim().is_empty() && self.project_enabled(id).unwrap_or(false))
             .ok_or_else(|| "No employee/project binding".into())
     }
     pub fn note(&self, room: &str, who: &str, project: &str, body: &str) -> Result<(), String> {

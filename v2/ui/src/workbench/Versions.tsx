@@ -5,6 +5,7 @@ import { ct } from "../companyCopy";
 import { MIcon } from "../components/MIcon";
 import { Sheet } from "../pages/StaffControls";
 import { workApi } from "./api";
+import { Scenes } from "./Scenes";
 import { FileVersions } from "./FileVersions";
 
 const labels = { staged: "已暂存", workingTree: "未暂存", untracked: "未跟踪", conflicted: "冲突" };
@@ -76,7 +77,10 @@ export function Versions({ room }: { room: Room }) {
 					))}
 					{value.changes.length > 200 && <small>{ct("仅显示前 200 条变更")}</small>}
 					{value.branch === "apix/room/" + room.id && !room.archived && (
-						<FileVersions key={room.id} roomId={room.id} reload={() => reload((x) => x + 1)} />
+						<>
+							<Scenes key={room.id} roomId={room.id} reload={() => reload((x) => x + 1)} />
+							<FileVersions key={room.id} roomId={room.id} reload={() => reload((x) => x + 1)} />
+						</>
 					)}
 					<h3 className="mb-2 mt-5">{ct("提交历史")}</h3>
 					{value.logError && <p className="break-words text-caption text-secondary">{value.logError}</p>}

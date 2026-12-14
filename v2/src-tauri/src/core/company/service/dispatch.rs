@@ -51,6 +51,71 @@ impl CompanyService {
             .any(|t| overlap(&root, &t.directory)))
     }
 
+    /// Called with the company store locked, just like normal admission. The
+    /// read-only request has no pi session, but still uses a real employee slot.
+    pub(in crate::core::company) fn admit_rebuild<F>(
+        &self,
+        store: &CompanyStore,
+        t: &Turn,
+        reserve: F,
+    ) -> Result<super::super::work::Rebuild, String>
+    where
+        F: FnOnce() -> Result<super::super::work::Rebuild, String>,
+    {
+        let room = store.get_room(&t.room_id)?.ok_or("Room unavailable")?;
+        let live = store.turns_where("status='running'", &[])?;
+        let mut pool = self.running.lock().map_err(|_| "Runtime unavailable")?;
+        let draining = pool
+            .iter()
+            .filter(|(id, _)| !live.iter().any(|t| &t.id == *id))
+            .map(|(_, run)| run);
+        let local =
+            live.iter().filter(|x| x.room_id == room.id).count() + draining.clone().filter(|x| x.room_id == room.id).count();
+        if self.exiting.load(std::sync::atomic::Ordering::Acquire)
+            || live.iter().any(|x| x.employee_id == t.employee_id)
+            || pool.values().any(|x| x.employee_id == t.employee_id)
+            || available_slots(
+                room.parallel_limit,
+                local as u32,
+                (live.len() + draining.count()) as u32,
+                self.global_cap,
+            ) == 0
+        {
+            return Err("Employee or execution slot unavailable".into());
+        }
+        let directory = resolve_directory(&self.workspace_root, &room)?;
+        if store.directory_held(&directory)? || pool.values().any(|x| overlap(&directory, &x.directory)) {
+            return Err("Workspace busy".into());
+        }
+        let job = reserve()?;
+        pool.insert(
+            job.turn.id.clone(),
+            RunningTurn {
+                directory,
+                session_id: String::new(),
+                employee_id: t.employee_id.clone(),
+                room_id: t.room_id.clone(),
+            },
+        );
+        Ok(job)
+    }
+    /// Release only this one-shot worker, including when its IPC future is dropped.
+    pub(in crate::core::company) fn release_rebuild(self: &Arc<Self>, turn: &Turn) {
+        let rooms = {
+            let store = self.lock();
+            let _ = store.conn.execute(
+                "UPDATE turns SET status='blocked',ended_at=?2,error='Text recovery interrupted' WHERE id=?1 AND status='running'",
+                rusqlite::params![turn.id, now_ms()],
+            );
+            self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&turn.id);
+            store.pending_rooms().unwrap_or_default()
+        };
+        self.emit(json!({"kind":"turns","roomId":turn.room_id}));
+        for room in rooms {
+            self.pump(room);
+        }
+    }
+
     pub(super) fn claim_next(&self, room_id: &str) -> Result<Option<(Turn, PathBuf)>, String> {
         let store = self.lock();
         if self.exiting.load(std::sync::atomic::Ordering::Acquire) {
@@ -59,6 +124,7 @@ impl CompanyService {
         let Some(room) = store.get_room(room_id)?.filter(|r| !r.archived) else {
             return Ok(None);
         };
+        if store.scene_pending(room_id)? {return Ok(None)}
         let mut queue = store.dispatchable(room_id)?;
         if queue.is_empty() {
             return Ok(None);

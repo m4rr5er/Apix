@@ -27,11 +27,7 @@ pub(super) fn summary(raw: &str) -> Result<String, String> {
     let v = parse(raw)?;
     Ok(format!(
         "{} · {}",
-        if v.passed {
-            "文本复核通过"
-        } else {
-            "文本复核需返工"
-        },
+        if v.passed { "文本复核通过" } else { "文本复核需返工" },
         v.reason
     ))
 }
@@ -87,6 +83,9 @@ impl CompanyStore {
             results.push(json!({"step":p.plan.nodes[i].title,"attempt":upstream.id,"output":output,"failedTools":failures}));
         }
         let mut payload = json!({"goal":p.plan.goal,"criteria":p.plan.criteria,"review":p.plan.nodes.last().ok_or("No review")?.title,"deliveries":results});
+        if !p.plan.knowledge.is_empty() {
+            payload["sharedReferences"] = json!(self.knowledge_input(&t.room_id, &p.plan)?);
+        }
         let digest = ledger::fingerprint(&json!([p.plan.id, p.rev, t.id, t.employee_id, payload]).to_string());
         payload["candidate"] = json!(digest);
         let raw = payload.to_string();

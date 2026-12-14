@@ -21,7 +21,14 @@ impl CompanyStore {
         } else {
             "end"
         };
-        let valid:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND room_id=?2 AND employee_id=?3 AND chain_id=?4 AND status='running')",params![t.id,t.room_id,t.employee_id,t.chain_id],|r|r.get(0)).map_err(db)?;
+        let valid: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND room_id=?2 AND employee_id=?3 AND chain_id=?4 AND status='running')",
+                params![t.id, t.room_id, t.employee_id, t.chain_id],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
         if !valid {
             return Err("Inactive attempt".into());
         }
@@ -54,7 +61,14 @@ impl CompanyStore {
     /// bounded outputs and references go into snapshots, never raw tool payloads.
     pub fn checkpoint(&self, t: &Turn, phase: &str, progress: &str) -> Result<i64, String> {
         let (rev,ordinal):(i64,i64)=self.conn.query_row("SELECT p.rev,n.ordinal FROM work_plans p JOIN work_nodes n ON p.id=n.plan_id JOIN turns t ON t.id=n.turn_id WHERE t.id=?1 AND p.id=?2 AND p.room_id=?3 AND t.employee_id=?4 AND p.state IN ('active','paused') AND t.status='running'",params![t.id,t.chain_id,t.room_id,t.employee_id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db)?;
-        let (seq,events):(i64,i64)=self.conn.query_row("SELECT COALESCE(MAX(seq),0)+1,(SELECT count(*) FROM work_events WHERE turn_id=?1) FROM work_snapshots WHERE turn_id=?1",[&t.id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db)?;
+        let (seq, events): (i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(seq),0)+1,(SELECT count(*) FROM work_events WHERE turn_id=?1) FROM work_snapshots WHERE turn_id=?1",
+                [&t.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(db)?;
         if seq > 128 {
             return Err("Checkpoint limit exceeded; review progress".into());
         }
@@ -69,9 +83,13 @@ impl CompanyStore {
             summary
         };
         let input = self.trigger(&t.room_id, &t.trigger_message_id)?;
-        let body=json!({"version":2,"room":t.room_id,"employee":t.employee_id,"plan":t.chain_id,"rev":rev,"ordinal":ordinal,"turn":t.id,
+        self.check_knowledge_input(t, &input.body)?;
+        let scope = self.recovery_scope(t)?;
+        let workspace = self.scene_receipt(t)?;
+        let body = json!({"version":2,"scope":scope,"workspace":workspace,"receipts":self.receipt_hash(&t.id)?,"room":t.room_id,"employee":t.employee_id,"plan":t.chain_id,"rev":rev,"ordinal":ordinal,"turn":t.id,
             "input":t.trigger_message_id,"inputDigest":fingerprint(&input.body),"outputDigest":fingerprint(progress),
-            "seq":seq,"phase":phase,"progress":summary,"events":events}).to_string();
+            "seq":seq,"phase":phase,"progress":summary,"events":events})
+        .to_string();
         self.conn.execute("INSERT INTO work_snapshots(turn_id,seq,plan_id,rev,room,employee,phase,body,digest,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![t.id,seq,t.chain_id,rev,t.room_id,t.employee_id,phase,body,fingerprint(&body),now_ms()]).map_err(db)?;
         Ok(seq)
     }
@@ -98,12 +116,25 @@ impl CompanyStore {
         if v["version"] == 2 && v["inputDigest"] != fingerprint(&self.trigger(&t.room_id, &t.trigger_message_id)?.body) {
             return Err("Checkpoint input has changed".into());
         }
+        if let Some(hash) = v.get("receipts") {
+            let count = v["events"].as_i64().filter(|n| *n >= 0).ok_or("Invalid event count")?;
+            if hash != &self.receipt_prefix(&t.id, count)? {
+                return Err("Checkpoint receipts changed".into());
+            }
+        }
         Ok(Some(v))
     }
     /// A local plan amendment may retain an unchanged node. Verify its original
     /// contract against this revision, rather than accepting a missing checkpoint.
     pub(super) fn verify_delivery(&self, p: &BoardPlan, index: usize, t: &Turn) -> Result<(), String> {
+        self.knowledge_input(&t.room_id, &p.plan)?;
         let v = self.verified_checkpoint(t)?.ok_or("Missing delivery checkpoint")?;
+        if p.plan.workspace_version.is_some() && !p.plan.is_reviewer(&t.employee_id) {
+            self.node_candidate(t)?;
+            if v["workspace"] != self.scene_receipt(t)? {
+                return Err("Candidate version changed".into());
+            }
+        }
         if v["version"] != 2
             || v["ordinal"] != index
             || v["phase"] != "candidate"
@@ -126,7 +157,11 @@ impl CompanyStore {
                 )
                 .map_err(db)?;
             let old: Plan = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-            if old.goal != p.plan.goal || old.criteria != p.plan.criteria || old.nodes.get(index) != p.plan.nodes.get(index) {
+            if old.knowledge != p.plan.knowledge
+                || old.goal != p.plan.goal
+                || old.criteria != p.plan.criteria
+                || old.nodes.get(index) != p.plan.nodes.get(index)
+            {
                 return Err("Stale delivery contract".into());
             }
         }
@@ -139,7 +174,10 @@ mod tests {
     use super::*;
     fn running() -> (CompanyStore, Turn) {
         let s = super::super::super::work_tests::fixture();
-        let plan=serde_json::from_value(json!({"id":"probe","kind":"quick","goal":"check","criteria":"receipt","nodes":[{"owner":"chen","title":"check","after":[]}]})).unwrap();
+        let plan = serde_json::from_value(
+            json!({"id":"probe","kind":"quick","goal":"check","criteria":"receipt","nodes":[{"owner":"chen","title":"check","after":[]}]}),
+        )
+        .unwrap();
         s.create_plan("r", plan).unwrap();
         let mut t = s.active_turns("r").unwrap().remove(0);
         t.status = TurnStatus::Running;

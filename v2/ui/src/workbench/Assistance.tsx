@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Employee } from "../company";
+import { TextRecovery } from "./TextRecovery";
 import { ct } from "../companyCopy";
 import { workApi, type Evidence } from "./api";
 import type { Plan } from "./policy";
@@ -77,7 +78,7 @@ export function Suggestions({
 	);
 }
 /** Only read the evidence for an explicitly opened attempt. */
-export function AttemptEvidence({ roomId, id }: { roomId: string; id: string }) {
+export function AttemptEvidence({ roomId, id, reload }: { roomId: string; id: string; reload?: () => void }) {
 	const [busy, lock] = useState(false),
 		[data, set] = useState<Evidence | null>(null),
 		[error, fail] = useState(false);
@@ -110,6 +111,16 @@ export function AttemptEvidence({ roomId, id }: { roomId: string; id: string }) 
 						{ct("已收到回执")} {data.completed}/{data.started} · {ct("执行失败")} {data.failed}
 					</p>
 					{data.started !== data.completed && <p className="text-danger">{ct("仍有操作结果未知，不要重复执行。")}</p>}
+					{data.actions.map((a) => (
+						<p key={a.reference} className="break-words">
+							{a.name} · {a.reference.slice(0, 10)} ·{" "}
+							{ct(a.status === "end" ? "已收到回执" : a.status === "failed" ? "执行失败" : "执行结果未知")}{" "}
+							{a.decision && ct(a.decision === "applied" ? "已生效" : a.decision === "absent" ? "未生效" : "已另行处理")}
+						</p>
+					))}
+					{data.recovery && reload && (
+						<TextRecovery roomId={roomId} id={id} preview={data.recovery} progress={data.latest?.progress ?? ""} reload={reload} />
+					)}
 					{data.latest ? (
 						<>
 							<p>

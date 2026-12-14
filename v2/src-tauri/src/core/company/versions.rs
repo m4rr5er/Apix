@@ -12,6 +12,10 @@ use std::{
 };
 use uuid::Uuid;
 
+pub mod scene;
+#[cfg(test)]
+mod scene_tests;
+
 const LIMIT: u64 = 512 * 1024;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -325,6 +329,7 @@ impl CompanyService {
                 if live.archived
                     || live.cwd != room.cwd
                     || live.employee_ids != room.employee_ids
+                    || store.scene_pending(room_id)?
                     || self.directory_busy(&store,root)?
                     || !store.active_turns(room_id)?.is_empty()
                     || store

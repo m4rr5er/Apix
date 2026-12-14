@@ -119,6 +119,14 @@ CREATE INDEX IF NOT EXISTS idx_company_active ON turns(status,room_id,created_at
 CREATE TABLE IF NOT EXISTS chat_retries(original_id TEXT PRIMARY KEY,retry_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS work_files(id TEXT PRIMARY KEY,room TEXT NOT NULL,base TEXT NOT NULL,file TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,kind TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_work_files_room ON work_files(room,base,created);
+CREATE TABLE IF NOT EXISTS scene_objects(room TEXT NOT NULL,digest TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(room,digest));
+CREATE TABLE IF NOT EXISTS scene_versions(id TEXT PRIMARY KEY,room TEXT NOT NULL,base TEXT NOT NULL,kind TEXT NOT NULL,parent TEXT,manifest TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS scene_room ON scene_versions(room,created);
+CREATE TABLE IF NOT EXISTS scene_copies(id TEXT PRIMARY KEY,room TEXT NOT NULL,origin TEXT NOT NULL,turn_id TEXT UNIQUE,phase TEXT NOT NULL,result TEXT,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS scene_copy_room ON scene_copies(room,created);
+CREATE TABLE IF NOT EXISTS scene_operations(id TEXT PRIMARY KEY,room TEXT NOT NULL,source TEXT NOT NULL,protection TEXT NOT NULL,target TEXT NOT NULL,phase TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS scene_pending ON scene_operations(room) WHERE phase='pending';
+CREATE TABLE IF NOT EXISTS scene_applied(operation TEXT NOT NULL,file TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(operation,file));
 CREATE TABLE IF NOT EXISTS work_trees(room_id TEXT PRIMARY KEY,project TEXT NOT NULL,base TEXT NOT NULL,state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
@@ -130,6 +138,11 @@ CREATE TABLE IF NOT EXISTS work_revisions(plan_id TEXT NOT NULL, rev INTEGER NOT
 CREATE TABLE IF NOT EXISTS work_amendments(turn_id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,reviewed_rev INTEGER,evidence TEXT,reviewed_at INTEGER);
 CREATE INDEX IF NOT EXISTS idx_amendment_plan ON work_amendments(plan_id,reviewed_rev);
 CREATE TABLE IF NOT EXISTS work_attempts(turn_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, rev INTEGER NOT NULL, replaced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_rebuilds(
+ original TEXT PRIMARY KEY, replacement TEXT UNIQUE NOT NULL, checkpoint INTEGER NOT NULL,
+ manifest TEXT NOT NULL, evidence TEXT NOT NULL, next_step TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_action_names(turn_id TEXT NOT NULL,ref TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(turn_id,ref));
+CREATE TABLE IF NOT EXISTS work_action_reviews(turn_id TEXT NOT NULL,ref TEXT NOT NULL,decision TEXT NOT NULL,evidence TEXT NOT NULL,reviewed INTEGER NOT NULL,PRIMARY KEY(turn_id,ref));
 CREATE TABLE IF NOT EXISTS work_continuations(turn_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,owner_seq INTEGER NOT NULL,phase TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_reviews(turn_id TEXT PRIMARY KEY, candidate TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_routes(turn_id TEXT PRIMARY KEY, previous_id TEXT NOT NULL UNIQUE, model TEXT NOT NULL, depth INTEGER NOT NULL, grant_chain TEXT NOT NULL);
@@ -143,6 +156,23 @@ CREATE INDEX IF NOT EXISTS idx_directory_phase ON work_directories(phase,room_id
 CREATE TABLE IF NOT EXISTS work_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,turn_id TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,recorded INTEGER NOT NULL,UNIQUE(turn_id,kind,ref));
 CREATE TABLE IF NOT EXISTS work_snapshots(turn_id TEXT NOT NULL,seq INTEGER NOT NULL,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,room TEXT NOT NULL,employee TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(turn_id,seq));
 CREATE TABLE IF NOT EXISTS work_acceptances(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,reviewer TEXT NOT NULL,evidence TEXT NOT NULL,accepted INTEGER NOT NULL,PRIMARY KEY(plan_id,rev),FOREIGN KEY(plan_id,rev) REFERENCES work_revisions(plan_id,rev));
+CREATE TABLE IF NOT EXISTS knowledge_epochs(room TEXT PRIMARY KEY,epoch INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS knowledge_blocked(project TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS knowledge_versions(
+ room TEXT NOT NULL,project TEXT NOT NULL,key TEXT NOT NULL,rev INTEGER NOT NULL,
+ epoch INTEGER NOT NULL,audience TEXT NOT NULL,body TEXT,source TEXT NOT NULL,
+ digest TEXT NOT NULL,created INTEGER NOT NULL,publisher TEXT NOT NULL DEFAULT 'owner',
+ PRIMARY KEY(room,project,key,rev));
+-- An identical roster after a leave/rejoin must not reactivate old grants.
+CREATE TRIGGER IF NOT EXISTS knowledge_room AFTER UPDATE OF employee_ids,project_id,archived,kind ON rooms
+ WHEN OLD.employee_ids IS NOT NEW.employee_ids OR OLD.project_id IS NOT NEW.project_id
+ OR OLD.archived IS NOT NEW.archived OR OLD.kind IS NOT NEW.kind BEGIN
+ INSERT INTO knowledge_epochs VALUES(NEW.id,1) ON CONFLICT(room) DO UPDATE SET epoch=epoch+1;
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_employee AFTER DELETE ON employees BEGIN
+ INSERT INTO knowledge_epochs SELECT id,1 FROM rooms WHERE EXISTS(SELECT 1 FROM json_each(employee_ids) WHERE value=OLD.id)
+ ON CONFLICT(room) DO UPDATE SET epoch=epoch+1;
+END;
 CREATE TABLE IF NOT EXISTS work_notes(project TEXT NOT NULL, employee TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,employee,body));
 "#;
 

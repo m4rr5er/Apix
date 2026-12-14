@@ -113,7 +113,12 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
     // 5) 本轮任务
     out.push('\n');
     out.push_str("【现在轮到你】\n");
-    out.push_str(&render_message(i.trigger, i.members));
+    // Managed inputs are bounded by the task builder. Clipping can silently drop a constraint.
+    if i.trigger.author_kind == AuthorKind::System {
+        out.push_str(&i.trigger.body);
+    } else {
+        out.push_str(&render_message(i.trigger, i.members));
+    }
     out.push('\n');
     if i.depth > 0 {
         out.push_str(&format!(

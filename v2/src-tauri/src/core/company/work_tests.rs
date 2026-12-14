@@ -489,6 +489,7 @@ fn project_notes_require_an_exact_project_and_a_member() {
 }
 
 mod directory_tests;
+mod knowledge_tests;
 
 /// No network or SDK. Exercise actual stdio dispatch, retry boundaries, and a two-parent join.
 #[tokio::test]

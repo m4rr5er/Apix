@@ -96,8 +96,8 @@ async fn lost_tool_receipt_blocks_overlapping_room_after_restart() {
     let status = new.directory_status(&a.id).unwrap();
     assert_eq!(status["holds"][0]["missing"], 1);
     assert_eq!(new.directory_status(&b.id).unwrap(), json!({"blocked":true,"holds":[]}));
-    assert!(new.review_directory(&b.id, &first.id, "wrong room").is_err());
-    assert!(new.review_directory(&a.id, &first.id, "  ").is_err());
+    assert!(new.review_directory(&b.id, &first.id, "wrong room", &[]).is_err());
+    assert!(new.review_directory(&a.id, &first.id, "  ", &[]).is_err());
     assert!(new
         .update_room(
             &a.id,
@@ -108,8 +108,21 @@ async fn lost_tool_receipt_blocks_overlapping_room_after_restart() {
         )
         .is_err());
     assert_eq!(new.list_turns(&b.id).unwrap()[0].status, TurnStatus::Queued);
-    new.review_directory(&a.id, &first.id, "Verified local tool stopped").unwrap();
-    assert!(new.review_directory(&a.id, &first.id, "duplicate").is_err());
+    assert!(new
+        .review_directory(&a.id, &first.id, "Verified local tool stopped", &[])
+        .is_err());
+    let mut review = ActionReview {
+        reference: "wrong".into(),
+        decision: "absent".into(),
+        evidence: "no changes".into(),
+    };
+    assert!(new
+        .review_directory(&a.id, &first.id, "checked", std::slice::from_ref(&review))
+        .is_err());
+    review.reference = status["holds"][0]["actions"][0]["reference"].as_str().unwrap().to_string();
+    new.review_directory(&a.id, &first.id, "Verified local tool stopped", &[review])
+        .unwrap();
+    assert!(new.review_directory(&a.id, &first.id, "duplicate", &[]).is_err());
     assert_eq!(new.directory_status(&b.id).unwrap()["blocked"], false);
     assert_eq!(new.list_turns(&b.id).unwrap()[0].status, TurnStatus::Running);
     assert_eq!(new.list_turns(&a.id).unwrap()[0].status, TurnStatus::Blocked);
@@ -171,6 +184,23 @@ async fn paired_receipts_do_not_leave_a_permanent_hold() {
     s.quarantine_interrupted().unwrap();
     drop(s);
     assert_eq!(svc.directory_status(&a.id).unwrap(), json!({"blocked":false,"holds":[]}));
+}
+#[tokio::test(flavor = "current_thread")]
+async fn recovery_cannot_reassign_before_review_or_replay_an_unknown_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let room = create(&svc, dir.path());
+    let mut t = start(&svc, &room, "fenced", "chen");
+    let s = svc.lock();
+    t.session_id = Some("attempt".into());
+    s.update_turn(&t).unwrap();
+    s.prepare_dispatch(&t, true).unwrap();
+    s.record_tool(&t, "unknown", false, false).unwrap();
+    s.quarantine_interrupted().unwrap();
+    assert!(
+        s.reassign(&room.id, "fenced", 1, &t.id, "chen").is_err(),
+        "unreviewed replay queued"
+    );
 }
 #[tokio::test(flavor = "current_thread")]
 async fn adjacent_directories_do_not_interfere() {

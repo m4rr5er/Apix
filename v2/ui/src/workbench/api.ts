@@ -15,7 +15,18 @@ export const exitApi = {
 import type { BoardPlan, Plan, PlanAction } from "./policy";
 
 export type ProjectBaseline = { root: string; head: string; dirty: boolean };
+export type ActionRecord = {
+	reference: string;
+	status: "end" | "failed" | "unknown";
+	name: string;
+	started: number;
+	decision: string | null;
+};
+export type ActionReview = { reference: string; decision: string; evidence: string };
+export type RecoveryPreview = { manifest: string; model: string; rev: number; checkpoint: number };
 export type Evidence = {
+	actions: ActionRecord[];
+	recovery: RecoveryPreview | null;
 	latest: { seq: number; rev: number; phase: string; progress: string } | null;
 	started: number;
 	completed: number;
@@ -28,12 +39,44 @@ export type RestorePreview = {
 	digest: string;
 	changes: { start: number; end: number; from: number; to: number }[];
 };
-export type DirectoryHold = { turnId: string; employeeId: string; missing: number; unknown: boolean; updated: number };
+export type DirectoryHold = {
+	actions: ActionRecord[];
+	hire: string | null;
+	turnId: string;
+	employeeId: string;
+	missing: number;
+	unknown: boolean;
+	updated: number;
+};
 export type DirectoryStatus = { blocked: boolean; holds: DirectoryHold[] };
+import type { KnowledgeBoard, KnowledgeEdit } from "./policy";
+export type SceneVersion = { id: string; kind: string; created: number; parent: string | null; digest: string; tasks: number };
+export type SceneBoard = {
+	versions: SceneVersion[];
+	copies: { id: string; turn: string | null; origin: string; result: string | null; phase: string; path: string }[];
+	pending: string | null;
+};
+export type ScenePreview = {
+	token: string;
+	changes: { file: string; before: string; after: string; base: string | null; conflict: boolean }[];
+};
+export type SceneWrite =
+	| { action: "save" }
+	| { action: "fork" | "capture"; id: string }
+	| { action: "apply"; id: string; merge: boolean; token: string; choices: Record<string, "current" | "incoming"> }
+	| { action: "recover"; id: string; undo: boolean };
 export const workApi = {
+	scenes: (roomId: string) => invoke<SceneBoard>("company_scene", { roomId, request: { action: "list" } }),
+	scenePreview: (roomId: string, id: string, merge: boolean) =>
+		invoke<ScenePreview>("company_scene", { roomId, request: { action: "preview", id, merge } }),
+	sceneWrite: (roomId: string, request: SceneWrite) => invoke<unknown>("company_scene", { roomId, request }),
+	knowledge: (roomId: string, projectId: string, edit?: KnowledgeEdit) =>
+		invoke<KnowledgeBoard>("company_knowledge", { roomId, projectId, edit: edit ?? null }),
 	directoryStatus: (roomId: string) => invoke<DirectoryStatus>("company_directory_status", { roomId }),
-	reviewDirectory: (roomId: string, turnId: string, evidence: string) =>
-		invoke<void>("company_directory_review", { roomId, turnId, evidence }),
+	reviewDirectory: (roomId: string, turnId: string, evidence: string, actions: ActionReview[]) =>
+		invoke<void>("company_directory_review", { roomId, turnId, evidence, actions }),
+	rebuild: (roomId: string, turnId: string, preview: RecoveryPreview, nextStep: string) =>
+		invoke<void>("company_text_rebuild", { roomId, turnId, rev: preview.rev, manifest: preview.manifest, nextStep }),
 	versions: (roomId: string) => invoke<FileVersion[]>("company_file_version", { roomId, request: { action: "list" } }),
 	inspectFile: (roomId: string, file: string) =>
 		invoke<{ digest: string }>("company_file_version", { roomId, request: { action: "inspect", file } }),

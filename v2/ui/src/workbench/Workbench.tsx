@@ -67,6 +67,7 @@ function EmployeeUsage({ session, live }: { session: string; live: boolean }) {
 		</span>
 	);
 }
+import { SharedKnowledge, canShare } from "./Knowledge";
 function Notes({ room, employee }: { room: Room; employee: Employee }) {
 	const [text, change] = useState(""),
 		[list, set] = useState<string[] | null>(null),
@@ -221,7 +222,7 @@ export function Workbench({
 	const [width, resize] = useState(() => clamp(Number(localStorage.getItem("apix.work.width")) || 380)),
 		[expanded, toggle] = useState(false),
 		[memory, choose] = useState(""),
-		[project, scope] = useState(false);
+		[project, scope] = useState<boolean | "shared">(false);
 	const [plans, set] = useState<BoardPlan[]>([]),
 		[error, fail] = useState(""),
 		[revision, refresh] = useState(0);
@@ -420,8 +421,20 @@ export function Workbench({
 									{ct(flag ? "项目记忆" : "全局记忆")}
 								</button>
 							))}
+							{canShare(room) && (
+								<button className={"co-btn is-sm " + (project === "shared" ? "is-on" : "is-ghost")} onClick={() => scope("shared")}>
+									{ct("共享资料")}
+								</button>
+							)}
 						</div>
-						{project ? (
+						{project === "shared" && canShare(room) ? (
+							<SharedKnowledge
+								key={JSON.stringify([room.id, room.project_id, room.employee_ids])}
+								room={room}
+								members={members}
+								changed={() => refresh((v) => v + 1)}
+							/>
+						) : project === true ? (
 							<Notes key={person.id} room={room} employee={person} />
 						) : (
 							<div className="staff">

@@ -12,6 +12,17 @@ test("approval IDs match employee and room, never pieces of UUIDs", () => {
 	assert.ok(!match("company-team-beta-employee-1"));
 	assert.ok(!match("company-team-alpha-employee-1:work:"));
 });
+test("replacing a publication requires an explicit selection and stale work cannot be signed off", () => {
+	const { selectReference } = loadTsCommonJs("v2/ui/src/workbench/policy.ts");
+	const old = { key: "list", rev: 1, digest: "a" },
+		next = { ...old, rev: 2, digest: "b" };
+	assert.deepEqual(JSON.parse(JSON.stringify(selectReference([old], next))), [next]);
+	assert.equal(selectReference([next], next).length, 0);
+	const done = { status: "done", output: "ok" };
+	const board = { plan, state: "active", turns: [done, done], knowledge_stale: true };
+	assert.equal(progress(board).review, false);
+	assert.equal(progress(board).label, "依据待核对");
+});
 const node = (owner, after = []) => ({ title: "step", owner, after });
 const plan = { id: "abc", goal: "read", criteria: "trace", kind: "quick", nodes: [node("a"), node("b", [0])] };
 test("one employee reply is not a verified delivery", () => {

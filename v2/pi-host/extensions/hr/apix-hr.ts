@@ -54,7 +54,12 @@ export default function apixHrExtension(pi: ExtensionAPI): void {
 		return;
 	}
 
-	pi.registerTool({
+    // The host supplies the attempt identity outside the model's schema.
+    let instruction: string | null = null;
+    pi.events.on("apix:hr-instruction", (id: unknown) => {
+        instruction = typeof id === "string" && id.length <= 128 ? id : null;
+    });
+    pi.registerTool({
 		name: "hire_employee",
 		label: "Hire employee",
 		description:
@@ -68,11 +73,13 @@ export default function apixHrExtension(pi: ExtensionAPI): void {
 		parameters: HireParams,
 
 		async execute(toolCallId, params, signal, _onUpdate, ctx) {
-   // Never let a model choose the replay key. One SDK tool invocation, one receipt.
+   // The standalone HR chat uses its user entry as its local instruction.
+   if (!instruction) throw new Error("Missing HR instruction");
    const session = ctx.sessionManager.getSessionId();
    if (!session || !toolCallId) throw new Error("Missing hire invocation identity");
    const body = JSON.stringify({
-    operationKey: JSON.stringify([session,toolCallId]),
+    operationKey: JSON.stringify([session,instruction]),
+    ...(instruction.startsWith("standalone:") ? {} : {turnId:instruction}),
 				name: params.name,
 				role: params.role,
 				purpose: params.purpose,

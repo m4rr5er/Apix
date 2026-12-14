@@ -38,13 +38,10 @@ impl CompanyStore {
             return Ok(false);
         }
         let p = self.plan_row(&t.room_id, &t.chain_id)?;
-        if !p.plan.allow_fallback
+        if p.knowledge_stale
+            || !p.plan.allow_fallback
             || p.state != "active"
-            || !p
-                .turns
-                .iter()
-                .flatten()
-                .any(|x| x.id == t.id && x.status == TurnStatus::Running)
+            || !p.turns.iter().flatten().any(|x| x.id == t.id && x.status == TurnStatus::Running)
         {
             return Ok(false);
         }
@@ -58,11 +55,9 @@ impl CompanyStore {
             return Ok(false);
         }
         self.conn
-            .query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM work_events WHERE turn_id=?1)",
-                [&t.id],
-                |row| row.get(0),
-            )
+            .query_row("SELECT NOT EXISTS(SELECT 1 FROM work_events WHERE turn_id=?1)", [&t.id], |row| {
+                row.get(0)
+            })
             .map_err(db)
     }
     pub fn selected_model(&self, t: &Turn, e: &Employee) -> Result<Option<String>, String> {

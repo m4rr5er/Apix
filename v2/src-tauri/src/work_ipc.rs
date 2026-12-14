@@ -1,10 +1,75 @@
 //! The workbench uses the same company service, dispatcher and pi sessions as room chat.
+use crate::core::company::work::knowledge::{KnowledgeBoard, KnowledgeEdit};
 use crate::{
     core::company::work::{BoardPlan, Plan},
     ipc::AppState,
 };
 use std::sync::Arc;
+
+#[tauri::command]
+pub async fn company_knowledge(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    project_id: String,
+    edit: Option<KnowledgeEdit>,
+) -> Result<KnowledgeBoard, String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    let projects = state.projects.lock().await;
+    projects
+        .get(&project_id)
+        .filter(|p| !p.archived)
+        .ok_or("Project unavailable")?;
+    state.company.knowledge(&room_id, &project_id, edit).await
+}
 use tauri::State;
+
+/// Resolve both paths on the host and keep project archive/removal out of the operation.
+#[tauri::command]
+pub async fn company_scene(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    request: crate::core::company::versions::scene::SceneAction,
+) -> Result<serde_json::Value, String> {
+    use crate::core::company::versions::scene::SceneAction;
+    uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
+    // A refresh may arrive before the save that triggered it has returned.
+    // Mutations take exclusive admission and revalidate on entry.
+    let _reader = if matches!(&request, SceneAction::List | SceneAction::Preview { .. }) {
+        Some(
+            tokio::time::timeout(std::time::Duration::from_secs(10), state.work_admission.read())
+                .await
+                .map_err(|_| "Workspace busy")?,
+        )
+    } else {
+        None
+    };
+    let _writer = if _reader.is_none() {
+        Some(
+            tokio::time::timeout(std::time::Duration::from_secs(5), state.work_admission.write())
+                .await
+                .map_err(|_| "Workspace busy")?,
+        )
+    } else {
+        None
+    };
+    let project = state.company.get_room(&room_id)?.project_id.ok_or("No project")?;
+    let projects = state.projects.lock().await;
+    let registered = projects
+        .get(&project)
+        .filter(|p| !p.archived && p.id != crate::core::projects::CHAT_PROJECT_ID)
+        .ok_or("Project unavailable")?;
+    if matches!(&request, SceneAction::Apply { .. } | SceneAction::Recover { .. }) {
+        if let Some(host) = &state.pihost {
+            if !host.busy_sessions().await?.is_empty() {
+                return Err("Wait for active sessions".into());
+            }
+        }
+    }
+    state
+        .company
+        .scene(&room_id, std::path::Path::new(&registered.path), request)
+        .await
+}
 
 #[tauri::command]
 pub async fn company_file_version(
@@ -86,11 +151,32 @@ pub async fn company_directory_review(
     room_id: String,
     turn_id: String,
     evidence: String,
+    actions: Option<Vec<crate::core::company::work::ActionReview>>,
 ) -> Result<(), String> {
     uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
     uuid::Uuid::parse_str(&turn_id).map_err(|_| "Invalid attempt")?;
     let _guard = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
-    state.company.review_directory(&room_id, &turn_id, &evidence)
+    state
+        .company
+        .review_directory(&room_id, &turn_id, &evidence, actions.as_deref().unwrap_or_default())
+}
+#[tauri::command]
+pub async fn company_text_rebuild(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    turn_id: String,
+    rev: i64,
+    manifest: String,
+    next_step: String,
+) -> Result<(), String> {
+    uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
+    uuid::Uuid::parse_str(&turn_id).map_err(|_| "Invalid attempt")?;
+    let host = state.pihost.as_ref().ok_or("pi unavailable")?;
+    let ticket = {
+        let _guard = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+        state.company.begin_rebuild(&room_id, &turn_id, rev, &manifest, &next_step)?
+    };
+    state.company.finish_rebuild(host, ticket).await
 }
 #[tauri::command]
 pub async fn company_attempt_evidence(
