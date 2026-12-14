@@ -89,6 +89,11 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 					>
 						<p>{ct("请在原会话核对文件和外部操作，确认任务已停止。解除占用后，等待中的任务可以开始，暂停的任务仍需单独恢复。")}</p>
 						<p className="break-all text-caption text-secondary">{room.cwd}</p>
+						{current.device && (
+							<p className="break-all text-caption text-danger">
+								{ct("确认设备操作已结束")}: {current.device}
+							</p>
+						)}
 						<AttemptEvidence roomId={room.id} id={current.turnId} />
 						{current.hire && (
 							<p className="break-all">

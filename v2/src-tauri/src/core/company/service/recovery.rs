@@ -4,7 +4,7 @@ use super::{
     dispatch::{overlap, resolve_directory},
     *,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use std::path::Path;
 
 fn db(e: rusqlite::Error) -> String {
@@ -78,7 +78,9 @@ impl CompanyStore {
             return Err("Attempt is no longer eligible for dispatch".into());
         }
         if managed {
+            self.verify_execution_device(t)?;
             self.check_quality_dispatch(t)?;
+            self.charge_dispatch(t, "prompt", 1)?;
             self.checkpoint(t, "dispatch", "")?;
         }
         tx.commit().map_err(db)
@@ -119,7 +121,8 @@ impl CompanyStore {
     /// Used during teardown or as part of the interrupted-work transaction.
     /// Do not touch held or reviewed rows on a second shutdown or startup.
     pub(super) fn retire_directory(&self, turn: &str) -> Result<(), String> {
-        if self.outstanding(turn)? > 0 || self.outcome_unknown(turn)? {
+        let device_risk: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM execution_device_leases WHERE turn_id=?1) AND EXISTS(SELECT 1 FROM work_dispatches WHERE turn_id=?1)", [turn], |r| r.get(0)).map_err(db)?;
+        if device_risk || self.outstanding(turn)? > 0 || self.outcome_unknown(turn)? {
             self.conn
                 .execute(
                     "UPDATE work_directories SET phase='held', updated=?2 WHERE turn_id=?1 AND phase='live'",
@@ -127,6 +130,7 @@ impl CompanyStore {
                 )
                 .map_err(db)?;
         } else {
+            self.conn.execute("DELETE FROM execution_device_leases WHERE turn_id=?1 AND EXISTS(SELECT 1 FROM work_directories WHERE turn_id=?1 AND phase='live')",[turn]).map_err(db)?;
             self.conn
                 .execute("DELETE FROM work_directories WHERE turn_id=?1 AND phase='live'", [turn])
                 .map_err(db)?;
@@ -171,7 +175,14 @@ impl CompanyService {
                 .get_turn(&id)?
                 .filter(|t| t.room_id == room)
                 .ok_or("Missing operation")?;
-            holds.push(json!({"turnId":id,"updated":updated,"employeeId":t.employee_id,"actions":store.action_log(&id)?,"hire":store.hire_result(&t)?,"missing":store.outstanding(&id)?,"unknown":store.outcome_unknown(&id)?}));
+            let device: Option<String> = store
+                .conn
+                .query_row("SELECT device FROM execution_device_leases WHERE turn_id=?1", [&id], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .map_err(db)?;
+            holds.push(json!({"device":device,"turnId":id,"updated":updated,"employeeId":t.employee_id,"actions":store.action_log(&id)?,"hire":store.hire_result(&t)?,"missing":store.outstanding(&id)?,"unknown":store.outcome_unknown(&id)?}));
         }
         let blocked = if !holds.is_empty() {
             true
@@ -210,6 +221,8 @@ impl CompanyService {
             if n != 1 {
                 return Err("Directory hold changed".into());
             }
+            tx.execute("DELETE FROM execution_device_leases WHERE turn_id=?1", [turn])
+                .map_err(db)?;
             let pending = store.pending_rooms()?;
             tx.commit().map_err(db)?;
             pending

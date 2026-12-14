@@ -101,6 +101,10 @@ impl CompanyStore {
         self.amend_plan(room, rev, next, false).map(|_| ())
     }
     pub fn amend_plan(&self, room: &str, rev: i64, next: Plan, interrupt: bool) -> Result<Vec<Turn>, String> {
+        self.amend_plan_inner(room, rev, next, interrupt, None)
+    }
+
+    pub(super) fn amend_plan_inner(&self, room: &str, rev: i64, next: Plan, interrupt: bool, rework: Option<(usize, &str)>) -> Result<Vec<Turn>, String> {
         let mut interrupted = Vec::new();
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let r = self.validate_plan(room, &next)?;
@@ -112,7 +116,10 @@ impl CompanyStore {
             || old.plan.independent_review != next.independent_review
             || old.plan.allow_continuation != next.allow_continuation
             || old.plan.workspace_version != next.workspace_version
-            || old.plan == next
+            || old.plan.execution.device != next.execution.device
+            || old.plan.execution.rework_limit != next.execution.rework_limit
+            || (old.plan.execution.dispatch_limit != next.execution.dispatch_limit && !matches!((old.plan.execution.dispatch_limit, next.execution.dispatch_limit),(Some(a),Some(b)) if b>a))
+            || (old.plan == next && rework.is_none())
         {
             return Err("Stale or unchanged plan".into());
         }
@@ -124,10 +131,13 @@ impl CompanyStore {
         {
             return Err("Review outstanding operations before changing the plan".into());
         }
+        if let Some((node, turn)) = rework {
+            self.reserve_quality_rework(&old, node, turn)?;
+        }
         let all = old.plan.knowledge != next.knowledge || old.plan.goal != next.goal || old.plan.criteria != next.criteria;
         let mut changed = vec![true; next.nodes.len()];
         for (i, n) in next.nodes.iter().enumerate() {
-            changed[i] = all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
+            changed[i] = rework.is_some_and(|(node, _)| node == i) || all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
         }
         let now = now_ms();
         tx.execute(

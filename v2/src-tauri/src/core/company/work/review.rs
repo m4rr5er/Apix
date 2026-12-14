@@ -27,7 +27,11 @@ pub(super) fn summary(raw: &str) -> Result<String, String> {
     let v = parse(raw)?;
     Ok(format!(
         "{} · {}",
-        if v.passed { "文本复核通过" } else { "文本复核需返工" },
+        if v.passed {
+            "文本复核通过"
+        } else {
+            "文本复核需返工"
+        },
         v.reason
     ))
 }
@@ -161,7 +165,16 @@ impl CompanyStore {
 impl CompanyService {
     /// The one-shot request never creates an agent session or receives tool access.
     pub async fn run_review(&self, host: &PiHostManager, t: &Turn, request: (String, Option<String>)) -> Result<String, String> {
-        self.lock().checkpoint(t, "review", "")?;
+        {
+            let store = self.lock();
+            let tx = store.conn.unchecked_transaction().map_err(db)?;
+            if store.review_request(t)?.as_ref() != Some(&request) {
+                return Err("Review scope changed".into());
+            }
+            store.charge_dispatch(t, "review", 1)?;
+            store.checkpoint(t, "review", "")?;
+            tx.commit().map_err(db)?;
+        }
         let result = host
             .call_with_timeout(
                 json!({"cmd":"company_plan_review","text":request.0,"model":request.1}),

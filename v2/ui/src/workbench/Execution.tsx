@@ -1,0 +1,224 @@
+import { useState } from "react";
+import type { Employee, Turn } from "../company";
+import { ct } from "../companyCopy";
+import { Input } from "../components/ui-shadcn/input";
+import { Sheet } from "../pages/StaffControls";
+import { workApi, type AssigneeSuggestion } from "./api";
+import { validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
+
+export function AssigneePicker({
+	roomId,
+	plan,
+	index,
+	people,
+	choose,
+}: {
+	roomId: string;
+	plan: Plan;
+	index: number;
+	people: Employee[];
+	choose: (id: string) => void;
+}) {
+	const [busy, lock] = useState(false),
+		[error, fail] = useState(false);
+	const [result, set] = useState<{ key: string; items: AssigneeSuggestion[] }>();
+	const query = plan.nodes[index]?.title.trim();
+	const exclude = plan.independent_review
+		? [...new Set((index === plan.nodes.length - 1 ? plan.nodes.slice(0, -1) : plan.nodes.slice(-1)).map((n) => n.owner).filter(Boolean))]
+		: [];
+	const key = JSON.stringify([roomId, query, exclude, people.map((e) => [e.id, e.role, e.skills, e.status])]);
+	async function suggest() {
+		if (!query || busy) return;
+		lock(true);
+		fail(false);
+		set(undefined);
+		try {
+			set({ key, items: await workApi.suggestAssignees(roomId, query, exclude) });
+		} catch {
+			fail(true);
+		} finally {
+			lock(false);
+		}
+	}
+	const items = result?.key === key ? result.items.filter((r) => people.some((p) => p.id === r.employee)) : null;
+	return (
+		<div className="basis-full">
+			<button type="button" className="co-btn is-sm" disabled={busy || !query} onClick={() => void suggest()}>
+				{ct(busy ? "读取中…" : "建议执行员工")}
+			</button>
+			{error && (
+				<p role="alert" className="text-danger">
+					{ct("暂时无法获取员工建议")}
+				</p>
+			)}
+			{items && (
+				<div className="mt-1 flex flex-wrap gap-1">
+					{!items.length && <small>{ct("没有符合条件的员工")}</small>}
+					{items.map((r) => (
+						<button
+							key={r.employee}
+							type="button"
+							className="co-btn is-sm"
+							onClick={() => {
+								choose(r.employee);
+								set(undefined);
+							}}
+						>
+							{people.find((p) => p.id === r.employee)?.name} · {ct("匹配词项")} {r.matched} · {ct(r.running ? "工作中" : "排队中")}{" "}
+							{r.queued}
+						</button>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
+export function ExecutionEditor({
+	plan,
+	previous,
+	revising,
+	change,
+}: {
+	plan: Plan;
+	previous?: ExecutionPolicy;
+	revising: boolean;
+	change: (value: ExecutionPolicy) => void;
+}) {
+	const limits = plan.execution ?? {};
+	const reworkEnabled = !!plan.workspace_version && !!plan.quality_checks?.length && !limits.device;
+	return (
+		<details className="text-caption" open={!validExecution(plan) || undefined}>
+			<summary className="cursor-pointer">{ct("执行限制")}</summary>
+			<div className="mt-2 flex flex-col gap-2">
+				<label>
+					{ct("任务派工额度")}
+					<Input
+						className="field"
+						type="number"
+						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length}
+						max={96}
+						placeholder={ct("不限")}
+						disabled={revising && previous?.dispatch_limit == null}
+						value={limits.dispatch_limit ?? ""}
+						onChange={(e) => change({ ...limits, dispatch_limit: e.target.value === "" ? null : Number(e.target.value) })}
+					/>
+				</label>
+				<label>
+					{ct("共享设备标识")}
+					<Input
+						className="field"
+						placeholder="lab-phone-1"
+						maxLength={64}
+						disabled={revising}
+						value={limits.device ?? ""}
+						onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })}
+					/>
+				</label>
+				<label>
+					{ct("产物返工上限")}
+					<Input
+						className="field"
+						type="number"
+						min={0}
+						max={3}
+						disabled={revising || !reworkEnabled}
+						value={limits.rework_limit ?? 0}
+						onChange={(e) => change({ ...limits, rework_limit: Number(e.target.value) })}
+					/>
+				</label>
+				{!validExecution(plan) && (
+					<p role="alert" className="text-danger">
+						{ct("请核对任务执行限制")}
+					</p>
+				)}
+				{revising && previous?.dispatch_limit != null && (limits.dispatch_limit ?? 0) < previous.dispatch_limit && (
+					<p role="alert" className="text-danger">
+						{ct("已有额度只可提高")}
+					</p>
+				)}
+			</div>
+		</details>
+	);
+}
+
+export function ExecutionStatus({ item }: { item: BoardPlan }) {
+	const limits = item.plan.execution;
+	if (!limits?.device && limits?.dispatch_limit == null && !limits?.rework_limit) return null;
+	const used = item.dispatches ?? 0,
+		exhausted = limits.dispatch_limit != null && used >= limits.dispatch_limit && item.turns.some((t) => t?.status === "queued");
+	return (
+		<div className="my-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-secondary">
+			{limits.dispatch_limit != null && (
+				<span className={exhausted ? "text-danger" : ""}>
+					{ct(exhausted ? "任务派工额度已用尽" : "任务派工额度")} {used}/{limits.dispatch_limit}
+				</span>
+			)}
+			{!!limits.rework_limit && (
+				<span>
+					{ct("产物返工上限")} {item.reworks ?? 0}/{limits.rework_limit}
+				</span>
+			)}
+			{limits.device && (
+				<span className="break-all">
+					{ct(item.device_waiting ? "等待设备释放" : "共享设备标识")} · {limits.device}
+				</span>
+			)}
+		</div>
+	);
+}
+
+export function ReworkButton({
+	roomId,
+	item,
+	index,
+	turn,
+	reload,
+}: {
+	roomId: string;
+	item: BoardPlan;
+	index: number;
+	turn: Turn;
+	reload: () => void;
+}) {
+	const [title, set] = useState<string | null>(null);
+	const limits = item.plan.execution;
+	if (
+		!limits?.rework_limit ||
+		limits.device ||
+		(item.reworks ?? 0) >= limits.rework_limit ||
+		item.state !== "active" ||
+		item.knowledge_stale ||
+		item.prior_operations?.length ||
+		item.turns.some((t) => t?.status === "running") ||
+		turn.status !== "done" ||
+		item.quality?.rev !== item.rev ||
+		!item.quality?.results.some((r) => r.check.node === index && ["missing", "empty", "invalid_json"].includes(r.state))
+	)
+		return null;
+	return (
+		<div className="staff mt-2">
+			<button type="button" className="co-btn is-sm" onClick={() => set(item.plan.nodes[index].title)}>
+				{ct("返工此步骤")}
+			</button>
+			{title !== null && (
+				<Sheet
+					name={ct("返工此步骤")}
+					yes={ct("确认返工")}
+					off={!title.trim()}
+					close={() => set(null)}
+					save={async () => {
+						await workApi.qualityRework(roomId, item, index, turn.id, title.trim());
+						reload();
+					}}
+				>
+					<label>
+						{ct("修正要求")}
+						<Input className="field" maxLength={256} value={title} onChange={(e) => set(e.target.value)} />
+					</label>
+					<p className="mt-2 text-caption text-secondary">{ct("返工会重新执行此步骤并使依赖它的结果失效。请先核对旧操作。")}</p>
+				</Sheet>
+			)}
+		</div>
+	);
+}

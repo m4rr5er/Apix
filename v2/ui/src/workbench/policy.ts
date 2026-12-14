@@ -27,7 +27,9 @@ export type QualityResult = {
 	candidate: string | null;
 	digest: string | null;
 };
+export type ExecutionPolicy = { dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
 export type Plan = {
+	execution?: ExecutionPolicy;
 	quality_checks?: QualityCheck[];
 	workspace_version?: string;
 	knowledge?: KnowledgeRef[];
@@ -41,6 +43,9 @@ export type Plan = {
 	nodes: PlanNode[];
 };
 export type BoardPlan = {
+	dispatches?: number;
+	reworks?: number;
+	device_waiting?: boolean;
 	quality?: { rev: number; results: QualityResult[] } | null;
 	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
@@ -159,9 +164,21 @@ export function validChecks(plan: Plan) {
 		)
 	);
 }
+export function validExecution(plan: Plan) {
+	const { dispatch_limit: cap, rework_limit: rework = 0, device } = plan.execution ?? {};
+	return (
+		(cap == null || (Number.isInteger(cap) && cap >= plan.nodes.length && cap <= 96)) &&
+		Number.isInteger(rework) &&
+		rework >= 0 &&
+		rework <= 3 &&
+		(!rework || (!!plan.workspace_version && !!plan.quality_checks?.length && !device)) &&
+		(device == null || /^[a-z0-9_-]{1,64}$/i.test(device))
+	);
+}
 export function readyToStart(plan: Plan, ids: string[]) {
 	return (
 		validReview(plan) &&
+		validExecution(plan) &&
 		validChecks(plan) &&
 		!!plan.goal.trim() &&
 		!!plan.criteria.trim() &&

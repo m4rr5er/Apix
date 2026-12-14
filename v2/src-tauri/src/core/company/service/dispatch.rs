@@ -212,6 +212,9 @@ impl CompanyService {
                 store.update_turn(&t)?;
                 continue;
             }
+            if !store.execution_ready(&t)? {
+                continue;
+            }
             t.status = TurnStatus::Running;
             t.started_at = Some(now_ms());
             // A crash between claiming the turn and receiving a completion must
@@ -219,6 +222,7 @@ impl CompanyService {
             let tx = store.conn.unchecked_transaction().map_err(|e| e.to_string())?;
             store.update_turn(&t)?;
             store.reserve_directory(&t, &directory)?;
+            store.claim_execution_device(&t)?;
             tx.commit().map_err(|e| e.to_string())?;
             pool.insert(
                 t.id.clone(),

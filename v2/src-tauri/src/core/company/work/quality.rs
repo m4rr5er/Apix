@@ -124,8 +124,18 @@ impl CompanyStore {
 
     pub(in crate::core::company) fn check_quality_dispatch(&self, t: &Turn) -> Result<(), String> {
         let p = self.plan_row(&t.room_id, &t.chain_id)?;
-        if p.plan.quality_checks.is_empty() { return Ok(()); }
-        let index = p.turns.iter().position(|current| current.as_ref().is_some_and(|n| n.id == t.id && n.employee_id == t.employee_id && n.status == TurnStatus::Running)).ok_or("Attempt changed")?;
+        if p.plan.quality_checks.is_empty() {
+            return Ok(());
+        }
+        let index = p
+            .turns
+            .iter()
+            .position(|current| {
+                current
+                    .as_ref()
+                    .is_some_and(|n| n.id == t.id && n.employee_id == t.employee_id && n.status == TurnStatus::Running)
+            })
+            .ok_or("Attempt changed")?;
         let mut ancestors = BTreeSet::new();
         let mut parents = p.plan.nodes[index].after.clone();
         while let Some(i) = parents.pop() {
@@ -137,6 +147,72 @@ impl CompanyStore {
             return Err("Upstream artifact checks did not pass readback".into());
         }
         Ok(())
+    }
+
+    /// A rework ticket is only for a proven failed check on the exact sealed result.
+    /// The node and its dependents are invalidated by the enclosing revision transaction.
+    pub(super) fn reserve_quality_rework(&self, p: &BoardPlan, node: usize, turn: &str) -> Result<(), String> {
+        if p.state != "active"
+            || p.knowledge_stale
+            || !p.prior_operations.is_empty()
+            || p.plan.execution.device.is_some()
+            || self.rework_count(&p.plan.id)? >= u32::from(p.plan.execution.rework_limit)
+            || p.plan
+                .execution
+                .dispatch_limit
+                .is_some_and(|limit| self.dispatch_count(&p.plan.id).map_or(true, |used| used >= limit))
+        {
+            return Err("Rework not authorized or limit exhausted".into());
+        }
+        let t = p
+            .turns
+            .get(node)
+            .and_then(Option::as_ref)
+            .filter(|t| t.id == turn && delivered(t))
+            .ok_or("Candidate changed")?;
+        let live: bool = self
+            .conn
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM work_directories WHERE turn_id=?1 AND phase IN ('live','held'))",
+                [turn],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if !live {
+            return Err("Reconcile the original execution first".into());
+        }
+        let report = self.quality_report(&t.room_id, p)?.ok_or("Missing checks")?;
+        if !report
+            .results
+            .iter()
+            .any(|r| r.check.node == node && matches!(r.state, CheckState::InvalidJson | CheckState::Missing | CheckState::Empty))
+        {
+            return Err("No verifiable artifact failure".into());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO execution_reworks VALUES(?1,?2,?3,?4)",
+                params![p.plan.id, p.rev, node, turn],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    pub(in crate::core::company) fn rework_quality(
+        &self,
+        room: &str,
+        id: &str,
+        rev: i64,
+        node: usize,
+        turn: &str,
+        title: &str,
+    ) -> Result<(), String> {
+        let mut plan = self.plan_row(room, id)?.plan;
+        if !short(title, 1024) {
+            return Err("Describe the correction before reworking".into());
+        }
+        plan.nodes.get_mut(node).ok_or("Unknown step")?.title = title.trim().into();
+        self.amend_plan_inner(room, rev, plan, false, Some((node, turn))).map(|_| ())
     }
 
     pub(super) fn quality_report(&self, room: &str, p: &BoardPlan) -> Result<Option<QualityReport>, String> {

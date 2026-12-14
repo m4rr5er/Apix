@@ -9,6 +9,8 @@ mod knowledge_guard;
 mod ledger;
 mod planning;
 mod quality;
+mod controls;
+pub use controls::{ExecutionPolicy, AssigneeSuggestion};
 pub use quality::{QualityCheck, QualityReport};
 mod records;
 mod restart;
@@ -30,6 +32,16 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 impl CompanyService {
+    pub fn rework_step(self: &Arc<Self>, room: &str, id: &str, rev: i64, node: usize, turn: &str, title: &str) -> Result<(), String> {
+        {
+            let store = self.lock();
+            self.ensure_not_draining(&store, room, id)?;
+            store.rework_quality(room, id, rev, node, turn, title)?;
+        }
+        self.emit(json!({"kind":"turns","roomId":room}));
+        self.pump(room.to_owned());
+        Ok(())
+    }
     pub fn reassign_step(self: &Arc<Self>, room: &str, id: &str, rev: i64, turn: &str, owner: &str) -> Result<(), String> {
         {
             let store = self.lock();
@@ -141,6 +153,8 @@ pub struct Plan {
     /// A pinned room checkpoint opts each tool-enabled attempt into a fresh worktree.
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub workspace_version: Option<String>,
+    #[serde(default, skip_serializing_if = "ExecutionPolicy::is_default")]
+    pub execution: ExecutionPolicy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quality_checks: Vec<QualityCheck>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -153,6 +167,9 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub dispatches: u32,
+    pub reworks: u32,
+    pub device_waiting: bool,
     pub quality: Option<QualityReport>,
     pub knowledge_stale: bool,
     pub plan: Plan,
@@ -212,6 +229,9 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
+            dispatches: 0,
+            reworks: 0,
+            device_waiting: false,
             quality: None,
             knowledge_stale: self.knowledge_input(room, &plan).is_err(),
             prior_operations: self.prior_operations(id)?,
@@ -239,6 +259,7 @@ impl CompanyStore {
             .map(|id| {
                 let mut x = self.plan_row(room, id)?;
                 x.quality = self.quality_report(room, &x)?;
+                self.execution_summary(&mut x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
                         if x.plan.is_reviewer(&t.employee_id) {
@@ -268,6 +289,7 @@ impl CompanyStore {
         self.knowledge_input(room, p)?;
         p.validate_review()?;
         p.validate_quality()?;
+        p.execution.validate(p)?;
         for (i, n) in p.nodes.iter().enumerate() {
             if !short(&n.title, 1024)
                 || n.after.len() > i

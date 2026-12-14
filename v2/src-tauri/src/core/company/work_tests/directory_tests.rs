@@ -203,6 +203,53 @@ async fn recovery_cannot_reassign_before_review_or_replay_an_unknown_effect() {
     );
 }
 #[tokio::test(flavor = "current_thread")]
+async fn shared_device_holds_across_rooms_and_restart_until_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join("left");
+    let right = dir.path().join("right");
+    std::fs::create_dir(&left).unwrap();
+    std::fs::create_dir(&right).unwrap();
+    let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let a = create(&svc, &left);
+    let b = create(&svc, &right);
+    for (r, id, who, device) in [(&a, "a", "chen", "Test-Phone"), (&b, "b", "xu", "test-phone")] {
+        let mut p = plan();
+        p.nodes.truncate(1);
+        p.id = id.into();
+        p.nodes[0].owner = who.into();
+        p.execution.device = Some(device.into());
+        p.execution.dispatch_limit = Some(1);
+        svc.start_plan(&r.id, p).unwrap();
+    }
+    let mut first = svc.list_turns(&a.id).unwrap().remove(0);
+    let second = svc.list_turns(&b.id).unwrap().remove(0);
+    assert_eq!(first.status, TurnStatus::Running);
+    assert_eq!(second.status, TurnStatus::Queued);
+    assert!(svc.work_plans(&b.id).unwrap()[0].device_waiting);
+    first.session_id = Some("fixture-device-run".into());
+    let db = dir.path().join("reopen.sqlite");
+    {
+        let store = svc.lock();
+        store.update_turn(&first).unwrap();
+        store.prepare_dispatch(&first, true).unwrap();
+        assert!(store.prepare_dispatch(&first, true).is_err());
+        store.record_settlement(&first).unwrap();
+        store.conn.execute("VACUUM INTO ?1", [db.to_str().unwrap()]).unwrap();
+    }
+    let store = CompanyStore::open(&db).unwrap();
+    store.quarantine_interrupted().unwrap();
+    let reopened = CompanyService::new(store, dir.path().join("mem2"), dir.path().join("ws2"), None, None, true);
+    assert_eq!(reopened.work_plans(&a.id).unwrap()[0].dispatches, 1);
+    assert_eq!(reopened.directory_status(&a.id).unwrap()["holds"][0]["device"], "test-phone");
+    assert!(reopened.review_directory(&b.id, &first.id, "wrong room", &[]).is_err());
+    reopened.change_plan(&b.id, "b", 1, "resume").await.unwrap();
+    assert_eq!(reopened.list_turns(&b.id).unwrap()[0].status, TurnStatus::Queued);
+    reopened
+        .review_directory(&a.id, &first.id, "Verified device is idle", &[])
+        .unwrap();
+    assert_eq!(reopened.list_turns(&b.id).unwrap()[0].status, TurnStatus::Running);
+}
+#[tokio::test(flavor = "current_thread")]
 async fn adjacent_directories_do_not_interfere() {
     let dir = tempfile::tempdir().unwrap();
     let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);

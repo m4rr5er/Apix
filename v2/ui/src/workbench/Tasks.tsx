@@ -8,6 +8,7 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { ScenePicker } from "./Scenes";
+import { AssigneePicker, ExecutionEditor, ExecutionStatus, ReworkButton } from "./Execution";
 import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
@@ -126,6 +127,12 @@ export function PlanEditor({
 						selected={plan.knowledge ?? []}
 						change={(knowledge) => set((p) => ({ ...p, knowledge }))}
 					/>
+					<ExecutionEditor
+						plan={plan}
+						previous={initial.previous?.plan.execution}
+						revising={!!initial.previous}
+						change={(execution) => set((p) => ({ ...p, execution }))}
+					/>
 					<Suggestions roomId={room.id} plan={plan} people={people} apply={set} />
 					{plan.nodes.map((n, i) => (
 						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
@@ -152,6 +159,7 @@ export function PlanEditor({
 							</div>
 							<div className="flex flex-wrap items-center gap-1">
 								<small>{ct("执行员工")}</small>
+								<AssigneePicker roomId={room.id} plan={plan} index={i} people={people} choose={(owner) => change(i, { owner })} />
 								{people.map((p) => (
 									<button
 										key={p.id}
@@ -334,6 +342,7 @@ export function Tasks({
 											{p.knowledge_stale && <p className="text-danger">{ct("资料已变更或授权失效。旧结果仅供核对，继续前请修订任务。")}</p>}
 										</div>
 									)}
+									<ExecutionStatus item={p} />
 									<QualityResults plan={p} />
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
@@ -359,6 +368,7 @@ export function Tasks({
 												</summary>
 												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
 												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} reload={reload} />}
+												{t && canStart && <ReworkButton key={t.id} roomId={room.id} item={p} index={i} turn={t} reload={reload} />}
 												{t &&
 													!p.knowledge_stale &&
 													canStart &&

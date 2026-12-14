@@ -258,25 +258,38 @@ async fn artifact_checks_block_dependents_until_a_revised_candidate_passes() {
         serde_json::from_value(json!({
             "id":"checked","kind":"main","goal":"produce JSON","criteria":"report conforms",
             "workspace_version":origin["id"],"quality_checks":[{"node":0,"file":"a.txt","rule":"json"}],
+            "execution":{"rework_limit":1,"dispatch_limit":4},
             "nodes":[{"title":title,"owner":"chen","after":[]},{"title":"read report","owner":"xu","after":[0]}]
         }))
         .unwrap()
     };
     svc.lock().create_plan(&room_id, make_plan("draft report")).unwrap();
-    for (n, body) in ["not JSON", "{}", "{}"].into_iter().enumerate() {
+    for (n, body) in ["not JSON", "still invalid", "{}", "{}"].into_iter().enumerate() {
         let mut t = svc.lock().dispatchable(&room_id).unwrap().remove(0);
         t.status = TurnStatus::Running;
         svc.lock().update_turn(&t).unwrap();
-        if n == 2 {
+        if n == 3 {
             let store = svc.lock();
             assert!(store.check_quality_dispatch(&t).is_ok());
-            store.conn.execute("UPDATE scene_objects SET body='damaged' WHERE room=?1 AND body='{}'", [&room_id]).unwrap();
+            store
+                .conn
+                .execute(
+                    "UPDATE scene_objects SET body='damaged' WHERE room=?1 AND body='{}'",
+                    [&room_id],
+                )
+                .unwrap();
             assert!(store.check_quality_dispatch(&t).is_err());
-            store.conn.execute("UPDATE scene_objects SET body='{}' WHERE room=?1 AND body='damaged'", [&room_id]).unwrap();
+            store
+                .conn
+                .execute(
+                    "UPDATE scene_objects SET body='{}' WHERE room=?1 AND body='damaged'",
+                    [&room_id],
+                )
+                .unwrap();
         }
         let path = svc.prepare_node_copy(&room, &t).await.unwrap().unwrap();
         let target = PathBuf::from(path).join("a.txt");
-        if n == 2 {
+        if n == 3 {
             assert_eq!(fs::read_to_string(&target).unwrap(), "{}");
         }
         fs::write(target, body).unwrap();
@@ -290,15 +303,21 @@ async fn artifact_checks_block_dependents_until_a_revised_candidate_passes() {
             assert_eq!(view["quality"]["results"][0]["state"], "invalid_json");
             assert!(s.dispatchable(&room_id).unwrap().is_empty());
             assert!(s.accept_plan(&room_id, "checked", 1, "checked").is_err());
-            s.revise_plan(&room_id, 1, make_plan("repair JSON report")).unwrap();
+            s.rework_quality(&room_id, "checked", 1, 0, &t.id, "repair JSON report")
+                .unwrap();
+            assert!(s.rework_quality(&room_id, "checked", 1, 0, &t.id, "repeat").is_err());
+        } else if n == 1 {
+            assert!(s.rework_quality(&room_id, "checked", 2, 0, &t.id, "second repair").is_err());
+            assert_eq!(view["reworks"], 1);
+            s.revise_plan(&room_id, 2, make_plan("manually repair JSON")).unwrap();
         } else {
             assert_eq!(view["quality"]["results"][0]["state"], "passed");
-            assert_eq!(view["quality"]["rev"], 2);
+            assert_eq!(view["quality"]["rev"], 3);
         }
     }
     let s = svc.lock();
     assert!(s.accept_plan(&room_id, "checked", 1, "old").is_err());
-    s.accept_plan(&room_id, "checked", 2, "verified fixture").unwrap();
+    s.accept_plan(&room_id, "checked", 3, "verified fixture").unwrap();
     let view = to_value(s.plans(&room_id).unwrap().remove(0)).unwrap();
     assert_eq!(view["quality"]["results"][0]["state"], "passed");
     assert!(view["quality"]["results"][0]["digest"].as_str().is_some());

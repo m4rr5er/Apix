@@ -217,6 +217,7 @@ impl CompanyStore {
             return Err("Recovery input exceeds budget".into());
         }
         tx.execute("INSERT INTO work_rebuilds(original,replacement,checkpoint,manifest,evidence,next_step,created) SELECT ?1,?2,?3,?4,evidence,?5,?6 FROM work_directories WHERE turn_id=?1 AND phase='reviewed'",params![turn,t.id,checkpoint["seq"].as_i64(),manifest,next,now_ms()]).map_err(db)?;
+        self.charge_dispatch(&t, "rebuild", 1)?;
         self.checkpoint(&t, "rebuild", next)?;
         tx.commit().map_err(db)?;
         Ok(Rebuild {

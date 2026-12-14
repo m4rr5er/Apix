@@ -3,7 +3,7 @@
 use super::CompanyStore;
 use std::collections::BTreeSet;
 
-fn terms(s: &str) -> BTreeSet<String> {
+pub(super) fn terms(s: &str) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for word in s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
         if word.is_ascii() {

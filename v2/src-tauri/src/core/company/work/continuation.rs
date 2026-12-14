@@ -82,6 +82,7 @@ impl CompanyStore {
         if body.chars().count() > 2400 {
             return Err("Handoff too large".into());
         }
+        self.charge_dispatch(t, "handoff", 2)?;
         let seq = self.checkpoint(t, "handoff", &body)?;
         tx.execute(
             "INSERT INTO work_continuations(turn_id,seq,owner_seq,phase,created) VALUES(?1,?2,?3,'prepared',?4)",
@@ -94,6 +95,7 @@ impl CompanyStore {
     fn consume_handoff(&self, t: &Turn, e: &Employee, r: &Room, call: &str, seq: i64) -> Result<String, String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let owner_seq = self.live_handoff(t, e, r, call)?;
+        self.verify_execution_device(t)?;
         let v = self.verified_checkpoint(t)?.ok_or("Missing handoff")?;
         if v["scope"] != self.recovery_scope(t)?
             || v["receipts"] != self.receipt_hash(&t.id)?

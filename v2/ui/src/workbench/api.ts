@@ -40,6 +40,7 @@ export type RestorePreview = {
 	changes: { start: number; end: number; from: number; to: number }[];
 };
 export type DirectoryHold = {
+	device?: string | null;
 	actions: ActionRecord[];
 	hire: string | null;
 	turnId: string;
@@ -65,7 +66,12 @@ export type SceneWrite =
 	| { action: "fork" | "capture"; id: string }
 	| { action: "apply"; id: string; merge: boolean; token: string; choices: Record<string, "current" | "incoming"> }
 	| { action: "recover"; id: string; undo: boolean };
+export type AssigneeSuggestion = { employee: string; matched: number; queued: number; running: boolean };
 export const workApi = {
+	suggestAssignees: (roomId: string, query: string, exclude: string[]) =>
+		invoke<AssigneeSuggestion[]>("company_suggest_assignees", { roomId, query, exclude }),
+	qualityRework: (roomId: string, item: BoardPlan, node: number, turnId: string, title: string) =>
+		invoke<void>("company_quality_rework", { roomId, id: item.plan.id, rev: item.rev, node, turnId, title }),
 	scenes: (roomId: string) => invoke<SceneBoard>("company_scene", { roomId, request: { action: "list" } }),
 	scenePreview: (roomId: string, id: string, merge: boolean) =>
 		invoke<ScenePreview>("company_scene", { roomId, request: { action: "preview", id, merge } }),

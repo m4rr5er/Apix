@@ -367,6 +367,8 @@ pub fn run() {
             work_ipc::company_plan_revise,
             work_ipc::company_plan_control,
             work_ipc::company_plan_reassign,
+            work_ipc::company_suggest_assignees,
+            work_ipc::company_quality_rework,
             work_ipc::company_project_notes,
             work_ipc::company_knowledge,
             ipc::company_send,

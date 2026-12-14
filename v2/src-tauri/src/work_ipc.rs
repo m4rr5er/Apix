@@ -241,6 +241,31 @@ pub async fn company_plan_control(
     state.company.change_plan(&room_id, &id, rev, &action).await
 }
 #[tauri::command]
+pub fn company_suggest_assignees(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    query: String,
+    exclude: Vec<String>,
+) -> Result<Vec<crate::core::company::work::AssigneeSuggestion>, String> {
+    state.company.suggest_assignees(&room_id, &query, &exclude)
+}
+#[tauri::command]
+pub async fn company_quality_rework(
+    state: State<'_, Arc<AppState>>,
+    room_id: String,
+    id: String,
+    rev: i64,
+    node: usize,
+    turn_id: String,
+    title: String,
+) -> Result<(), String> {
+    let _guard = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    if state.pihost.is_none() {
+        return Err("pi unavailable".into());
+    }
+    state.company.rework_step(&room_id, &id, rev, node, &turn_id, &title)
+}
+#[tauri::command]
 pub async fn company_plan_reassign(
     state: State<'_, Arc<AppState>>,
     room_id: String,

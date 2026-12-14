@@ -146,6 +146,10 @@ CREATE TABLE IF NOT EXISTS work_action_reviews(turn_id TEXT NOT NULL,ref TEXT NO
 CREATE TABLE IF NOT EXISTS work_continuations(turn_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,owner_seq INTEGER NOT NULL,phase TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_reviews(turn_id TEXT PRIMARY KEY, candidate TEXT NOT NULL, passed INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_routes(turn_id TEXT PRIMARY KEY, previous_id TEXT NOT NULL UNIQUE, model TEXT NOT NULL, depth INTEGER NOT NULL, grant_chain TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS execution_charges(plan_id TEXT NOT NULL,turn_id TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(turn_id,kind));
+CREATE INDEX IF NOT EXISTS execution_charges_plan ON execution_charges(plan_id);
+CREATE TABLE IF NOT EXISTS execution_device_leases(device TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS execution_reworks(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,turn_id TEXT NOT NULL UNIQUE,PRIMARY KEY(plan_id,rev));
 CREATE TABLE IF NOT EXISTS work_dispatches(turn_id TEXT PRIMARY KEY,recorded INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_settlements(turn_id TEXT PRIMARY KEY,recorded INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_directories(
