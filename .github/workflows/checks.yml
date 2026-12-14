@@ -1,0 +1,23 @@
+name: Windows checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci --prefix app/ui
+      - run: npm --prefix app/ui run check:format
+      - run: npm --prefix app/ui test
+      - run: node --check app/pi-host/host.mjs
+      - run: npm --prefix app/ui run build
+      - run: git config --global user.name "Apix CI"
+      - run: git config --global user.email "ci@example.invalid"
+      - run: cargo test --locked --lib --manifest-path app/src-tauri/Cargo.toml

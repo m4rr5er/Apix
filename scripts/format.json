@@ -1,0 +1,1 @@
+{ "formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 320, "lineEnding": "lf" }, "linter": { "enabled": false } }

@@ -1,118 +1,86 @@
-# Apix
+<p align="center">
+  <img src="docs/images/desktop.png" width="88" alt="Apix desktop icon"> &nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/apix-white.png">
+    <img src="docs/images/apix-blue.png" width="250" alt="Apix">
+  </picture>
+</p>
 
-![Status](https://img.shields.io/badge/status-stable-green)
-![Version](https://img.shields.io/badge/version-1.0.5-blue)
-![License](https://img.shields.io/badge/license-MIT-blue)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Electron](https://img.shields.io/badge/Electron-43-47848f)
-![React](https://img.shields.io/badge/React-19-61dafb)
-
-**Apix 是一个基于 [pi](https://pi.dev) 的本地 AI 编码工作台。** 它把 pi Agent 的会话、项目、模型配置、Git、终端和扩展资源收进一个原生桌面应用，适合长期在多个本地仓库之间工作的开发者。
-
-> **最新版本 v1.0.5**（2026-11-04）
-
-下载安装包：[GitHub Releases](https://github.com/m4rr5er/Apix/releases)
+<h1 align="center">Your AI team, on your desktop.</h1>
+<p align="center">Give the team a brief. Follow the work. Decide what ships.</p>
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <a href="#run-apix">Run Apix</a> · <a href="docs/architecture/repository.md">Architecture</a> · <a href="docs/guides/start.md">First project</a></p>
 
 ---
 
-## Apix 是什么
+> **“Build a report preview that works offline. Keep it usable at 960 px. Don't publish anything yet.”**
 
-Apix 不是另一个 Agent 引擎，也不是浏览器套壳。Agent 行为、工具调用、模型请求和会话文件仍由 pi 原生负责；Apix 负责桌面工作台这一层：
+In Apix, that brief can stay a conversation or become a plan with named owners, dependencies and acceptance criteria. Lena designs the offline state. Noah changes the data source. Mira checks the export. You can ask a question without losing the plan, open the diff without leaving the room, and reject a result even when the model says it's done.
 
-- 多项目工作区与会话 Tab
-- pi 会话历史浏览、恢复、导入与跨会话搜索
-- `models.json` / `auth.json` / `settings.json` 可视化管理
-- Git 面板、内置终端、文件抽屉与内置浏览器
-- 提示词、技能、扩展、MCP 与智能体管理
-- 供应商登录、连接测试、用量查询与本地用量统计
+![Atlas Studio: a designer, an engineer and a reviewer coordinate an offline preview in the same room](docs/demos/team.gif)
 
-核心通信仍然只有一条：**stdio JSON-RPC**。Apix 不发明第二套 Agent 协议。
+*Six walkthroughs use the Apix interface with fictional teammates and simulated project data. The captions describe the workflow, not a live provider benchmark.*
 
-## 主要能力
+## A teammate is more than a prompt
 
-| 能力 | 说明 |
-|---|---|
-| 多项目会话 | 一个项目一个工作区，会话按项目组织；支持会话 Tab、预览与分屏 |
-| 会话历史 | 浏览、恢复、Fork、编辑/删除消息、重发与回退；支持导入 Codex / Claude 等本地会话 |
-| 模型与供应商 | 可视化编辑 pi 配置；供应商登录、连接测试、模型能力刷新、代理设置 |
-| Qoder Provider | 使用 Qoder PAT 登录，模型由 Qoder Provider 扩展自动加载 |
-| 用量查询 | 支持 AI-AAA（aibvv.cn）与 Qoder；在设置中配置并打开开关后，左下角「今日用量」展示余额或 Credits |
-| Git 与终端 | 工作区状态、分支、提交、Diff、worktree；内置终端与常用命令 |
-| 资源管理 | 提示词库、技能商店、扩展管理、宿主插件与 MCP 服务 |
-| 会话内工具 | 文件引用、斜杠命令、Shell 执行、上下文用量、压缩、智能体调用 |
-| 桌面体验 | 深色主题、Apix 字标、新会话动态背景、托盘、任务栏图标与窗口状态恢复 |
+### 01 &nbsp; Hire for the work you actually have
 
-## 快速开始
+Tell the recruiting assistant what you need. Refine a role card, then review the hiring message before you send it. Each employee has a stable identity, a portrait, responsibilities, skills and an ordered model list. Bring the same person into a project room or ask them something privately.
 
-### 环境要求
+![Hiring: turn a short brief into a role card and a draft confirmation](docs/demos/hire.gif)
 
-- **pi CLI**：`npm install -g --ignore-scripts @earendil-works/pi-coding-agent`
-- 确认 `pi --version` 可用；Apix 使用你系统中的 pi，不会内置或替换它
-- 首次启动后，在「设置 → 配置管理」中配置至少一个模型供应商
+### 02 &nbsp; Keep the right memory in the right room
 
-### 安装
+“Always test at 960 px” matters to Atlas. It shouldn't become a rule for every project Lena joins. Separate personal experience from project notes. Publish a shared reference to a specific group only when the whole team needs it. A task can point to an exact revision. When that reference changes, dependent work needs another look.
 
-从 [Releases](https://github.com/m4rr5er/Apix/releases) 下载：
+![Project memory: add the viewport rule to Lena’s Atlas notes and revisit it later](docs/demos/memory.gif)
 
-- `Apix-1.0.5-setup.exe`：Windows 安装版
-- `Apix-1.0.5-portable.exe`：Windows 便携版
+### 03 &nbsp; Pick up at the last verified step
 
-安装版与便携版共用 Apix 数据目录；升级不会删除你的 pi 配置和会话。
+A long conversation can run out of context halfway through a task. For eligible work, opt in to a controlled handoff after compaction. After an interruption, inspect the checkpoint, tool receipts and unresolved actions before continuing. An eligible paused writing task can request a single text-only continuation without replaying tools.
 
-## 用量查询
+![Continuity: inspect the handoff and prepare a tool-free continuation](docs/demos/handoff.gif)
 
-进入：
+## The workbench keeps chat honest
 
-```text
-设置 → 系统设置 → 用量查询
+### 04 &nbsp; Compare the change before you keep it
+
+Give a room its own Git worktree. Start a task from a checkpoint, inspect its candidate and compare files before bringing changes back. For supported tracked text files, restore a file or selected changes with a protective snapshot first. Chat history and external actions are not rewound. A worktree separates changes; it is not an OS sandbox.
+
+![Versions: inspect the diff, find a checkpoint and preview a protected restore](docs/demos/git.gif)
+
+### 05 &nbsp; Make “done” a decision
+
+A reply is not a passing test. In this example, invalid JSON blocks the next step. A revised candidate passes the format check; a person then records what they verified. You can require a separate teammate to review the text, cap rework and limit dispatches. A dispatch limit counts assignments, not tokens or dollars.
+
+![Quality: invalid JSON blocks progress until a revised candidate passes and a reviewer accepts it](docs/demos/review.gif)
+
+## Built around the way projects change
+
+| When this happens… | What you can do in Apix |
+| --- | --- |
+| A small request arrives in the middle of a milestone | Add a side task with its own delivery instead of rewriting the main plan. |
+| The brief changes while someone is working | Revise the plan, pause affected work and keep unrelated results. |
+| Two rooms need the same test device | Use the same logical device key to serialize managed work. Review the hold before releasing it. |
+| A screenshot belongs to one reviewer | Choose the image reader explicitly. Keep tool details in the workbench and the conversation readable. |
+| A model is unavailable | Configure an opt-in, same-provider fallback for narrowly classified failures before output or tool use. |
+| You need to leave | Review active sessions, approvals and pending work. Enable draft recovery if you want drafts saved locally. |
+
+Apix also includes a local notebook, a skills library, MCP configuration and manual checks, and webhook routes for external adapters. **Local-first describes storage, not inference.** Requests to a configured model or external tool can leave your machine. Review the recipient, project and permissions before sending sensitive material.
+
+## Run Apix
+
+**Windows x64** · Tauri 2 · Rust · React · TypeScript · SQLite
+
+Install Git, Node.js 22.22.2 or a compatible release, Rust stable with the MSVC toolchain, Visual Studio C++ Build Tools and WebView2. AI sessions also need the pi coding agent and a configured model. See the [Windows setup guide](docs/guides/start.md) for runtime discovery and first-run checks.
+
+```powershell
+git clone --branch publish-clean https://github.com/m4rr5er/Apix.git
+cd Apix
+npm ci --prefix app/ui
+npm install -g @earendil-works/pi-coding-agent@1.6.0
+.\scripts\build.ps1
 ```
 
-支持两个内置来源：
+The script builds an NSIS installer in `app/src-tauri/target/release/bundle/nsis/`. It does **not** install or launch it. For development and verification, see the [repository map](docs/architecture/repository.md).
 
-- **AI-AAA（aibvv.cn）**：先在「配置管理 → 模型」中配置好 API Key，再回到用量查询打开开关。
-- **Qoder**：完成 Qoder Provider 登录后，打开开关即可。
-
-只有打开开关且已配置的供应商会出现在左下角「今日用量」；两个都关闭时入口保留，点开后可直接跳转到用量查询设置。
-
-## 应用内更新
-
-Apix 的更新源是 **Apix 自己的 GitHub Release**：
-
-```text
-https://github.com/m4rr5er/Apix/releases
-```
-
-在 `设置 → 开发设置 → 版本与更新` 中可以手动检查。Apix 只检查自己的 Release 更新。
-
-## 开发
-
-```bash
-npm install
-npm run dev          # Electron + Vite 开发模式
-npm run typecheck    # TypeScript 检查
-npm test             # node --test
-npm run check:format # biome 格式检查
-npm run build        # 生成 out/
-npm run dist:win     # Windows NSIS + portable
-```
-
-也可以直接运行：
-
-```bash
-npm run preflight -- --skip unit-tests
-```
-
-## 目录
-
-```text
-src/main/       Electron 主进程：pi RPC、配置、会话、Git、终端、更新
-src/preload/    contextBridge 暴露的最小桌面 API
-src/renderer/   React 工作台、会话时间线、设置与配置界面
-src/shared/     主进程 / 渲染层共享类型与 IPC 契约
-resources/      内置扩展、技能、提示词、MCP 与 sidecar 资源
-docs/           开发、发版与领域维护文档
-```
-
-## 许可
-
-MIT。Apix 基于开源桌面工作台思路与 pi 生态构建；上游项目与贡献者信息见 [CONTRIBUTORS.md](CONTRIBUTORS.md) 与仓库历史。
+[Workbench capabilities and limits](docs/architecture/workbench.md) · [Model provider contract](docs/architecture/providers.md) · [MIT license and notices](docs/legal/LICENSE)

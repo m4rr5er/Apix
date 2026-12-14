@@ -2,9 +2,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import vm from "node:vm";
-import ts from "typescript";
 
-const nodeRequire = createRequire(import.meta.url);
+const nodeRequire = createRequire(new URL("../../app/ui/package.json", import.meta.url));
+const ts = nodeRequire("typescript");
 
 function resolveLocalModule(fromFile, specifier) {
 	const base = resolve(dirname(fromFile), specifier);
@@ -93,7 +93,7 @@ export function loadTsCommonJs(filePath, options = {}) {
 				// 不给默认值，任何 import 到 deepLinkScheme / channelIdentity 的生产模块
 				// 都会在求值时整片 ReferenceError。默认 stable 通道；测 dev 通道的用例
 				// 经 options.globals 覆盖（见 tests/channelIdentity.test.mjs）。
-				__PIDECK_DEV_BUILD__: false,
+				__APIX_DEV_BUILD__: false,
 				// vm 是独立的 realm：不给宿主 Error，模块抛的 Error 在测试里 instanceof 失败、
 				// assert.rejects(promise, ErrorClass) 一律失配（hostPluginScaffold 踩过）。
 				Error,

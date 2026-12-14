@@ -1,0 +1,32 @@
+# Repository map
+
+**Status: migrated.** One Windows desktop product, one host protocol, one set of application dependencies. The pre-migration tree is available at commit `914a386`. The application ID and Windows profile path have not changed.
+
+| Capability | Source | Verification |
+| --- | --- | --- |
+| Window, room and employee UI | `app/ui/src` | TypeScript, Vite, component and policy tests |
+| Desktop lifecycle, settings and IPC | `app/src-tauri/src` | Locked library tests, Windows installer build |
+| Dispatch, knowledge, recovery and worktrees | `app/src-tauri/src/core/company` | SQLite, receipt, authorization and Git regression tests |
+| pi sessions and tools | `app/pi-host` | Host module checks, extension and handoff contracts |
+| Shared test helpers | `tests/helpers` | Load TypeScript from the UI lockfile, not a second root installation |
+| Local checks and packaging | `scripts` | Run from checkout-relative paths; never install on build |
+| Product walkthroughs | `docs/demos` and `docs/images` | Both READMEs reference the same local assets |
+
+## Verify from the repository root
+
+```powershell
+npm ci --prefix app/ui
+npm --prefix app/ui run check:format
+npm --prefix app/ui test
+npm --prefix app/ui run build
+node --check app/pi-host/host.mjs
+cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib
+```
+
+Use `npm --prefix app/ui run format` for test and script formatting. To run the desktop in development, start `npm --prefix app/ui run dev` and run `cargo run --locked --manifest-path app/src-tauri/Cargo.toml` in a second shell. Use a disposable Windows profile for interactive testing. The release build script is `scripts/build.ps1`; add `-Offline` only if the required Rust artifacts are cached. It stops on UI errors before invoking the Tauri CLI. The desktop bundle includes the sibling `pi-host` directory and embeds the UI assets. The external SDK is not bundled.
+
+## Boundaries
+
+React talks to native commands through the typed bridge. Rust owns application state, resource admission and persistence. The runtime host multiplexes sessions over stdio. Only the recruiting extension has the narrow hiring capability. Stored events represent observations, not approval. Verify unexpected outcomes before resuming interrupted work.
+
+The current tests cover the shipping session view instead of a retired editor. Old editor-specific harnesses, the previous desktop implementation, its website, package manifests, generated schemas, live probes and build output are not distribution sources. See [workbench contracts](workbench.md), [provider contracts](providers.md) and [first run](../guides/start.md).
