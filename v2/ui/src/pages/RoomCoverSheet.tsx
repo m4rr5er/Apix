@@ -2,27 +2,8 @@ import { useRef, useState } from "react";
 import { companyApi, type Employee, type Room } from "../company";
 import { ct } from "../companyCopy";
 import { RoomPortrait } from "../components/RoomPortrait";
-import { cropSquare } from "../roomAppearance";
+import { makeThumbnail } from "./thumbnail";
 import { B, Sheet } from "./StaffControls";
-
-/** Decode locally, normalize orientation and discard metadata before storing the thumbnail. */
-async function makeCover(file: File) {
-	if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
-		throw new Error(ct('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片'));
-	}
-	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-	try {
-		const canvas = document.createElement('canvas');
-		canvas.width = canvas.height = 256;
-		const ctx = canvas.getContext('2d');
-		if (!ctx) throw new Error();
-		ctx.imageSmoothingQuality = 'high';
-		ctx.drawImage(bitmap, ...cropSquare(bitmap.width, bitmap.height), 0, 0, 256, 256);
-		return canvas.toDataURL('image/png');
-	} finally {
-		bitmap.close();
-	}
-}
 
 /** Undefined keeps the existing cover, null restores the live mosaic. */
 export function RoomCoverSheet({ room, members, close }: {room: Room; members: Employee[]; close: () => void}) {
@@ -34,7 +15,7 @@ export function RoomCoverSheet({ room, members, close }: {room: Room; members: E
 		setReading(true);
 		setError('');
 		try {
-			setDraft(await makeCover(image));
+			setDraft(await makeThumbnail(image));
 		} catch (err) {
 			setError(err instanceof Error && err.message === ct('请选择 10 MB 以内的 PNG、JPG 或 WebP 图片') ? err.message : ct('无法读取图片，请换一张重试'));
 		} finally {

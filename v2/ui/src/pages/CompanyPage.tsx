@@ -8,6 +8,7 @@ import {
 	companyActionAtom,
 	companyAsksAtom,
 	currentRoomIdAtom,
+	sidebarTabAtom,
 	pageAtom,
 	roomDraftsAtom,
 	selectedEmployeeAtom,
@@ -52,6 +53,7 @@ export function CompanyPage() {
 	const [page, setPage] = useAtom(pageAtom),
 		[action, setAction] = useAtom(companyActionAtom),
 		setRoom = useSetAtom(currentRoomIdAtom),
+		setSidebar = useSetAtom(sidebarTabAtom),
 		toast = useSetAtom(toastAtom);
 	const revision = useAtomValue(companyRevisionAtom),
 		asks = useAtomValue(companyAsksAtom),
@@ -95,6 +97,7 @@ export function CompanyPage() {
 	}, [revision, page, refresh]);
 	const enter: Enter = (r) => {
 		setRoom(r.id);
+		setSidebar("messages");
 		setPage("room");
 	};
 	const active = rooms.filter((r) => !r.archived);

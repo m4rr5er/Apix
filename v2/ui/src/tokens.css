@@ -50,6 +50,15 @@
      Primary actions are white-ink buttons, not blue. This single change removes
      the strongest AI-flavor signal. ---- */
   --accent: #fafafa;
+  --room-surface: #1b1b1c;
+  --room-muted: #2b2b2e;
+  --room-mine: #233f66;
+  --room-edge: #38383c;
+  --room-dim: #94959d;
+  --room-sub: #bbbcc2;
+  --room-mark: #90b9ff;
+  --room-send: #4886ed;
+  --room-card: #252527;
   --bubble-user: #2b5278;  /* deep slate blue — telegram-dark proven; saturated neon blue contradicts the neutral system */
   --accent-strong: #e4e4e7;
   --accent-soft: #2a2a2a;          /* neutral deep chip — selected surface accents */
@@ -144,6 +153,15 @@
    foundation.css light (user-proven palette): pure-white panels float over
    the #f0f0f0 sidebar chrome, interaction steps are small and neutral-hue-free. ---- */
 html[data-theme="light"] {
+  --room-surface: var(--bg-2);
+  --room-muted: #f2f3f5;
+  --room-mine: #e0edff;
+  --room-edge: #e4e6eb;
+  --room-dim: #848a94;
+  --room-sub: #5c616b;
+  --room-mark: #3468c9;
+  --room-send: #3276eb;
+  --room-card: var(--bg-2);
   --bubble-user: #007aff;  /* apple system blue */
   color-scheme: light;
 

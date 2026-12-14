@@ -8,6 +8,7 @@ import brandLogoDark from "../assets/apix-white.png";
 import brandLogoLight from "../assets/apix-blue.png";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { Input } from './ui-shadcn/input';
 import { useT } from "../i18n";
 import {
   notebookOpenAtom,
@@ -38,6 +39,7 @@ import {
   companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
 } from "../atoms";
 import { bridge, type Project, type ScannedSession } from "../bridge";
+import "../workbench/utilities.css";
 import { RoomPortrait } from "./RoomPortrait";
 import { forgetDraft } from './DraftRecovery';
 import { retireOutbox } from './queuePersistence';
@@ -78,6 +80,13 @@ export function Sidebar() {
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
   const [collapsed] = useAtom(sidebarCollapsedAtom);
+  const [navOpen, showNav] = useState(false);
+  const inRoom = page === "room";
+  const [query, search] = useState("");
+  const setTab = useSetAtom(sidebarTabAtom);
+  useEffect(() => {
+    if (!inRoom) { showNav(false); search(""); }
+  }, [inRoom]);
 
   // drag-to-resize: pointer capture on the edge strip, width follows the
   // cursor live. the body class suspends the collapse transition during the
@@ -106,8 +115,8 @@ export function Sidebar() {
 
   return (
     <aside
-      className={`sidebar${collapsed ? " is-collapsed" : ""}`}
-      style={{ width: collapsed ? 0 : width }}
+      className={`sidebar workbench-scope${collapsed ? " is-collapsed" : ""}`}
+      style={{ width: collapsed ? 0 : width, position: "relative" }}
     >
       {!collapsed && (
         <div
@@ -127,7 +136,11 @@ export function Sidebar() {
         </span>
       </button>
 
-      <nav className="sidebar-nav">
+      {inRoom && <>
+        <button title={t('主菜单')} aria-expanded={navOpen} onClick={()=>showNav(!navOpen)} className="absolute right-4 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted"><MIcon name="apps" size={18}/>{pendingCount>0&&<span className="staff-count">{pendingCount}</span>}</button>
+        <label className="mx-3 flex h-[34px] shrink-0 items-center gap-2 rounded-md border border-solid border-edge bg-paper px-2.5 text-dim focus-within:border-mark"><MIcon name="search"/><Input type="search" className="min-w-0 flex-1 border-0 bg-transparent text-control text-ink outline-none" placeholder={t('搜索会话或成员')} value={query} onFocus={()=>setTab('messages')} onChange={e=>{setTab('messages');search(e.target.value)}}/></label>
+      </>}
+      {(!inRoom||navOpen)&&<nav className="sidebar-nav" onClick={() => showNav(false)}>
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}
@@ -138,9 +151,9 @@ export function Sidebar() {
             <span>{t(item.label)}</span>{item.id === "approvals" && pendingCount > 0 && <span className="staff-count">{pendingCount}</span>}
           </button>
         ))}
-      </nav>
+      </nav>}
 
-      <WorkspaceSection />
+      <WorkspaceSection query={inRoom?query:""} />
       <BottomBar />
     </aside>
   );
@@ -149,7 +162,8 @@ export function Sidebar() {
 
 // ---- 消息段：群聊 + 私聊（company 域）----
 
-function MessagesList() {
+function MessagesList({query}:{query:string}) {
+ const [folded,fold]=useState<Record<string,boolean>>({});
 	const [rooms, setRooms] = useState<Room[]>([]);
 	const [people, setPeople] = useState<Array<{ id: string; name: string; avatar: Employee["avatar"] }>>([]);
 	const [loaded, setLoaded] = useState(false);
@@ -186,13 +200,24 @@ function MessagesList() {
 		setPage("room");
 	};
 
- const isHR = (r: Room) => r.kind === "group" && r.employee_ids.length === 1 && r.employee_ids[0] === "builtin-hr";
+ const needle = query.trim().toLowerCase();
+ const matching = new Set(people.filter(p=>p.name.toLowerCase().includes(needle)).map(p=>p.id));
+ const visible = needle ? rooms.filter(r=>r.title.toLowerCase().includes(needle)||r.employee_ids.some(id=>matching.has(id))) : rooms;
+ const hr=(r:Room)=>r.employee_ids.length===1&&r.employee_ids[0]==='builtin-hr';
  const sections = [
- {label:t("群聊"),items:rooms.filter(r=>r.kind==="group" && !isHR(r)), add:()=>{action("group");setPage("company")}},
- {label:t("私聊"),items:rooms.filter(r=>r.kind==="dm"), add:()=>{action("dm");setPage("company")}},
- {label:t("HR 会话"),items:rooms.filter(isHR),add:()=>setPage("recruit")},
+ {label:t('群聊'),items:visible.filter(r=>r.kind==='group'&&!hr(r)),add:()=>{action('group');setPage('company')}},
+ {label:t('私聊'),items:visible.filter(r=>r.kind==='dm'&&!hr(r)),add:()=>{action('dm');setPage('company')}},
+ {label:t('HR 会话'),items:visible.filter(hr),add:()=>setPage('recruit')},
  ];
- return loaded ? <>{sections.map(s=><div key={s.label}><div className="co-group-head"><span>{s.label}</span><span className="n">{s.items.length}</span><button className="co-group-add" title={s.label} onClick={s.add}><MIcon name="add" size={12}/></button></div>{s.items.map(r=><RoomRow key={r.id} room={r} people={people} onOpen={()=>open(r.id)}/>)}</div>)}<button className="co-btn is-ghost" onClick={()=>{action("archive");setPage("company")}}><MIcon name="history"/>{t("归档会话")}</button></> : null;
+ return loaded ? <div className="px-1">
+ {sections.map(({items,label,add})=>{
+ const expanded=!!needle||!folded[label];
+ return <div key={label}>
+ <div className="co-group-head text-caption font-normal text-secondary">
+ <button className="flex flex-1 items-center gap-1.5" aria-expanded={expanded} disabled={!!needle} onClick={()=>fold({...folded,[label]:expanded})}><MIcon name={expanded?'expand_more':'chevron_right'} size={14}/>{label}<span className="text-dim">{items.length}</span></button>
+ <button className="co-group-add" title={label} onClick={add}><MIcon name="add" size={16}/></button></div>
+ {expanded&&items.map(r=><RoomRow key={r.id} room={r} people={people} onOpen={()=>open(r.id)}/>)}</div>})}
+ <button className="co-btn is-ghost mt-3" onClick={()=>{action('archive');setPage('company')}}><MIcon name="history"/>{t('归档会话')}</button></div> : null;
 }
 
 function RoomRow({
@@ -209,15 +234,15 @@ function RoomRow({
 		.filter(Boolean) as Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
 	const first = members[0] ?? null;
 
-	const working = room.last_preview?.includes("正在") ?? false;
+	const current = useAtomValue(currentRoomIdAtom);
+	const selected = useAtomValue(pageAtom) === "room" && current === room.id;
 	return (
-		<button className="co-room-row" onClick={onOpen}>
-			<RoomPortrait room={room} people={members} />
+		<button className="co-room-row min-h-[64px] gap-3 rounded-xl px-2.5 py-2 border border-solid border-transparent aria-[current=true]:border-edge aria-[current=true]:bg-paper [&_.row-sub]:mt-1 [&_.row-sub]:text-caption [&_.row-name]:text-control [&_.row-name]:font-semibold [&>.co-cluster]:h-10 [&>.co-cluster]:w-10 [&>.co-av]:h-10 [&>.co-av]:w-10" aria-current={selected?"true":undefined} onClick={onOpen}>
+			<RoomPortrait room={room.employee_ids.length===1&&room.employee_ids[0]==='builtin-hr'?{...room,kind:'dm'}:room} people={members} />
 			<span className="row-main">
 				<span className="row-top">
 					<span className="row-name">{room.title}</span>
-					{working && <span className="co-dot is-work" />}
-					<span className="row-time">{relativeTime(room.last_message_at)}</span>
+					<span className="row-time">{room.last_message_at && new Date(room.last_message_at).toDateString()===new Date().toDateString()?new Date(room.last_message_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false}):relativeTime(room.last_message_at)}</span>
 				</span>
 				<span className="row-sub">
 					<span className="txt">{room.last_preview ?? (first ? `和 ${first.name}` : "还没有消息")}</span>
@@ -246,9 +271,11 @@ const SEGMENTS: Array<{ id: SidebarTab; label: string; title: string }> = [
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
 
-function WorkspaceSection() {
+function WorkspaceSection({query}:{query:string}) {
+  const room = useAtomValue(pageAtom) === "room";
   const [tab, setTab] = useAtom(sidebarTabAtom);
-  const TAB_LABELS = SEGMENTS;
+  const translate=useT();
+  const TAB_LABELS = room ? [SEGMENTS[1],{...SEGMENTS[0],label:'进行中'},SEGMENTS[2]] : SEGMENTS;
   // 持久化的可能是旧 id（chats）——映射到「消息」段，否则渲染出空列表
   const legacyMap: Record<string, SidebarTab> = { chats: "messages" };
   const effectiveTab = legacyMap[tab] ?? tab;
@@ -268,13 +295,13 @@ function WorkspaceSection() {
             data-tip={t.title}
             onClick={() => setTab(t.id)}
           >
-            {t.label}
+            {translate(t.label)}
           </button>
         ))}
       </div>
       <div className="sidebar-list">
         {effectiveTab === "active" && <ActiveList />}
-        {effectiveTab === "messages" && <MessagesList />}
+        {effectiveTab === "messages" && <div className="workbench-scope"><MessagesList query={query}/></div>}
         {effectiveTab === "projects" && <ChatTree />}
         {effectiveTab === "chats" && <ChatTree />}
       </div>

@@ -12,6 +12,7 @@ import { workApi } from "./api";
 import { type BoardPlan, type Panel, contextPercent, progress, turnName } from "./policy";
 import { Tasks, type NewPlan } from "./Tasks";
 import { Versions } from "./Versions";
+import { AttemptEvidence } from "./Assistance";
 import { DirectoryReview } from "./DirectoryReview";
 import "./utilities.css";
 
@@ -58,7 +59,7 @@ function EmployeeUsage({ session, live }: { session: string; live: boolean }) {
 			].join(" ")}
 			className="flex shrink-0 items-center gap-2 text-caption text-secondary"
 		>
-			<span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
+			<span className="h-1 w-[70px] overflow-hidden rounded-full bg-muted">
 				{pct !== null && (
 					<span className={"block h-full " + (pct >= 80 ? "bg-gold" : "bg-mark")} style={{ width: Math.min(100, pct) + "%" }} />
 				)}
@@ -195,44 +196,17 @@ function Timeline({ turns, messages, members, plans }: { turns: Turn[]; messages
 	);
 }
 
-/** One resizable right column shared by groups, DMs and HR. */
-export function Workbench({
-	room,
-	members,
-	turns,
-	messages,
-	panel,
-	select,
-	openPlan,
-	files,
-	invite,
-	profile,
-}: {
-	room: Room;
-	members: Employee[];
-	turns: Turn[];
-	messages: Message[];
-	panel: Panel;
-	select: (p: Panel | null) => void;
-	openPlan: (p: NewPlan) => void;
-	files: ReactNode;
-	invite: () => void;
-	profile: (id: string) => void;
-}) {
-	const [width, resize] = useState(() => clamp(Number(localStorage.getItem("apix.work.width")) || 380)),
-		[expanded, toggle] = useState(false),
-		[memory, choose] = useState(""),
-		[project, scope] = useState<boolean | "shared">(false);
+/** Share one plan snapshot between the chat shortcuts and the collapsible workbench. */
+export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 	const [plans, set] = useState<BoardPlan[]>([]),
 		[error, fail] = useState(""),
 		[revision, refresh] = useState(0);
-	const person = members.find((e) => e.id === memory) ?? members[0],
-		primary = plans.find((x) => x.plan.kind === "main" && ["active", "paused"].includes(x.state)) ?? plans[0];
-	const active = new Set(turns.filter((t) => t.status === "running").map((t) => t.employee_id));
+	const primary = plans.find((x) => x.plan.kind === "main" && ["active", "paused"].includes(x.state)) ?? plans[0];
 	useEffect(() => {
 		let live = true;
+		if (!roomId) return;
 		void workApi
-			.list(room.id)
+			.list(roomId)
 			.then((list) => {
 				if (live) {
 					set(list);
@@ -245,7 +219,50 @@ export function Workbench({
 		return () => {
 			live = false;
 		};
-	}, [room.id, turns, revision]);
+	}, [roomId, turns, revision]);
+	return { primary, plans, error, revision, refresh };
+}
+/** One resizable right column shared by groups, DMs and HR. */
+export function Workbench({
+	board,
+	room,
+	members,
+	turns,
+	messages,
+	panel,
+	select,
+	openPlan,
+	files,
+	invite,
+	profile,
+}: {
+	board: ReturnType<typeof useRoomPlans>;
+	room: Room;
+	members: Employee[];
+	turns: Turn[];
+	messages: Message[];
+	panel: Panel;
+	select: (p: Panel | null) => void;
+	openPlan: (p: NewPlan) => void;
+	files: ReactNode;
+	invite: () => void;
+	profile: (id: string) => void;
+}) {
+	const [width, resize] = useState(() =>
+			clamp(
+				Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382),
+			),
+		),
+		[expanded, toggle] = useState(room.employee_ids.length === 1),
+		[memory, choose] = useState(""),
+		[project, scope] = useState<boolean | "shared">(false);
+	useEffect(() => {
+		if (panel === "project") scope(true);
+		else if (panel === "memory") scope(false);
+	}, [panel]);
+	const { primary, plans, error, revision, refresh } = board;
+	const person = members.find((e) => e.id === memory) ?? members[0];
+	const active = new Set(turns.filter((t) => t.status === "running").map((t) => t.employee_id));
 	const bar = useRef<HTMLElement>(null);
 	return (
 		<aside
@@ -275,8 +292,8 @@ export function Workbench({
 					}
 				}}
 			/>
-			<div className="flex h-14 shrink-0 items-center gap-1 border-0 border-b border-solid border-edge px-4">
-				<strong className="mr-auto text-heading">{ct("工作台")}</strong>
+			<div className="flex h-[72px] shrink-0 items-center gap-1 border-0 border-b border-solid border-edge px-5">
+				<strong className="mr-auto text-[16px]">{ct("工作台")}</strong>
 				<button className="co-btn is-ghost is-sm" title={ct("成员")} onClick={() => select("members")}>
 					<MIcon name="group" size={17} />
 				</button>
@@ -284,11 +301,11 @@ export function Workbench({
 					<MIcon name="psychology" size={17} />
 				</button>
 				<button className="co-btn is-ghost is-sm" title={ct("收起工作台")} onClick={() => select(null)}>
-					<MIcon name="close" size={16} />
+					<MIcon name="right_panel_close" size={17} />
 				</button>
 			</div>
 			{primary && (
-				<button className="mx-4 mt-3 shrink-0 rounded-lg bg-muted p-3 text-left" onClick={() => select("tasks")}>
+				<button className="mx-5 mt-3 shrink-0 rounded-xl bg-muted p-[14px] text-left" onClick={() => select("tasks")}>
 					<span className="flex items-center justify-between gap-2">
 						<b className="truncate">{primary.plan.goal}</b>
 						<small className="shrink-0 text-mark">{ct(progress(primary).label)}</small>
@@ -298,7 +315,8 @@ export function Workbench({
 							<i
 								key={i}
 								className={
-									"h-1 flex-1 rounded-full " + (t?.status === "done" ? "bg-mark" : t?.status === "running" ? "bg-gold" : "bg-edge")
+									"h-1 flex-1 rounded-full " +
+									(t?.status === "done" ? "bg-mark" : t?.status === "running" ? "bg-mark opacity-50" : "bg-edge")
 								}
 							/>
 						))}
@@ -309,16 +327,22 @@ export function Workbench({
 				</button>
 			)}
 			<button
-				className="mx-4 mt-2 flex shrink-0 items-center gap-2 py-1 text-caption text-secondary"
+				className="mx-5 mt-2 flex shrink-0 items-center gap-2 py-1 text-caption text-secondary"
 				onClick={() => toggle(!expanded)}
 				aria-expanded={expanded}
 			>
-				<span className="flex -space-x-1">
-					{members.slice(0, 5).map((e) => (
-						<Avatar key={e.id} name={e.name} avatar={e.avatar} size="s24" />
-					))}
-				</span>
-				{active.size}/{members.length} {ct("工作中")}
+				{members.length === 1 ? (
+					<span>{ct("成员状态")} · 1</span>
+				) : (
+					<>
+						<span className="flex -space-x-1">
+							{members.slice(0, 5).map((e) => (
+								<Avatar key={e.id} name={e.name} avatar={e.avatar} size="s24" />
+							))}
+						</span>
+						{active.size} {ct("人工作中")}
+					</>
+				)}
 				<MIcon name={expanded ? "expand_less" : "expand_more"} />
 				<span className="ml-auto">{ct("上下文已用")}</span>
 			</button>
@@ -335,7 +359,7 @@ export function Workbench({
 									select("memory");
 								}}
 							>
-								<Avatar avatar={e.avatar} name={e.name} size="s28" />
+								<Avatar avatar={e.avatar} name={e.name} size="s36" />
 								<div className="min-w-0 flex-1">
 									<b>{e.name}</b>
 									<small className="block truncate text-dim">{active.has(e.id) ? ct("工作中") : e.role}</small>
@@ -346,7 +370,7 @@ export function Workbench({
 					})}
 				</div>
 			)}
-			<nav className="mx-4 flex shrink-0 gap-4 border-0 border-b border-solid border-edge">
+			<nav className="mx-5 flex shrink-0 gap-4 border-0 border-b border-solid border-edge">
 				{tabs.map(([id, label]) => (
 					<button
 						key={id}
@@ -360,21 +384,43 @@ export function Workbench({
 					</button>
 				))}
 			</nav>
-			<div className="min-h-0 flex-1 overflow-y-auto p-4" key={panel}>
+			<div className="min-h-0 flex-1 overflow-y-auto p-5" key={panel}>
 				{error && (
 					<p role="alert" className="text-danger">
 						{error}
 					</p>
 				)}
 				<DirectoryReview key={room.id} room={room} members={members} turns={turns} revision={revision} />
-				{panel === "files" ? (
+				{panel === "handoff" ? (
+					<>
+						<h3 className="mb-3 text-body">{ct("交接现场")}</h3>
+						{!plans.length && <p className="text-dim">{ct("还没有工作记录")}</p>}
+						{plans.map((p) => (
+							<section key={p.plan.id} className="mb-4 break-words">
+								<b>
+									{p.plan.goal} · v{p.rev}
+								</b>
+								{p.plan.nodes.map((n, i) => {
+									const t = p.turns[i];
+									return (
+										<div className="mt-2 border-0 border-t border-solid border-edge py-2" key={i}>
+											{n.title} · {ct(turnName(t))}
+											{t && <AttemptEvidence key={t.id} roomId={room.id} id={t.id} reload={() => refresh((n) => n + 1)} />}
+										</div>
+									);
+								})}
+							</section>
+						))}
+					</>
+				) : panel === "files" ? (
 					files
 				) : panel === "versions" ? (
 					<Versions room={room} />
 				) : panel === "timeline" ? (
 					<Timeline turns={turns} messages={messages} members={members} plans={plans} />
-				) : panel === "tasks" ? (
+				) : panel === "tasks" || panel === "acceptance" ? (
 					<Tasks
+						reviewing={panel === "acceptance"}
 						plans={plans}
 						room={room}
 						members={members}
@@ -444,6 +490,22 @@ export function Workbench({
 					</>
 				) : null}
 			</div>
+			{room.kind === "group" && !room.employee_ids.includes("builtin-hr") && (
+				<footer className="flex h-12 shrink-0 items-center gap-2 border-0 border-t border-solid border-edge px-4 text-caption text-secondary">
+					<button className="co-btn is-ghost is-sm" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
+						<MIcon name="token" size={17} />
+						{ct("上下文已用")}
+					</button>
+					<button className="co-btn is-ghost is-sm" onClick={() => select("handoff")}>
+						<MIcon name="call_split" />
+						{ct("交接")}
+					</button>
+					<button className="co-btn is-sm ml-auto" onClick={() => select("acceptance")}>
+						<MIcon name="check_circle" />
+						{ct("验收")}
+					</button>
+				</footer>
+			)}
 		</aside>
 	);
 }

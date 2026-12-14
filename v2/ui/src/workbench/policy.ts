@@ -63,7 +63,7 @@ export function ownsApproval(sid: string, room: string, employee: string) {
 	const root = `company-${room}-${employee}`;
 	return sid === root || (sid.startsWith(root) && /^:(work|vision):[a-f0-9-]+$/i.test(sid.slice(root.length)));
 }
-export type Panel = "timeline" | "tasks" | "files" | "versions" | "memory" | "members";
+export type Panel = "timeline" | "tasks" | "files" | "versions" | "memory" | "project" | "members" | "handoff" | "acceptance";
 
 /** An employee's reply is not a test result. Only the operator can accept a complete plan. */
 export function progress(p: BoardPlan) {

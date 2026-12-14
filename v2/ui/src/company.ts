@@ -1,6 +1,6 @@
 // company — 数字员工的前端契约层（IPC 封装 + 头像引擎 + @解析的展示侧）。
 // 设计纪律：所有写操作走 IPC，本地只做乐观/视图状态；@ 的权威解析在主进程。
-import { avatarKey } from "./roomAppearance";
+import { avatarKey, uploadedPortrait } from "./roomAppearance";
 import { invoke } from "@tauri-apps/api/core";
 
 // ---------------- 契约 ----------------
@@ -198,10 +198,12 @@ const uriCache = new Map<string, string>();
 /** 同步取缓存中的头像；未生成时返回 null（调用方 render 字母兜底，再异步补图）。 */
 export function avatarUriCached(avatar: AgentAvatar | null): string | null {
 	if (!avatar) return null;
+	if (avatar.style === "upload") return uploadedPortrait(avatar);
 	return uriCache.get(avatarKey(avatar)) ?? null;
 }
 
 export async function buildAvatarUri(avatar: AgentAvatar): Promise<string | null> {
+	if (avatar.style === "upload") return uploadedPortrait(avatar);
 	const key = avatarKey(avatar);
 	const hit = uriCache.get(key);
 	if (hit) return hit;
@@ -211,6 +213,7 @@ export async function buildAvatarUri(avatar: AgentAvatar): Promise<string | null
 		const style = engine.collection[avatar.style] ?? engine.collection.personas;
 		const svg = engine.createAvatar(style, { seed: avatar.seed || "x", size: 128, ...(avatar.options ?? {}) }).toString();
 		const uri = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+		if (uriCache.size >= 256) uriCache.delete(uriCache.keys().next().value!);
 		uriCache.set(key, uri);
 		return uri;
 	} catch {

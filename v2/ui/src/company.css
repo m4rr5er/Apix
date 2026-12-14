@@ -237,32 +237,19 @@
 .co-room { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .co-room-head { display: flex; align-items: center; gap: 11px; padding: 10px 20px; border-bottom: 1px solid var(--line-subtle); flex: 0 0 auto; }
 .co-room-name { font-size: 17px; font-weight: 640; letter-spacing: -0.015em; line-height: 1.2; }
-.co-room-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11.5px; color: var(--fg-50); flex-wrap: wrap; }
-.co-room-meta .path { font-family: var(--font-mono); font-size: 11px; }
-.co-room-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: 0 0 auto; }
 .co-room-head > div { min-width: 0; }
 .co-btn.is-on { background: var(--bg-3); color: var(--fg-100); }
 
 .co-chat-body { flex: 1; min-height: 0; display: flex; }
 .co-transcript { flex: 1; min-width: 0; overflow-y: auto; }
-.co-tcol {
-	max-width: 720px; margin: 0 auto; padding: 14px 26px 30px;
-	display: flex; flex-direction: column; gap: 14px;
-	/* 聊天语义：消息贴底往上堆，短会话不会孤零零挂在顶部 */
-	min-height: 100%; justify-content: flex-end;
-}
+.co-tcol { display: flex; flex-direction: column; margin: 0 auto; min-height: 100%; }
 .co-tcol.is-empty { justify-content: center; align-items: center; }
 
 .co-day { text-align: center; font-size: 11px; color: var(--fg-50); padding: 6px 0; }
 .co-sys { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11.5px; color: var(--fg-50); }
 
 .co-me { display: flex; justify-content: flex-end; }
-.co-bubble-me {
-	max-width: min(520px, 100%); padding: 8px 13px; white-space: pre-wrap; word-break: break-word;
-	border-radius: 18px 18px 7px 18px; background: var(--bubble-user); color: #fff;
-	font-size: 14.5px; line-height: 1.5;
-}
-.co-bubble-me .mention { background: rgba(255, 255, 255, 0.22); border-radius: 4px; padding: 0 2px; font-weight: 500; white-space: nowrap; }
+.co-bubble-me { white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-time { margin-top: 3px; text-align: right; font-size: 10.5px; color: var(--fg-50); }
 
 .co-turn { display: flex; gap: 9px; }
@@ -270,17 +257,7 @@
 .co-turn-head { display: flex; align-items: center; gap: 6px; padding-left: 3px; font-size: 11px; color: var(--fg-50); }
 .co-turn-name { font-size: 12px; font-weight: 600; color: var(--fg-100); }
 .co-turn-model { font-family: var(--font-mono); font-size: 10px; color: var(--fg-50); }
-.co-bubble-them {
-	max-width: min(600px, 100%); padding: 8px 13px; border-radius: 18px 18px 18px 7px;
-	background: var(--bg-3); color: var(--fg-100); font-size: 14.5px; line-height: 1.56;
-	white-space: pre-wrap; word-break: break-word;
-}
-.co-bubble-them p + p { margin-top: 7px; }
-.co-capsule {
-	display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
-	border-radius: 999px; background: var(--bg-3); color: var(--fg-70); font-size: 11.5px;
-}
-.co-capsule:hover { color: var(--fg-100); }
+.co-bubble-them { white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-process { width: 100%; max-width: 600px; padding: 6px 2px; border-radius: var(--radius); background: var(--bg-3); margin-top: 2px; }
 .co-tool-row { display: flex; align-items: center; gap: 8px; padding: 3px 11px; font-family: var(--font-mono); font-size: 11px; color: var(--fg-70); }
 .co-tool-row .t-name { color: var(--fg-70); }
@@ -304,10 +281,6 @@
 	background: transparent; border: none; outline: none; color: var(--fg-100);
 	font-size: 14.5px; line-height: 1.5; font-family: inherit;
 }
-.co-cbar { display: flex; align-items: center; gap: 1px; padding: 5px 0 0; }
-.co-cbar .grow { flex: 1; }
-.co-cchip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; color: var(--fg-50); }
-.co-cchip:hover { background: var(--bg-3); color: var(--fg-100); }
 .co-send { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent, #121212); }
 .co-send:disabled { background: var(--bg-3); color: var(--fg-50); }
 .co-hintline { max-width: 720px; margin: 7px auto 0; text-align: center; font-size: 10.5px; color: var(--fg-30); }
@@ -517,18 +490,6 @@
 .co-rtab .n { overflow: hidden; text-overflow: ellipsis; }
 .co-rtab .x { color: var(--fg-30); display: grid; place-items: center; }
 .co-rtab .x:hover { color: var(--fg-100); }
-
-/* 转交留痕行（demo 的 peer）：员工 @ 了谁就写一行 */
-.co-peer {
-	display: flex;
-	align-items: center;
-	gap: 5px;
-	padding-left: 4px;
-	font-size: 11.5px;
-	color: var(--fg-50);
-	flex-wrap: wrap;
-}
-.co-peer .who { color: var(--fg-70); font-weight: 500; }
 
 /* 交付物卡（demo 的 deliverable）：从正文认出的文件路径 */
 .co-deliverable {

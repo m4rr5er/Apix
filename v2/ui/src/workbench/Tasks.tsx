@@ -257,6 +257,7 @@ export function PlanEditor({
 
 /** Render the actual durable node → pi turn relationship. Acceptance never commits or deploys. */
 export function Tasks({
+	reviewing = false,
 	room,
 	members,
 	plans,
@@ -264,6 +265,7 @@ export function Tasks({
 	reload,
 	revise,
 }: {
+	reviewing?: boolean;
 	revise: (item: BoardPlan) => void;
 	room: Room;
 	members: Employee[];
@@ -288,11 +290,12 @@ export function Tasks({
 	}
 	return (
 		<>
+			{reviewing && <h3 className="mb-4 text-body">{ct("验收")}</h3>}
 			{(["main", "quick"] as const).map((kind) => (
 				<section key={kind} className="mb-5">
 					<div className="mb-2 flex items-center justify-between">
 						<b>{ct(kind === "main" ? "主线任务" : "临时任务")}</b>
-						{canStart && (
+						{canStart && !reviewing && (
 							<button className="co-btn is-sm is-ghost" onClick={() => onNew(kind)}>
 								<MIcon name="add" />
 								{ct(kind === "main" ? "新建任务" : "插单")}
@@ -300,7 +303,7 @@ export function Tasks({
 						)}
 					</div>
 					{!plans.some((p) => p.plan.kind === kind) && (
-						<div className="rounded-lg border border-solid border-edge p-3 text-caption text-dim">
+						<div className="rounded-lg border border-dashed border-edge p-3 text-center text-caption text-dim">
 							{ct(kind === "main" ? "尚未安排主线任务" : "可单独交付，不改变主线进度")}
 						</div>
 					)}
@@ -309,7 +312,7 @@ export function Tasks({
 						.map((p) => {
 							const { review, label, delivered } = progress(p);
 							return (
-								<details key={p.plan.id} className="mb-2 rounded-lg bg-muted p-3" open={p.state === "active" || p.state === "paused"}>
+								<details key={p.plan.id} className="mb-2 rounded-lg py-1" open={reviewing || p.state === "active" || p.state === "paused"}>
 									<summary className="cursor-pointer break-words">
 										<b>{p.plan.goal}</b> · v{p.rev}
 										<span className="ml-2 text-caption text-secondary">
@@ -355,17 +358,26 @@ export function Tasks({
 										const t = p.turns[i],
 											e = members.find((x) => x.id === n.owner);
 										return (
-											<details key={i} className="my-1 border-0 border-t border-solid border-edge py-2">
-												<summary className="cursor-pointer">
-													<span className="break-words">
-														{i + 1}. {n.title}
+											<details key={i} className="my-0.5">
+												<summary
+													className={
+														"flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-control hover:bg-muted " +
+														(t?.status === "running" ? "bg-[var(--room-mine)]" : t?.status === "failed" ? "text-danger" : "")
+													}
+												>
+													<MIcon
+														name={t?.status === "done" ? "check_circle" : t?.status === "running" ? "play_arrow" : "radio_button_unchecked"}
+													/>
+													<span className="min-w-0 flex-1 break-words">{n.title}</span>
+													<span className="shrink-0 text-caption text-secondary">
+														{p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}
 													</span>
-													<span className="mt-1 flex items-center gap-2 text-caption text-secondary">
-														<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
-														{e?.name ?? ct("成员已离开")} · {p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}
-														{n.after.length > 0 && ` ← ${n.after.map((k) => k + 1).join(", ")}`}
-													</span>
+													<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
 												</summary>
+												<div className="text-caption text-secondary">
+													{i + 1}. {e?.name ?? ct("成员已离开")}
+													{n.after.length > 0 && " ← " + n.after.map((k) => k + 1).join(", ")}
+												</div>
 												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
 												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} reload={reload} />}
 												{t && canStart && <ReworkButton key={t.id} roomId={room.id} item={p} index={i} turn={t} reload={reload} />}
