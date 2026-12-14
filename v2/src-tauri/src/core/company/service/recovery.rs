@@ -78,6 +78,7 @@ impl CompanyStore {
             return Err("Attempt is no longer eligible for dispatch".into());
         }
         if managed {
+            self.check_quality_dispatch(t)?;
             self.checkpoint(t, "dispatch", "")?;
         }
         tx.commit().map_err(db)

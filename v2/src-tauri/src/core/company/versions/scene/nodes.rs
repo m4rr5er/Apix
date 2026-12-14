@@ -32,6 +32,13 @@ impl CompanyStore {
         }
         Ok(id.to_string())
     }
+    /// Read only the sealed candidate, never the mutable node checkout.
+    pub(in crate::core::company) fn quality_artifact(&self, t: &Turn) -> Result<(String, String, BTreeMap<String, String>), String> {
+        let id = self.node_candidate(t)?;
+        let room = self.get_room(&t.room_id)?.ok_or("Missing room")?;
+        let snapshot = self.snapshot(&room.id, &self.tree_base(&room)?, &id)?;
+        Ok((id, snapshot.digest, snapshot.files))
+    }
     fn node_origin(&self, r: &Room, t: &Turn) -> Result<Option<(String, String)>, String> {
         let (raw,index):(String,usize)=self.conn.query_row("SELECT p.plan,n.ordinal FROM work_plans p JOIN work_nodes n ON p.id=n.plan_id JOIN turns t ON t.id=n.turn_id WHERE n.turn_id=?1 AND p.room_id=?2 AND p.id=?3 AND t.status='running' AND t.employee_id=?4 AND p.state='active'",params![t.id,r.id,t.chain_id,t.employee_id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(err)?;
         let plan: Plan = serde_json::from_str(&raw).map_err(err)?;

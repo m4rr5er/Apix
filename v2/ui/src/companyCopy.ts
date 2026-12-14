@@ -7,6 +7,21 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+	"产物检查": "Artifact checks",
+	"添加检查": "Add check",
+	"检查文件路径": "Artifact path",
+	"检查类型": "Check type",
+	"非空文本": "Nonempty text",
+	"JSON 对象或数组": "JSON object or array",
+	"等待交付": "Awaiting delivery",
+	"文件缺失": "File missing",
+	"文件为空": "Empty file",
+	"JSON 格式无效": "Invalid JSON format",
+	"产物无法核验": "Artifact unverifiable",
+	"文件检查未通过": "Artifact checks failed",
+	"检查通过": "Check passed",
+	"移除检查": "Remove check",
+	"请核对检查项及其对应步骤。": "Review each check and its assigned step.",
 	"手动现场": "Manual checkpoint",
 	"保护现场": "Protected copy",
 	"合并结果": "Merge result",

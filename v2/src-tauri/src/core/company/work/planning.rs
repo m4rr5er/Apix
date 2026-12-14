@@ -43,6 +43,10 @@ impl CompanyStore {
         if draft.criteria.trim().is_empty() {
             draft.criteria = output.criteria;
         }
+        // The model cannot retarget owner-selected file checks to new steps.
+        if !draft.quality_checks.is_empty() && draft.nodes != output.nodes {
+            return Err("Review file checks before replacing steps".into());
+        }
         draft.nodes = output.nodes;
         self.validate_plan(room, &draft)?;
         Ok(draft)

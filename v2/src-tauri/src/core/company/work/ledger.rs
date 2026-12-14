@@ -161,6 +161,7 @@ impl CompanyStore {
                 || old.goal != p.plan.goal
                 || old.criteria != p.plan.criteria
                 || old.nodes.get(index) != p.plan.nodes.get(index)
+                || !old.same_node_checks(&p.plan, index)
             {
                 return Err("Stale delivery contract".into());
             }

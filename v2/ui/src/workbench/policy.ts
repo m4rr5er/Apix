@@ -19,7 +19,16 @@ export function selectReference(items: KnowledgeRef[], next: KnowledgeRef) {
 	const rest = items.filter((i) => i.key !== next.key);
 	return items.some((i) => i.key === next.key && i.rev === next.rev && i.digest === next.digest) ? rest : [...rest, next];
 }
+export type QualityRule = "nonempty" | "json";
+export type QualityCheck = { node: number; file: string; rule: QualityRule };
+export type QualityResult = {
+	check: QualityCheck;
+	state: "passed" | "missing" | "empty" | "invalid_json" | "pending" | "unverifiable";
+	candidate: string | null;
+	digest: string | null;
+};
 export type Plan = {
+	quality_checks?: QualityCheck[];
 	workspace_version?: string;
 	knowledge?: KnowledgeRef[];
 	independent_review?: boolean;
@@ -32,6 +41,7 @@ export type Plan = {
 	nodes: PlanNode[];
 };
 export type BoardPlan = {
+	quality?: { rev: number; results: QualityResult[] } | null;
 	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
 	review_passed?: boolean | null;
@@ -55,7 +65,26 @@ export function progress(p: BoardPlan) {
 	const delivered = p.turns.filter((t) => t?.status === "done" && t.output?.trim()).length;
 	const waiting = p.turns.some((t) => t && ["failed", "aborted", "blocked"].includes(t.status));
 	const complete = p.plan.nodes.length > 0 && delivered === p.plan.nodes.length && p.state === "active";
-	const review = complete && !p.knowledge_stale && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
+	const checks = p.plan.quality_checks ?? [];
+	const report = p.quality;
+	const checked =
+		!checks.length ||
+		(report?.rev === p.rev &&
+			report.results.length === checks.length &&
+			checks.every((c) =>
+				report.results.some(
+					(r) =>
+						r.state === "passed" &&
+						!!r.candidate &&
+						!!r.digest &&
+						r.check.node === c.node &&
+						r.check.file === c.file &&
+						r.check.rule === c.rule,
+				),
+			));
+	const failedChecks = !!report && report.rev === p.rev && report.results.some((r) => r.state !== "pending" && r.state !== "passed");
+	const review =
+		complete && checked && !p.knowledge_stale && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
 	return {
 		delivered,
 		review,
@@ -68,13 +97,17 @@ export function progress(p: BoardPlan) {
 						? "依据待核对"
 						: p.state === "paused"
 							? "暂停新派工"
-							: review
-								? "待你验收"
-								: complete
-									? "复核未通过"
-									: waiting
-										? "需要处理"
-										: "进行中",
+							: failedChecks
+								? "文件检查未通过"
+								: review
+									? "待你验收"
+									: complete
+										? checked
+											? "复核未通过"
+											: "文件检查未通过"
+										: waiting
+											? "需要处理"
+											: "进行中",
 	};
 }
 
@@ -104,9 +137,32 @@ export function validReview(plan: Plan) {
 		authors.every((n, i) => n.owner !== last.owner && last.after.includes(i))
 	);
 }
+export function removeStepChecks(checks: QualityCheck[], index: number) {
+	return checks.filter((c) => c.node !== index).map((c) => (c.node > index ? { ...c, node: c.node - 1 } : c));
+}
+export function validChecks(plan: Plan) {
+	const checks = plan.quality_checks ?? [];
+	return (
+		checks.length <= 8 &&
+		(!checks.length || !!plan.workspace_version) &&
+		new Set(checks.map((c) => JSON.stringify([c.node, c.file, c.rule]))).size === checks.length &&
+		checks.every(
+			(c) =>
+				Number.isInteger(c.node) &&
+				c.node >= 0 &&
+				c.node < plan.nodes.length - (plan.independent_review ? 1 : 0) &&
+				(c.rule === "nonempty" || c.rule === "json") &&
+				!!c.file &&
+				new TextEncoder().encode(c.file).length <= 500 &&
+				!/[\\:\x00-\x1f\x7f]/.test(c.file) &&
+				c.file.split("/").every((p) => !!p && !p.startsWith(".") && !p.endsWith(".") && p.trim() === p),
+		)
+	);
+}
 export function readyToStart(plan: Plan, ids: string[]) {
 	return (
 		validReview(plan) &&
+		validChecks(plan) &&
 		!!plan.goal.trim() &&
 		!!plan.criteria.trim() &&
 		plan.nodes.length > 0 &&

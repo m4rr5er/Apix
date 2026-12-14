@@ -25,6 +25,19 @@ test("replacing a publication requires an explicit selection and stale work cann
 });
 const node = (owner, after = []) => ({ title: "step", owner, after });
 const plan = { id: "abc", goal: "read", criteria: "trace", kind: "quick", nodes: [node("a"), node("b", [0])] };
+test("file checks fail closed for missing, stale or mismatched evidence", () => {
+	const check = { node: 0, rule: "json", file: "report.json" };
+	const spec = { ...plan, workspace_version: "scene", quality_checks: [check] };
+	const done = { status: "done", output: "ready" };
+	const board = { plan: spec, state: "active", rev: 2, turns: [done, done] };
+	assert.equal(progress(board).review, false);
+	const result = { check, state: "passed", candidate: "id", digest: "digest" };
+	assert.equal(progress({ ...board, quality: { rev: 1, results: [result] } }).review, false);
+	assert.equal(progress({ ...board, quality: { rev: 2, results: [{ ...result, check: { ...check, file: "other.json" } }] } }).review, false);
+	assert.equal(progress({ ...board, quality: { rev: 2, results: [result] } }).review, true);
+	assert.equal(readyToStart({ ...spec, quality_checks: [{ ...check, file: "../report.json" }] }, ["a", "b"]), false);
+	assert.equal(readyToStart(spec, ["a", "b"]), true);
+});
 test("one employee reply is not a verified delivery", () => {
 	const reply = { status: "done", output: "ready" };
 	const p = { plan, state: "active", turns: [reply, null] };

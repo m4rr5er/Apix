@@ -247,6 +247,64 @@ async fn scene_node_handoff_uses_immutable_candidate_and_guards_acceptance() {
     assert!(svc.lock().accept_plan(&id, "isolated", 1, "checked").is_err());
 }
 #[tokio::test]
+async fn artifact_checks_block_dependents_until_a_revised_candidate_passes() {
+    use crate::core::company::{types::TurnStatus, work::Plan};
+    use serde_json::{json, to_value};
+    let (_tmp, svc, room_id, repo, cwd) = setup().await;
+    let room = svc.get_room(&room_id).unwrap();
+    let original = fs::read(cwd.join("a.txt")).unwrap();
+    let origin = svc.scene(&room_id, &repo, SceneAction::Save).await.unwrap();
+    let make_plan = |title: &str| -> Plan {
+        serde_json::from_value(json!({
+            "id":"checked","kind":"main","goal":"produce JSON","criteria":"report conforms",
+            "workspace_version":origin["id"],"quality_checks":[{"node":0,"file":"a.txt","rule":"json"}],
+            "nodes":[{"title":title,"owner":"chen","after":[]},{"title":"read report","owner":"xu","after":[0]}]
+        }))
+        .unwrap()
+    };
+    svc.lock().create_plan(&room_id, make_plan("draft report")).unwrap();
+    for (n, body) in ["not JSON", "{}", "{}"].into_iter().enumerate() {
+        let mut t = svc.lock().dispatchable(&room_id).unwrap().remove(0);
+        t.status = TurnStatus::Running;
+        svc.lock().update_turn(&t).unwrap();
+        if n == 2 {
+            let store = svc.lock();
+            assert!(store.check_quality_dispatch(&t).is_ok());
+            store.conn.execute("UPDATE scene_objects SET body='damaged' WHERE room=?1 AND body='{}'", [&room_id]).unwrap();
+            assert!(store.check_quality_dispatch(&t).is_err());
+            store.conn.execute("UPDATE scene_objects SET body='{}' WHERE room=?1 AND body='damaged'", [&room_id]).unwrap();
+        }
+        let path = svc.prepare_node_copy(&room, &t).await.unwrap().unwrap();
+        let target = PathBuf::from(path).join("a.txt");
+        if n == 2 {
+            assert_eq!(fs::read_to_string(&target).unwrap(), "{}");
+        }
+        fs::write(target, body).unwrap();
+        svc.seal_node_copy(&room, &t).await.unwrap();
+        t.status = TurnStatus::Done;
+        t.output = Some("delivered".into());
+        let s = svc.lock();
+        assert!(s.settle_managed(&t).unwrap());
+        let view = to_value(s.plans(&room_id).unwrap().remove(0)).unwrap();
+        if n == 0 {
+            assert_eq!(view["quality"]["results"][0]["state"], "invalid_json");
+            assert!(s.dispatchable(&room_id).unwrap().is_empty());
+            assert!(s.accept_plan(&room_id, "checked", 1, "checked").is_err());
+            s.revise_plan(&room_id, 1, make_plan("repair JSON report")).unwrap();
+        } else {
+            assert_eq!(view["quality"]["results"][0]["state"], "passed");
+            assert_eq!(view["quality"]["rev"], 2);
+        }
+    }
+    let s = svc.lock();
+    assert!(s.accept_plan(&room_id, "checked", 1, "old").is_err());
+    s.accept_plan(&room_id, "checked", 2, "verified fixture").unwrap();
+    let view = to_value(s.plans(&room_id).unwrap().remove(0)).unwrap();
+    assert_eq!(view["quality"]["results"][0]["state"], "passed");
+    assert!(view["quality"]["results"][0]["digest"].as_str().is_some());
+    assert_eq!(fs::read(cwd.join("a.txt")).unwrap(), original);
+}
+#[tokio::test]
 async fn scene_declines_staging_untracked_files_binary_and_aliases() {
     let (_tmp, svc, id, repo, cwd) = setup().await;
     let save = || svc.scene(&id, &repo, SceneAction::Save);

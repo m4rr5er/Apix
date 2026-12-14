@@ -8,6 +8,7 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { ScenePicker } from "./Scenes";
+import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
 import { Suggestions, AttemptEvidence } from "./Assistance";
@@ -19,6 +20,7 @@ import {
 	progress,
 	readyToStart,
 	removeNode,
+	removeStepChecks,
 	turnName,
 	validReview,
 } from "./policy";
@@ -112,9 +114,12 @@ export function PlanEditor({
 							roomId={room.id}
 							locked={!!initial.previous}
 							selected={plan.workspace_version}
-							choose={(workspace_version) => set((p) => ({ ...p, workspace_version }))}
+							choose={(workspace_version) =>
+								set((p) => ({ ...p, workspace_version, quality_checks: workspace_version ? p.quality_checks : [] }))
+							}
 						/>
 					)}
+					{plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
 					<ReferencePicker
 						key={room.id}
 						room={room}
@@ -135,7 +140,12 @@ export function PlanEditor({
 									onChange={(e) => change(i, { title: e.target.value })}
 								/>
 								{plan.nodes.length > 1 && (
-									<button title={ct("移除节点")} onClick={() => set({ ...plan, nodes: removeNode(plan.nodes, i) })}>
+									<button
+										title={ct("移除节点")}
+										onClick={() =>
+											set((p) => ({ ...p, nodes: removeNode(p.nodes, i), quality_checks: removeStepChecks(p.quality_checks ?? [], i) }))
+										}
+									>
 										<MIcon name="close" />
 									</button>
 								)}
@@ -324,6 +334,7 @@ export function Tasks({
 											{p.knowledge_stale && <p className="text-danger">{ct("资料已变更或授权失效。旧结果仅供核对，继续前请修订任务。")}</p>}
 										</div>
 									)}
+									<QualityResults plan={p} />
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
 											{ct("验收依据")} · {new Date(p.acceptance.accepted).toLocaleString()}

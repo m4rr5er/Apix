@@ -32,6 +32,13 @@ impl CompanyStore {
         {
             return Err("Task is still running".into());
         }
+        let quality = self.quality_report(room, &p)?;
+        if quality.as_ref().is_some_and(|q| !q.passed()) {
+            return Err("Required artifact checks have not passed".into());
+        }
+        if let Some(report) = quality {
+            tx.execute("INSERT INTO work_quality_acceptances(plan_id,rev,report) VALUES(?1,?2,?3)", params![id,rev,serde_json::to_string(&report).map_err(|e| e.to_string())?]).map_err(db)?;
+        }
         let now = now_ms();
         tx.execute("INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND room_id=?3 AND rev=?4 AND state='active'",params![now,id,room,rev]).map_err(db)?;
         tx.execute(
@@ -120,7 +127,7 @@ impl CompanyStore {
         let all = old.plan.knowledge != next.knowledge || old.plan.goal != next.goal || old.plan.criteria != next.criteria;
         let mut changed = vec![true; next.nodes.len()];
         for (i, n) in next.nodes.iter().enumerate() {
-            changed[i] = all || old.plan.nodes.get(i) != Some(n) || n.after.iter().any(|k| changed[*k]);
+            changed[i] = all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
         }
         let now = now_ms();
         tx.execute(

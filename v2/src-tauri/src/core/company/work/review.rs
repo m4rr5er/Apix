@@ -152,6 +152,7 @@ impl CompanyStore {
             .get_employee(&t.employee_id)?
             .filter(|e| !e.builtin)
             .ok_or("Reviewer unavailable")?;
+        self.check_quality_dispatch(t)?;
         let (_, body) = self.candidate(&p, t)?;
         Ok(Some((body, e.model_chain.first().cloned())))
     }

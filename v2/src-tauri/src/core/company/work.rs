@@ -8,6 +8,8 @@ pub mod knowledge;
 mod knowledge_guard;
 mod ledger;
 mod planning;
+mod quality;
+pub use quality::{QualityCheck, QualityReport};
 mod records;
 mod restart;
 pub(crate) use restart::Rebuild;
@@ -140,6 +142,8 @@ pub struct Plan {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub workspace_version: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quality_checks: Vec<QualityCheck>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledge: Vec<knowledge::KnowledgeRef>,
 }
 #[derive(Serialize)]
@@ -149,6 +153,7 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub quality: Option<QualityReport>,
     pub knowledge_stale: bool,
     pub plan: Plan,
     pub rev: i64,
@@ -207,6 +212,7 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
+            quality: None,
             knowledge_stale: self.knowledge_input(room, &plan).is_err(),
             prior_operations: self.prior_operations(id)?,
             review_passed,
@@ -232,6 +238,7 @@ impl CompanyStore {
         ids.iter()
             .map(|id| {
                 let mut x = self.plan_row(room, id)?;
+                x.quality = self.quality_report(room, &x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
                         if x.plan.is_reviewer(&t.employee_id) {
@@ -260,6 +267,7 @@ impl CompanyStore {
         if let Some(id)=&p.workspace_version { self.validate_scene(&r,id)?; }
         self.knowledge_input(room, p)?;
         p.validate_review()?;
+        p.validate_quality()?;
         for (i, n) in p.nodes.iter().enumerate() {
             if !short(&n.title, 1024)
                 || n.after.len() > i
@@ -320,6 +328,9 @@ impl CompanyStore {
             {
                 continue;
             }
+            if !self.quality_dependencies_ready(p, &n.after) {
+                continue;
+            }
             if !r.employee_ids.contains(&n.owner) || self.get_employee(&n.owner)?.is_none() {
                 return Err("Assignee is no longer a member".into());
             }
@@ -342,6 +353,7 @@ impl CompanyStore {
                     excerpt
                 ));
             }
+            p.plan.append_quality_requirements(i, &mut body);
             body.push_str(&knowledge);
             // Only the dispatch note is conversation history. Keep upstream excerpts in the assigned input.
             let employee = self.get_employee(&n.owner)?.ok_or("Assignee unavailable")?;
