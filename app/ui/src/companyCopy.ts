@@ -14,6 +14,8 @@ export const companyEn: Record<string, string> = {
 	"岗位卡": "Role card",
 	"请调整这份岗位说明：": "Please revise this role description: ",
 	"主菜单": "Main menu",
+	"收起主菜单": "Collapse main menu",
+	"展开主菜单": "Expand main menu",
 	"随机范围": "Shuffle mode",
 	"搜索会话或成员": "Search chats or members",
 	"头像预览失败": "Portrait preview failed",

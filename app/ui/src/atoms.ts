@@ -490,6 +490,8 @@ export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter"
 // grouped by expert team; chats = the workspace folder tree.
 
 export type SidebarTabId = "active" | "messages" | "projects" | "teams" | "chats";
+/** A navigation preference, independent of the active room and whole-sidebar visibility. */
+export const coreNavCollapsedAtom = atomWithStorage("apix.ui.coreNavCollapsed", false, undefined, { getOnInit: true });
 export const sidebarTabAtom = atom<SidebarTabId>("messages");
 
 
@@ -632,5 +634,5 @@ export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.s
 export const employeesRevisionAtom = atom(0);
 /** 当前打开的房间（null = 没进房间） */
 export const currentRoomIdAtom = atom<string | null>(null);
-/** 打开着的房间标签（会话页顶部那排，和 SessionTabs 同一套心智） */
+/** 最近打开的员工会话，供标题栏下拉菜单切换。 */
 export const openRoomIdsAtom = atom<string[]>([]);

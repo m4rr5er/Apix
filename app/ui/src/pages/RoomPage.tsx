@@ -92,7 +92,7 @@ function RoomView() {
 		[room?.employee_ids, roster],
 	);
 
-	// 进房间就补一条标签（demo 的 room-tabs：多房间并排、可关）
+	// 保留打开的房间，切换时不丢失各自的草稿。
 	useEffect(() => {
 		if (!roomId) return;
 		setOpenRoomIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
@@ -348,30 +348,7 @@ function RoomView() {
 					</div>,
 					titleSlot,
 				)
-			) : (
-				<div className="co-rtabs">
-					{openRoomIds.length > 1 &&
-						openRoomIds.map((id) => (
-							<button
-								key={id}
-								className={`co-rtab${id === roomId ? " on" : ""}`}
-								onClick={() => setRoomId(id)}
-								title={roomTitles[id] ?? ""}
-							>
-								<span className="n">{roomTitles[id] ?? id.slice(0, 6)}</span>
-								<span
-									className="x"
-									onClick={(ev) => {
-										ev.stopPropagation();
-										closeTab(id);
-									}}
-								>
-									<MIcon name="close" size={10} />
-								</span>
-							</button>
-						))}
-				</div>
-			)}
+			) : null}
 			<div className="relative flex min-h-0 flex-1 bg-[var(--room-surface)] [--fg-50:var(--room-dim)] [--fg-70:var(--room-sub)] [--bg-3:var(--room-muted)] [--line:var(--room-edge)] [--info:var(--room-mark)]">
 				<section className="relative flex min-w-0 flex-1 flex-col">
 					<RoomHeader

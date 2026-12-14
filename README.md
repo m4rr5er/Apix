@@ -18,7 +18,13 @@ In Apix, that brief can stay a conversation or become a plan with named owners, 
 
 ![Atlas Studio: a designer, an engineer and a reviewer coordinate an offline preview in the same room](docs/demos/team.gif)
 
-*Six walkthroughs use the Apix interface with fictional teammates and simulated project data. The captions describe the workflow, not a live provider benchmark.*
+*Seven walkthroughs use the Apix interface with fictional teammates and simulated project data. The captions describe the workflow, not a live provider benchmark.*
+
+## Around the workspace
+
+Meet the team, start a hiring conversation, review requests and manage extensions from the sidebar. Open the notebook to record acceptance criteria, then return to your work. Session tabs appear only in project chats.
+
+![Explore the directory, recruitment, approvals, extensions and notebook](docs/demos/navigation.gif)
 
 ## A teammate is more than a prompt
 

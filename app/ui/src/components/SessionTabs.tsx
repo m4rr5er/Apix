@@ -11,7 +11,8 @@
 // marches. HTML5 DnD is dead here: WebView2's OS gesture pipeline eats it.
 import { useEffect, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { closeSessionTabAtom, openSessionAtom, openTabsAtom, securityAsksAtom, sessionActivityAtom, tabColorsPersistAtom as tabColorsAtom , pageAtom } from "../atoms";
+import { closeSessionTabAtom, openSessionAtom, openTabsAtom, securityAsksAtom, sessionActivityAtom, tabColorsPersistAtom as tabColorsAtom, pageAtom, projectsAtom, settingsAtom, settingsOpenAtom } from "../atoms";
+import { showProjectTabs } from "./navigationPolicy";
 import { ContextMenu } from "./ContextMenu";
 import type { ScannedSession } from "../bridge";
 
@@ -44,11 +45,20 @@ interface DragSession {
   lastX: number;
 }
 
+/** Hide only the tab strip; session state and the active conversation stay mounted. */
 export function SessionTabs() {
+  const page = useAtomValue(pageAtom);
+  const session = useAtomValue(openSessionAtom);
+  const projects = useAtomValue(projectsAtom);
+  const settings = useAtomValue(settingsAtom);
+  const overlay = useAtomValue(settingsOpenAtom);
+  return showProjectTabs(page, session, projects, settings?.default_workspace_id, overlay) ? <ProjectTabStrip /> : null;
+}
+
+function ProjectTabStrip() {
   const tabs = useAtomValue(openTabsAtom);
   const setTabs = useSetAtom(openTabsAtom);
   const [active, setActive] = useAtom(openSessionAtom);
-  const [page, setPage] = useAtom(pageAtom);
   const closeTab = useSetAtom(closeSessionTabAtom);
   const activity = useAtomValue(sessionActivityAtom);
   const asks = useAtomValue(securityAsksAtom);
@@ -59,12 +69,21 @@ export function SessionTabs() {
   const [drag, setDrag] = useState<{ tabId: string; dx: number; insertIndex: number; width: number; settling?: boolean } | null>(null);
   const dragRef = useRef<DragSession | null>(null);
   const suppressClickRef = useRef(false);
+  const dragEvents = useRef<AbortController | null>(null);
+  const settleTimer = useRef(0);
+  const clickTimer = useRef(0);
+  const frame = useRef(0);
+
+  // The strip unmounts when leaving project chat. A pending gesture must not reorder hidden tabs.
+  useEffect(() => () => {
+    dragEvents.current?.abort();
+    window.clearTimeout(settleTimer.current);
+    window.clearTimeout(clickTimer.current);
+    cancelAnimationFrame(frame.current);
+  }, []);
 
   if (tabs.length === 0) return null;
 
-  // 离开会话页时标签条只「变暗」，既不隐藏也不高亮：它们是开着的对话，
-  // 而不是当前所在的位置。点一下仍在原地回到那个会话（见 onActivate）。
-  const away = page !== "sessions";
 
   /// Insertion geometry, chrome-spec: the dragged tab's LEADING EDGE crossing
   /// a neighbor's midpoint commits the slot — right edge traveling rightward,
@@ -85,7 +104,10 @@ export function SessionTabs() {
   };
 
   const beginPress = (tabId: string, index: number, width: number, e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || drag?.settling) return;
+    dragEvents.current?.abort();
+    const events = new AbortController();
+    dragEvents.current = events;
     const self = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const strip = (e.currentTarget as HTMLElement).closest(".session-tabs")?.getBoundingClientRect();
     const slots = [...document.querySelectorAll<HTMLElement>(".session-tab")]
@@ -126,8 +148,7 @@ export function SessionTabs() {
     };
 
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      events.abort();
       const d = dragRef.current;
       dragRef.current = null;
       if (!d || !d.active) {
@@ -143,10 +164,10 @@ export function SessionTabs() {
       // commit the reorder — chromium settles the drag view, never teleports
       const targetDx = (d.slots[insertIndex] ?? d.origX) - d.origX;
       setDrag({ tabId: d.tabId, dx, insertIndex, width: d.width, settling: true });
-      requestAnimationFrame(() => {
+      frame.current = requestAnimationFrame(() => {
         setDrag((prev) => (prev && prev.settling ? { ...prev, dx: targetDx } : prev));
       });
-      window.setTimeout(() => {
+      settleTimer.current = window.setTimeout(() => {
         // the shift-transform cancellation is exact against the layout jump —
         // silence transitions for this one frame or they read as a twitch
         setCommitting(true);
@@ -161,17 +182,24 @@ export function SessionTabs() {
           return next;
         });
         setDrag(null);
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => setCommitting(false)),
-        );
+        frame.current = requestAnimationFrame(() => {
+          frame.current = requestAnimationFrame(() => setCommitting(false));
+        });
       }, 150);
-      setTimeout(() => {
+      window.clearTimeout(clickTimer.current);
+      clickTimer.current = window.setTimeout(() => {
         suppressClickRef.current = false;
       }, 220);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    const { signal } = events;
+    window.addEventListener("pointermove", onMove, { signal });
+    window.addEventListener("pointerup", onUp, { signal });
+    window.addEventListener("pointercancel", () => {
+      events.abort();
+      dragRef.current = null;
+      setDrag(null);
+    }, { signal });
   };
 
   // shift math: simulate the final arrangement and diff positions. every
@@ -191,12 +219,12 @@ export function SessionTabs() {
   };
 
   return (
-    <div className={`session-tabs${committing ? " is-committing" : ""}${away ? " is-away" : ""}`} role="tablist">
+    <div className={`session-tabs${committing ? " is-committing" : ""}`} role="tablist">
       {tabs.map((tab, index) => (
         <TabRow
           key={tab.id}
           tab={tab}
-          isActive={!away && active?.id === tab.id}
+          isActive={active?.id === tab.id}
           working={activity[tab.id] === true}
           pendingAsk={asks.some((a) => a.sessionId === tab.id)}
           tint={tabColors[tab.id] ?? null}
@@ -205,10 +233,7 @@ export function SessionTabs() {
           shiftX={drag && drag.tabId !== tab.id ? shiftFor(index, tab.id) : 0}
           onActivate={() => {
             if (suppressClickRef.current) return;
-            // activating a tab is a navigation intent — from any page it must
-            // land in the sessions view, not silently flip invisible state
             setActive(tab);
-            setPage("sessions");
           }}
           onClose={() => closeTab(tab.id)}
           onPress={(e) => beginPress(tab.id, index, (e.currentTarget as HTMLElement).getBoundingClientRect().width, e)}

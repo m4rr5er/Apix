@@ -554,21 +554,6 @@ html[data-theme="light"] .nav-item-active::before {
 }
 .session-tabs::-webkit-scrollbar { display: none; }
 
-/* 离开会话页：整条只变暗，不隐藏 —— 这排是「开着的对话」，不是「我在哪」。
-   悬停恢复满亮度，暗示它随时可点；点任意一个即回到那个会话（onActivate 里 setPage）。 */
-.session-tabs.is-away .session-tab {
-  opacity: 0.55;
-}
-.session-tabs.is-away .session-tab:hover {
-  opacity: 1;
-}
-.session-tabs.is-away .session-tab-close {
-  opacity: 0;
-}
-.session-tabs.is-away .session-tab:hover .session-tab-close {
-  opacity: 1;
-}
-
 .session-tab {
   position: relative;
   display: flex;

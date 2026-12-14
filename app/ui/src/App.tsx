@@ -195,8 +195,6 @@ export function App() {
       <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`} style={notebook ? {display:"none"} : undefined}>
         <Sidebar />
         <div className="app-col">
-          {/* 标签条常显：它代表「我开着的项目会话」，不是当前页面的一部分。
-              在别的页面只变暗、不高亮，点一下直接回到那个会话。 */}
           {!notebook && <TitleBar><SessionTabs /></TitleBar>}
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping

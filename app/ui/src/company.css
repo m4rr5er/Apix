@@ -461,36 +461,6 @@
 	gap: 8px;
 }
 
-/* 房间标签栏（demo 的 room-tabs）：只在开了两个以上房间时出现 */
-.co-rtabs {
-	display: flex;
-	align-items: center;
-	gap: 3px;
-	flex: 0 0 auto;
-	padding: 6px 12px 0;
-	overflow-x: auto;
-	overflow-y: hidden;
-}
-.co-rtabs:empty { display: none; }
-.co-rtab {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 24px;
-	padding: 0 7px;
-	border-radius: var(--r-sm);
-	font-size: 12px;
-	color: var(--label-2, var(--fg-50));
-	white-space: nowrap;
-	flex: 0 0 auto;
-	max-width: 200px;
-}
-.co-rtab:hover { background: var(--bg-3); color: var(--fg-100); }
-.co-rtab.on { background: var(--bg-2); color: var(--fg-100); font-weight: 540; box-shadow: 0 0 0 0.5px var(--line); }
-.co-rtab .n { overflow: hidden; text-overflow: ellipsis; }
-.co-rtab .x { color: var(--fg-30); display: grid; place-items: center; }
-.co-rtab .x:hover { color: var(--fg-100); }
-
 /* 交付物卡（demo 的 deliverable）：从正文认出的文件路径 */
 .co-deliverable {
 	display: flex;

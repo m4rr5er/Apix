@@ -18,6 +18,7 @@ import {
   createDraftSessionAtom,
   openSessionAtom,
   openSessionInTabsAtom,
+  coreNavCollapsedAtom,
   sidebarCollapsedAtom,
   sidebarWidthAtom,
   loadSessionsAtom,
@@ -38,8 +39,9 @@ import {
   currentRoomIdAtom,
   companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
 } from "../atoms";
-import { bridge, type Project, type ScannedSession } from "../bridge";
+import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
+import { ownerProjectId } from "./navigationPolicy";
 import { RoomPortrait } from "./RoomPortrait";
 import { forgetDraft } from './DraftRecovery';
 import { retireOutbox } from './queuePersistence';
@@ -56,22 +58,6 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; icon: JSX.Element }> = [
   { id: "docs", label: "笔记本", icon: <MIcon name="book_2" size={18} /> },
 ];
 
-// Session → workspace ownership: longest normalized path prefix wins.
-const normalizePath = (p: string) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
-
-function ownerProjectId(sessionCwd: string, projects: Project[]): string | null {
-  const cwd = normalizePath(sessionCwd);
-  let best: { id: string; len: number } | null = null;
-  for (const p of projects) {
-    const root = normalizePath(p.path);
-    if (!root) continue;
-    if (cwd === root || cwd.startsWith(root + "/")) {
-      if (!best || root.length > best.len) best = { id: p.id, len: root.length };
-    }
-  }
-  return best?.id ?? null;
-}
-
 export function Sidebar() {
   const t = useT();
   const pendingCount = useAtomValue(companyAsksAtom).length + useAtomValue(pendingMemoriesAtom).length;
@@ -80,12 +66,13 @@ export function Sidebar() {
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
   const [collapsed] = useAtom(sidebarCollapsedAtom);
-  const [navOpen, showNav] = useState(false);
+  const [navCollapsed, collapseNav] = useAtom(coreNavCollapsedAtom);
+  const label = t(navCollapsed ? "展开主菜单" : "收起主菜单");
   const inRoom = page === "room";
   const [query, search] = useState("");
   const setTab = useSetAtom(sidebarTabAtom);
   useEffect(() => {
-    if (!inRoom) { showNav(false); search(""); }
+    if (!inRoom) search("");
   }, [inRoom]);
 
   // drag-to-resize: pointer capture on the edge strip, width follows the
@@ -136,22 +123,29 @@ export function Sidebar() {
         </span>
       </button>
 
-      {inRoom && <>
-        <button title={t('主菜单')} aria-expanded={navOpen} onClick={()=>showNav(!navOpen)} className="absolute right-4 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted"><MIcon name="apps" size={18}/>{pendingCount>0&&<span className="staff-count">{pendingCount}</span>}</button>
-        <label className="mx-3 flex h-[34px] shrink-0 items-center gap-2 rounded-md border border-solid border-edge bg-paper px-2.5 text-dim focus-within:border-mark"><MIcon name="search"/><Input type="search" className="min-w-0 flex-1 border-0 bg-transparent text-control text-ink outline-none" placeholder={t('搜索会话或成员')} value={query} onFocus={()=>setTab('messages')} onChange={e=>{setTab('messages');search(e.target.value)}}/></label>
-      </>}
-      {(!inRoom||navOpen)&&<nav className="sidebar-nav" onClick={() => showNav(false)}>
-        {NAV_ITEMS.map((item) => (
+      <button type="button" aria-label={label} data-tip={label} aria-controls="core-navigation" aria-expanded={!navCollapsed}
+        onClick={() => collapseNav(!navCollapsed)} className="absolute right-3 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink">
+        <MIcon name={navCollapsed ? "expand_more" : "expand_less"} size={18} />
+      </button>
+      <nav id="core-navigation" aria-label={t("主菜单")} className="sidebar-nav shrink-0">
+        {NAV_ITEMS.filter(item => !navCollapsed || item.id === "approvals").map(item => (
           <button
             key={item.id}
-            className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
+            aria-current={page === item.id ? "page" : undefined}
+            className={page === item.id ? "nav-item nav-item-active" : "nav-item"}
             onClick={() => item.id === "docs" ? openNotebook(true) : setPage(item.id)}
           >
             {item.icon}
-            <span>{t(item.label)}</span>{item.id === "approvals" && pendingCount > 0 && <span className="staff-count">{pendingCount}</span>}
+            <span>{t(item.label)}</span>
+            {item.id === "approvals" && (
+              <span aria-live="polite" className="ml-auto rounded-full bg-ink px-1.5 text-[11px] text-paper">{pendingCount}</span>
+            )}
           </button>
         ))}
-      </nav>}
+      </nav>
+      {inRoom && (
+        <label className="mx-3 mt-2 flex h-[34px] shrink-0 items-center gap-2 rounded-md border border-solid border-edge bg-paper px-2.5 text-dim focus-within:border-mark"><MIcon name="search"/><Input type="search" className="min-w-0 flex-1 border-0 bg-transparent text-control text-ink outline-none" placeholder={t('搜索会话或成员')} value={query} onFocus={()=>setTab('messages')} onChange={e=>{setTab('messages');search(e.target.value)}}/></label>
+      )}
 
       <WorkspaceSection query={inRoom?query:""} />
       <BottomBar />
@@ -260,22 +254,16 @@ const TREE_PAGE = 40;
 // ---------- workspace section: three switchable lists ----------
 
 type SidebarTab = "active" | "messages" | "projects" | "chats";
-const SEG_COMPANY: Array<{ id: SidebarTab; label: string; title: string }> = [
-  { id: "active", label: "活跃", title: "正在进行的会话与历史" },
-  { id: "messages", label: "消息", title: "群聊与私聊" },
-  { id: "projects", label: "项目", title: "工作区文件夹与会话" },
-];
 const SEGMENTS: Array<{ id: SidebarTab; label: string; title: string }> = [
-  { id: "active", label: "活跃", title: "正在进行的会话与历史" },
   { id: "messages", label: "消息", title: "群聊与私聊" },
+  { id: "active", label: "进行中", title: "正在进行的会话与历史" },
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
 
 function WorkspaceSection({query}:{query:string}) {
-  const room = useAtomValue(pageAtom) === "room";
   const [tab, setTab] = useAtom(sidebarTabAtom);
   const translate=useT();
-  const TAB_LABELS = room ? [SEGMENTS[1],{...SEGMENTS[0],label:'进行中'},SEGMENTS[2]] : SEGMENTS;
+  const TAB_LABELS = SEGMENTS;
   // 持久化的可能是旧 id（chats）——映射到「消息」段，否则渲染出空列表
   const legacyMap: Record<string, SidebarTab> = { chats: "messages" };
   const effectiveTab = legacyMap[tab] ?? tab;

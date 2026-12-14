@@ -10,14 +10,16 @@ test("session tag matching accepts canonical values but rejects unrelated namesp
 		for (const other of [null, {}, "third-party-" + type, tag + "-other"]) assert.equal(isEntryType(other, tag), false);
 	}
 });
-test("both product pages resolve the same six local animated walkthroughs and brand assets", () => {
+test("each product page resolves its own localized animations and shared brand assets", () => {
 	for (const page of ["README.md", "README.zh-CN.md"]) {
 		const body = readFileSync(page, "utf8");
 		for (const [, url] of body.matchAll(/(?:src(?:set)?="|href="|\]\()([^"\s)]+)/g)) {
 			if (!url.startsWith("#") && !url.includes("://")) assert.ok(existsSync(url.split("#")[0]), url);
 		}
-		for (const slug of ["team", "hire", "memory", "handoff", "git", "review"]) {
-			const path = "docs/demos/" + slug + ".gif";
+		const dir = page === "README.md" ? "docs/demos/" : "docs/demos/zh-CN/";
+		assert.equal(body.match(/!\[.*?\]\(docs\/demos\/[^)]+\.gif\)/g)?.length, 7);
+		for (const slug of ["navigation", "team", "hire", "memory", "handoff", "git", "review"]) {
+			const path = dir + slug + ".gif";
 			assert.ok(body.includes(path));
 			const bytes = readFileSync(path);
 			assert.equal(bytes.subarray(0, 6).toString(), "GIF89a");

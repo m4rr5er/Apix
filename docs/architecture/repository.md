@@ -10,7 +10,7 @@
 | pi sessions and tools | `app/pi-host` | Host module checks, extension and handoff contracts |
 | Shared test helpers | `tests/helpers` | Load TypeScript from the UI lockfile, not a second root installation |
 | Local checks and packaging | `scripts` | Run from checkout-relative paths; never install on build |
-| Product walkthroughs | `docs/demos` and `docs/images` | Both READMEs reference the same local assets |
+| Product walkthroughs | `docs/demos` and `docs/images` | The two READMEs share branding and use separate English and Chinese walkthroughs (`docs/demos/zh-CN/`) |
 
 ## Verify from the repository root
 
