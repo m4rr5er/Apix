@@ -47,6 +47,10 @@ export function visibleTools(s: Service, r?: Report) {
 	const hidden = new Set(r.hidden);
 	return r.tools.filter((t) => !hidden.has(t));
 }
+export function githubLogin(input: string) {
+	const name = input.trim().replace(/^@/, "");
+	return /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(name) && !name.includes("--") ? name : "";
+}
 export const platforms = [
 	["feishu", "飞书", "企业协作", "blue"],
 	["wechat", "企业微信", "企业协作", "jade"],

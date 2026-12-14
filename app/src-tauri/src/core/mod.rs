@@ -6,6 +6,7 @@ pub mod channels;
 pub mod company;
 pub mod files;
 pub mod git;
+pub mod github_authors;
 pub mod notebook;
 pub mod pastefiles;
 pub mod pihost;

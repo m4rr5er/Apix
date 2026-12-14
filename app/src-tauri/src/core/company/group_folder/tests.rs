@@ -36,7 +36,11 @@ fn pick(service: &CompanyService, dir: &Path) -> Selection {
     let ticket = grant.ticket.clone();
     let author = grant.repo.is_none().then(author);
     *service.group_folder.lock().unwrap() = Some(grant);
-    Selection { ticket, author }
+    Selection {
+        ticket,
+        author,
+        github: None,
+    }
 }
 #[tokio::test]
 async fn create_in_place_preserves_files_and_rename_preserves_binding() {
@@ -66,7 +70,8 @@ async fn create_in_place_preserves_files_and_rename_preserves_binding() {
             input(),
             Selection {
                 ticket,
-                author: Some(author())
+                author: Some(author()),
+                github: None
             }
         )
         .await
@@ -131,6 +136,30 @@ async fn stale_or_incomplete_request_cannot_initialize() {
     assert!(svc.create_folder_room(input(), selection).await.is_err());
     assert!(!dir.join(".git/config").exists());
     assert_eq!(svc.list_rooms(true).unwrap().len(), 1);
+}
+#[tokio::test]
+async fn github_author_is_rechecked_and_applied_only_to_new_repositories() {
+    use crate::core::github_authors::{change, Profile};
+    let (_tmp, svc, dir) = setup();
+    let root = svc.workspace_root.parent().and_then(Path::parent).unwrap();
+    let p:Profile=serde_json::from_str(r#"{"id":"152","login":"octo","name":"Octo Dev","email":"152+octo@users.noreply.github.com"}"#).unwrap();
+    let choose = || {
+        let mut selection = pick(&svc, &dir);
+        selection.author = None;
+        selection.github = Some(p.clone());
+        selection
+    };
+    change(root, 0, Some(p.clone()), None).unwrap();
+    let stale = choose();
+    change(root, 1, None, Some("152".into())).unwrap();
+    assert!(svc.create_folder_room(input(), stale).await.is_err());
+    assert!(!dir.join(".git").exists());
+    change(root, 2, Some(p.clone()), None).unwrap();
+    svc.create_folder_room(input(), choose()).await.unwrap();
+    let saved = GitService::identity(&dir).await.unwrap();
+    assert_eq!(saved.name.as_ref(), Some(&p.name));
+    assert_eq!(saved.email.as_ref(), Some(&p.email));
+    assert!(svc.create_folder_room(input(), choose()).await.is_err());
 }
 #[test]
 fn group_requires_reviewed_workspace_but_hr_and_dm_keep_their_flow() {

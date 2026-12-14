@@ -38,7 +38,8 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 			.slice(0, 40)
 			.join("");
 	const linked = hr ? undefined : projects.find((p) => p.id === project);
-	const ok = tree ? !!linked && !!head : folder && (folder.existing || validAuthor(author.name, author.email));
+	const github = folder?.github?.find((p) => "github:" + p.id === source);
+	const ok = tree ? !!linked && !!head : folder && (folder.existing || !!github || (!source.startsWith("github:") && validAuthor(author.name, author.email)));
 	const ready = !!ok && !pending && ids.length >= 2 && members.length === ids.length && validGroupTitle(name);
 	async function browse() {
 		const ticket = ++seq.current;
@@ -48,7 +49,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 			const next = await companyApi.pickGroupFolder();
 			if (ticket !== seq.current || !next) return;
 			choose(next);
-			select(next.authors.length ? "0" : "custom");
+			select(next.authors.length ? "0" : next.github?.length ? "choose" : "custom");
 			setAuthor(next.authors[0] ?? { name: "", email: "" });
 		} catch (e) {
 			if (ticket === seq.current) {
@@ -68,7 +69,10 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 				employeeIds: ids,
 				projectId: linked?.id ?? null,
 				worktreeHead: tree ? head : null,
-				folder: !tree && folder ? { ticket: folder.ticket, author: folder.existing ? null : { name: author.name.trim(), email: author.email.trim() } } : null,
+				folder:
+					!tree && folder
+						? { ticket: folder.ticket, github, author: folder.existing || github ? null : { name: author.name.trim(), email: author.email.trim() } }
+						: null,
 			});
 			enter(room);
 		} catch (e) {
@@ -132,7 +136,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 										<p>{folder.authors[0] ? `${folder.authors[0].name} · ${folder.authors[0].email}` : ct("未检测到完整的 Git 身份")}</p>
 									) : (
 										<>
-											{!!folder.authors.length && (
+											{(!!folder.authors.length || !!folder.github?.length) && (
 												<label className="field">
 													<select
 														aria-label={ct("Git 提交身份")}
@@ -143,6 +147,20 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 															setAuthor(folder.authors[Number(key)] ?? { name: "", email: "" });
 														}}
 													>
+														{source === "choose" && (
+															<option value="choose" disabled>
+																{ct("请选择提交身份")}
+															</option>
+														)}
+														{!!folder.github?.length && (
+															<optgroup label="GitHub">
+																{folder.github.map((profile) => (
+																	<option key={profile.id} value={"github:" + profile.id}>
+																		GitHub · @{profile.login} · {profile.name}
+																	</option>
+																))}
+															</optgroup>
+														)}
 														{folder.authors.map((a, i) => (
 															<option value={i} key={a.email + " " + a.name}>
 																{a.name} · {a.email}
@@ -151,6 +169,14 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 														<option value="custom">{ct("手动填写")}</option>
 													</select>
 												</label>
+											)}
+											{github && (
+												<div className="folder-review">
+													<b>GitHub · @{github.login}</b>
+													<small>
+														{github.name} · {github.email}
+													</small>
+												</div>
 											)}
 											{source === "custom" && (
 												<>

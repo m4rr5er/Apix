@@ -54,7 +54,7 @@ fn installed(entry: &Path) -> Option<Version> {
     version(&data)
 }
 #[cfg(windows)]
-fn proxy_url() -> Option<String> {
+pub(super) fn proxy_url() -> Option<String> {
     let key = windows_registry::CURRENT_USER
         .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
         .ok()?;
@@ -75,7 +75,7 @@ fn proxy_url() -> Option<String> {
     Some(format!("http://{host}"))
 }
 #[cfg(not(windows))]
-fn proxy_url() -> Option<String> {
+pub(super) fn proxy_url() -> Option<String> {
     None
 }
 async fn fetch(route: &str, url: &str, limit: usize) -> Option<Vec<u8>> {

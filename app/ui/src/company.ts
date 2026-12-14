@@ -29,8 +29,9 @@ export type Employee = {
 	updated_at: number;
 };
 
+import type {GitHubProfile} from './extensions/api';
 export type GitAuthor={name:string;email:string};
-export type GroupFolder={ticket:string;path:string;existing:boolean;nonempty:boolean;authors:GitAuthor[]};
+export type GroupFolder={ticket:string;path:string;existing:boolean;nonempty:boolean;authors:GitAuthor[];github?:GitHubProfile[]};
 export type RoomKind = "group" | "dm";
 export type ReplyMode = "mentions" | "all" | "duty";
 
@@ -124,7 +125,7 @@ export const companyApi = {
 
 	listRooms: (includeArchived = false) => invoke<Room[]>("company_list_rooms", { includeArchived }),
 	pickGroupFolder:()=>invoke<GroupFolder|null>('company_pick_group_folder'),
- createRoom: (input: { kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; folder?:{ticket:string;author:GitAuthor|null}|null }) =>
+ createRoom: (input: { kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; folder?:{ticket:string;author:GitAuthor|null;github?:GitHubProfile}|null }) =>
 		invoke<Room>("company_create_room", { input }),
 	updateRoom: (roomId: string, patch: Record<string, unknown>) => invoke<Room>("company_update_room", { roomId, patch }),
 	archiveRoom: (roomId: string, archived: boolean) => invoke<void>("company_archive_room", { roomId, archived }),

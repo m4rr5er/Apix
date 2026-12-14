@@ -12,6 +12,10 @@
 | Local checks and packaging | `scripts` | Run from checkout-relative paths; never install on build |
 | Product walkthroughs | `docs/demos` and `docs/images` | The two READMEs share branding and use separate English and Chinese walkthroughs (`docs/demos/zh-CN/`) |
 
+## GitHub commit authors
+
+The GitHub card under External connections separates public commit profiles from inbound message routes. The native github_author_lookup command reads only a validated username at the fixed GitHub users API, without credentials or redirects. A profile preview is not sign-in or proof of ownership. The UI never requests access to private mail, repositories or the webhook URL. Saving rechecks the public numeric ID, login and display name, derives the ID-based noreply address, and atomically updates a revisioned, bounded github-authors.json under the Apix data directory. Removing a profile does not rewrite Git configuration. See app/src-tauri/src/core/github_authors.rs and app/ui/src/extensions/GitHubAuthors.tsx.
+
 ## Group workspaces
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.

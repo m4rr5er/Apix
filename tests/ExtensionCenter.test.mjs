@@ -4,6 +4,12 @@ import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
 const policy = loadTsCommonJs("app/ui/src/extensions/policy.ts");
 
+test("GitHub lookup accepts a public username, not an endpoint, email or access key", () => {
+	assert.equal(policy.githubLogin(" @Octo-Cat "), "Octo-Cat");
+	assert.equal(policy.githubLogin("x"), "x");
+	for (const v of ["", "foo--bar", "user@domain", "https://github.com/octocat", "@@a", "-a", "a-", "a/b", "x".repeat(40), "ghp_fixture"]) assert.equal(policy.githubLogin(v), "");
+});
+
 test("creating and importing a skill preserves id, body and trigger", () => {
 	const text = policy.skillSource("review", "Review notes", "Writing", "# Review\n\nReview this.");
 	const result = policy.parseSkill("\uFEFF" + text.replaceAll("\n", "\r\n"));

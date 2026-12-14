@@ -31,6 +31,7 @@ pub struct Author {
 pub struct Selection {
     ticket: String,
     author: Option<Author>,
+    pub(crate) github: Option<crate::core::github_authors::Profile>,
 }
 #[derive(Serialize)]
 pub struct Preview {
@@ -39,6 +40,7 @@ pub struct Preview {
     existing: bool,
     nonempty: bool,
     authors: Vec<Author>,
+    github: Vec<crate::core::github_authors::Profile>,
 }
 pub(super) struct Grant {
     ticket: String,
@@ -235,6 +237,13 @@ pub async fn company_pick_group_folder(
         existing: grant.repo.is_some(),
         nonempty: grant.nonempty,
         authors,
+        github: if grant.repo.is_some() {
+            vec![]
+        } else {
+            crate::core::github_authors::list(&state.user_data_dir)
+                .map(|r| r.profiles)
+                .unwrap_or_default()
+        },
     };
     *state
         .company
@@ -288,7 +297,7 @@ impl CompanyService {
     pub async fn create_folder_room(
         &self,
         mut input: CreateRoomInput,
-        selection: Selection,
+        mut selection: Selection,
     ) -> Result<Room, String> {
         if input.kind != RoomKind::Group || input.employee_ids.len() < 2 {
             return Err("Invalid group".into());
@@ -318,6 +327,25 @@ impl CompanyService {
             if self.directory_busy(&store, root)? {
                 return Err("工作区正在使用，请稍后重试".into());
             }
+        }
+        if let Some(profile) = selection.github {
+            let data = self
+                .workspace_root
+                .parent()
+                .and_then(Path::parent)
+                .ok_or("Missing data root")?;
+            if grant.repo.is_some()
+                || selection.author.is_some()
+                || !crate::core::github_authors::list(data)?
+                    .profiles
+                    .contains(&profile)
+            {
+                return Err("GitHub 身份已变化，请重新选择工作区".into());
+            }
+            selection.author = Some(Author {
+                name: profile.name,
+                email: profile.email,
+            });
         }
         if grant.repo.is_some() {
             if selection.author.is_some() {

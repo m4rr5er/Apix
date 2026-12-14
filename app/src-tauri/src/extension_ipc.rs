@@ -1,6 +1,6 @@
 //! Native boundaries for the extensions center. Config changes are serialized; checks require an explicit command.
 use crate::{
-    core::{arsenal, channels::Route, mcp_config, skill_library},
+    core::{arsenal, channels::Route, github_authors, mcp_config, skill_library},
     ipc::AppState,
 };
 use serde_json::Value;
@@ -57,6 +57,31 @@ pub async fn mcp_check(state: App<'_>) -> Result<Vec<Value>, String> {
         .try_lock()
         .map_err(|_| "An operation is already running")?;
     mcp_config::check(&arsenal::pi_agent_dir()).await
+}
+#[tauri::command]
+pub async fn github_author_list(state: App<'_>) -> Result<github_authors::Registry, String> {
+    github_authors::list(&state.user_data_dir)
+}
+#[tauri::command]
+pub async fn github_author_lookup(login: String) -> Result<github_authors::Profile, String> {
+    github_authors::lookup(&login).await
+}
+#[tauri::command]
+pub async fn github_author_change(
+    state: App<'_>,
+    revision: u64,
+    save: Option<github_authors::Profile>,
+    remove: Option<String>,
+) -> Result<github_authors::Registry, String> {
+    if save.is_some() == remove.is_some() {
+        return Err("Invalid author action".into());
+    }
+    let confirmed = match save {
+        Some(p) => Some(github_authors::confirm(p).await?),
+        None => None,
+    };
+    let _guard = state.extension_io.lock().await;
+    github_authors::change(&state.user_data_dir, revision, confirmed, remove)
 }
 #[tauri::command]
 pub async fn channels_list(state: App<'_>) -> Result<Value, String> {

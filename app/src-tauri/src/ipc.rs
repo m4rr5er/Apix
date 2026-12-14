@@ -784,6 +784,8 @@ pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) 
         let project=state.projects.lock().await.get(id).filter(|p|!p.archived).ok_or("Project unavailable")?.path.clone();
         state.company.create_project_room(parsed,std::path::Path::new(&project),&head).await?
     } else if let Some(selection)=folder {
+        // Keep connector changes out of the commit-author verification and initialization window.
+        let _identity=if selection.github.is_some(){Some(state.extension_io.lock().await)}else{None};
         state.company.create_folder_room(parsed,selection).await?
     } else {state.company.create_room(parsed)?};
     serde_json::to_value(room).map_err(|e|e.to_string())

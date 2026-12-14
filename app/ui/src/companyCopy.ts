@@ -7,6 +7,8 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+ "请选择提交身份":"Select a commit author",
+ "GitHub 身份已变化，请重新选择工作区":"GitHub identity changed. Choose the workspace again.",
  "群聊名称已改变，请重新打开后编辑":"The group has been renamed. Reopen the editor before saving.",
 	"群聊名称": "Group name",
 	"留空使用成员姓名": "Use member names if left blank",

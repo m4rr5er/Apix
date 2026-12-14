@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { GitHubAuthors } from "./GitHubAuthors";
+import type { AuthorRegistry } from "./api";
 import { useSetAtom } from "jotai";
 import { Activity, Plus, Webhook, Copy, Settings, Link2Off, Send, Undo2, Trash2, Plug } from "lucide-react";
 import { currentRoomIdAtom, pageAtom, roomDraftsAtom } from "../atoms";
@@ -37,7 +39,7 @@ const detail: Record<string, string> = {
 	discord: "将社区频道提问交给负责该频道的员工。",
 	qq: "接收 QQ 群与频道里的机器人消息。",
 	slack: "接收工作区频道消息和讨论提醒。",
-	github: "将 Issue 与 Pull Request 事件转入研发团队。",
+	github: "管理建群时的 Git 提交身份，或配置 Issue 与 Pull Request 消息路由。",
 	webhook: "使用本机 HTTP 回调接收自定义业务事件。",
 };
 function Brand({ p }: { p: Platform }) {
@@ -52,15 +54,30 @@ export function Connections() {
 		[pick, choose] = useState(false),
 		[remove, ask] = useState<Platform>(),
 		[webhook, show] = useState(false);
+	const [registry, authors] = useState<AuthorRegistry>(),
+		[identity, manage] = useState(false);
+	useEffect(() => {
+		let live = true;
+		void ext
+			.githubAuthors()
+			.then((value) => {
+				if (live) authors((prev) => (prev && prev.revision > value.revision ? prev : value));
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [identity]);
+	const githubCount = registry?.profiles.length ?? 0;
 	const route = (p: Platform) => channels.routes[p.id];
-	const groups = [
-		platforms,
-		platforms.filter((p) => route(p)?.enabled),
-		platforms.filter((p) => !route(p)),
-		platforms.filter((p) => route(p) && !route(p).enabled),
-	];
+	const groups = [platforms, platforms.filter((p) => route(p)?.enabled), platforms.filter((p) => !route(p)), platforms.filter((p) => route(p) && !route(p).enabled)];
 	const list = groups[f.filter].filter(
-		(p) => (f.cat === "全部分类" || p.category === f.cat) && includes([p.id, p.name, t(p.name), route(p)?.account || "", t(detail[p.id])], f.query),
+		(p) =>
+			(f.cat === "全部分类" || p.category === f.cat) &&
+			includes(
+				[p.id, p.name, t(p.name), route(p)?.account || "", t(detail[p.id]), ...(p.id === "github" ? (registry?.profiles.map((x) => x.login) ?? []) : [])],
+				f.query,
+			),
 	);
 	if (f.sort === "名称 A–Z") list.sort((a, b) => a.name.localeCompare(b.name));
 	else if (f.sort === "启用优先") list.sort((a, b) => Number(!!route(b)?.enabled) - Number(!!route(a)?.enabled));
@@ -113,10 +130,22 @@ export function Connections() {
 									</div>
 									<p className={desc + " line-clamp-2 flex-1 " + (f.list ? "" : "min-h-12")}>{t(detail[p.id])}</p>
 									<div className={row + " relative " + (f.list ? "w-48" : "")}>
-										<span className={small + " flex-1 truncate"}>{r?.account || t("尚未接入")}</span>
-										<B kind="outline" icon={r ? Settings : Plus} onClick={() => (r ? open(p) : configure(p))}>
-											{t(r ? "管理" : "接入")}
-										</B>
+										{p.id === "github" ? (
+											<>
+												<B kind="outline" onClick={() => manage(true)}>
+													{t("提交身份")}
+													{githubCount > 0 ? " · " + githubCount : ""}
+												</B>
+												<B onClick={() => open(p)}>{t("消息路由")}</B>
+											</>
+										) : (
+											<>
+												<span className={small + " flex-1 truncate"}>{r?.account || t("尚未接入")}</span>
+												<B kind="outline" icon={r ? Settings : Plus} onClick={() => (r ? open(p) : configure(p))}>
+													{t(r ? "管理" : "接入")}
+												</B>
+											</>
+										)}
 									</div>
 								</article>
 							);
@@ -132,7 +161,8 @@ export function Connections() {
 							className={row}
 							onClick={() => {
 								choose(false);
-								configure(p);
+								if (p.id === "github") open(p);
+								else configure(p);
 							}}
 						>
 							<Brand p={p} />
@@ -149,9 +179,12 @@ export function Connections() {
 					close={() => open(undefined)}
 					edit={() => configure(selected)}
 					disconnect={() => ask(selected)}
+					manageIdentity={() => manage(true)}
+					githubCount={githubCount}
 					webhook={() => show(true)}
 				/>
 			)}
+			{identity && <GitHubAuthors registry={registry} updated={authors} close={() => manage(false)} />}
 			{edit && (
 				<RouteForm
 					p={edit}
@@ -286,6 +319,8 @@ function ChannelDetails({
 	edit,
 	disconnect,
 	webhook,
+	manageIdentity,
+	githubCount,
 	close,
 }: {
 	p: Platform;
@@ -293,6 +328,8 @@ function ChannelDetails({
 	edit: () => void;
 	disconnect: () => void;
 	webhook: () => void;
+	manageIdentity: () => void;
+	githubCount: number;
 	close: () => void;
 }) {
 	const { people, channels, reload, notify } = useCenter(),
@@ -324,6 +361,17 @@ function ChannelDetails({
 			<Tabs items={[t("连接详情"), t("待处理消息") + " · " + inbox.length]} index={tab} on={set} />
 			{tab === 0 ? (
 				<>
+					{p.id === "github" && (
+						<div className={box + " grid gap-3 p-4"}>
+							<b>
+								{t("Git 提交身份")} · {githubCount}
+							</b>
+							<p className={desc}>{t("无需设置消息路由，保存后即可在新群聊中选择。")}</p>
+							<B kind="outline" onClick={manageIdentity}>
+								{t("管理提交身份")}
+							</B>
+						</div>
+					)}
 					{r && (
 						<>
 							<div className={row + " justify-between"}>
@@ -359,7 +407,7 @@ function ChannelDetails({
 							</B>
 						)}
 						<B kind="primary" icon={Plug} onClick={edit}>
-							{t(r ? "修改配置" : "接入渠道")}
+							{t(r ? "修改配置" : p.id === "github" ? "配置消息路由" : "接入渠道")}
 						</B>
 					</div>
 				</>
