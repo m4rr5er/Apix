@@ -10,6 +10,7 @@ import type { NewPlan } from "./Tasks";
 /** A deliberate user action starts one tool-free request. Never run a model
  * from a mount effect (StrictMode, navigation and reloads must stay inert). */
 export function ProjectLead({
+ leader,
 	room,
 	members,
 	initial,
@@ -17,6 +18,7 @@ export function ProjectLead({
 	review,
 }: {
 	room: Room;
+ leader?:Employee;
 	members: Employee[];
 	initial: string;
 	close: () => void;
@@ -40,7 +42,7 @@ export function ProjectLead({
 	const input = withAnswers(goal.trim(), questions, answers);
 	const tooLong = new TextEncoder().encode(input).length > 4096;
 	const people = members.filter((p) => !p.builtin && p.status !== "paused");
-	const options = [...new Set(people.flatMap((e) => e.model_chain).filter((m) => m.includes("/")))];
+	const options = [...new Set((leader?.model_chain??[]).filter((m) => m.includes("/")))];
 	const [model, choose] = useState(() => options[0] || "");
 	function reset(value: string) {
 		edit(value);
@@ -68,7 +70,7 @@ export function ProjectLead({
 	const draft = error ? null : proposal?.plan;
 	return (
 		<div className="staff workbench-scope">
-			<Sheet name={ct("项目负责人") + " · " + room.title} wide close={close}>
+			<Sheet name={(leader?.name ?? ct("项目负责人")) + " · " + room.title} wide close={close}>
 				<div className="flex flex-col gap-3 text-control">
 					<div className="flex flex-wrap items-center gap-2 text-caption text-secondary">
 						<MIcon name="account_tree" />
@@ -108,7 +110,7 @@ export function ProjectLead({
 								))}
 							</select>
 						) : (
-							<small>{ct("请先为一位可用群成员配置模型。")}</small>
+							<small>{ct("请先在员工名册为项目负责人配置模型链")}</small>
 						)}
 					</label>
 					<details className="rounded-lg border border-solid border-edge p-3">
@@ -189,7 +191,7 @@ export function ProjectLead({
 								</div>
 							)}
 							<div className="text-caption text-secondary">
-								{ct("仅发送本页需求和可分配成员的姓名、岗位、技能与忙闲信息。使用所选模型，不调用工具，可能产生费用。")}
+								{ct("仅发送需求、负责人岗位与职责、执行成员资料与负载。无工具，可能产生费用。")}
 							</div>
 							<div className="flex flex-wrap justify-end gap-2">
 								<button className="surface" onClick={close}>

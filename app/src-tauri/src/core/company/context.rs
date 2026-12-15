@@ -80,6 +80,9 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
         if i.room.kind == super::types::RoomKind::Dm { "私聊" } else { "群聊" }
     ));
 
+    if i.room.team.is_some() {
+        out.push_str("如需直接称呼群主，只在回复开头使用‘老板，’或‘Boss, ’作为称呼，应用会按本群偏好显示。不要在每次回复中重复称呼。\n");
+    }
     // 2) 全局记忆
     if !i.memory_facts.is_empty() {
         out.push_str("\n【你的全局记忆（跨会话，任何房间里都成立）】\n");
@@ -172,6 +175,7 @@ mod tests {
         Room {
             id: "r1".into(),
             cover_version: None,
+            team:None,
             kind: RoomKind::Group,
             title: "逆向小队".into(),
             project_id: None,

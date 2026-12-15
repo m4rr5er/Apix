@@ -9,6 +9,12 @@ mod knowledge_guard;
 mod ledger;
 mod planning;
 mod lead;
+mod intake;
+pub(super) fn intake_digest(r:&Room,text:&str,mentions:&[Mention],picture:Option<&(String,Vec<u8>)>)->String{
+    use sha2::{Sha256,Digest};
+    let image=picture.map(|(reader,bytes)|(reader,Sha256::digest(bytes).to_vec()));
+    ledger::fingerprint(&json!([r.id,r.audience(),text,mentions,image]).to_string())
+}
 pub use lead::Brief;
 mod quality;
 mod controls;
@@ -141,6 +147,8 @@ pub struct Node {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub delivery_owner:Option<String>,
     pub id: String,
     pub kind: String,
     pub goal: String,
@@ -290,6 +298,9 @@ impl CompanyStore {
         if let Some(id)=&p.workspace_version { self.validate_scene(&r,id)?; }
         self.knowledge_input(room, p)?;
         p.validate_review()?;
+        if let Some(owner)=&p.delivery_owner {
+            if !p.nodes.iter().any(|n|&n.owner==owner) || p.is_reviewer(owner){return Err("请选择参与执行的交付负责人".into())}
+        }
         p.validate_quality()?;
         p.execution.validate(p)?;
         for (i, n) in p.nodes.iter().enumerate() {
@@ -309,8 +320,13 @@ impl CompanyStore {
         Ok(r)
     }
     pub fn create_plan(&self, room: &str, p: Plan) -> Result<(), String> {
+        self.create_plan_from(room,p,None)
+    }
+    fn create_plan_from(&self,room:&str,p:Plan,proposal:Option<&str>)->Result<(),String>{
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let r = self.validate_plan(room, &p)?;
+        r.check_team_ready()?;
+        if let Some(token)=proposal {self.consume_proposal(room,token,&p)?;}
         let raw = serde_json::to_string(&p).map_err(|e| e.to_string())?;
         let inserted = tx
             .execute(
@@ -334,7 +350,9 @@ impl CompanyStore {
         if current > 32 || !self.list_chain(&p.id)?.is_empty() {
             return Err("Active task limit or duplicate chain".into());
         }
-        self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::Owner, None, &p.goal))?;
+        if proposal.is_none(){
+            self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::Owner, None, &p.goal))?;
+        }
         self.enqueue_ready(&r, &self.plan_row(room, &p.id)?)?;
         tx.commit().map_err(db)
     }

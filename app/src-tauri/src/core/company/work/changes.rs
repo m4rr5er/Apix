@@ -64,6 +64,11 @@ impl CompanyStore {
     }
     pub fn control_plan(&self, room: &str, id: &str, rev: i64, action: &str) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.apply_control(room,id,rev,action)?;
+        tx.commit().map_err(db)
+    }
+    pub(super) fn apply_control(&self,room:&str,id:&str,rev:i64,action:&str)->Result<(),String>{
+        let tx=&self.conn;
         let p = self.plan_row(room, id)?;
         if p.rev != rev || !matches!(p.state.as_str(), "active" | "paused") {
             return Err("Stale task revision or state".into());
@@ -93,7 +98,7 @@ impl CompanyStore {
             let r = self.get_room(room)?.filter(|r| !r.archived).ok_or("room unavailable")?;
             self.enqueue_ready(&r, &self.plan_row(room, id)?)?;
         }
-        tx.commit().map_err(db)
+        Ok(())
     }
     /// In topological order, dirty inputs always precede their consumers. Only a
     /// previously confirmed, unaffected attempt can survive a node-only revision.
@@ -268,7 +273,8 @@ impl CompanyStore {
         t.started_at = None;
         t.ended_at = None;
         t.created_at = now_ms();
-        p.plan.nodes[idx].owner = owner.to_owned();
+        let previous=std::mem::replace(&mut p.plan.nodes[idx].owner,owner.to_owned());
+        if p.plan.delivery_owner.as_deref()==Some(&previous) && !p.plan.nodes.iter().any(|n|n.owner==previous){p.plan.delivery_owner=Some(owner.to_owned());}
         p.plan.validate_review()?;
         let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
         if tx

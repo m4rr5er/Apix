@@ -1,4 +1,4 @@
-//! A room-scoped planning role, not an employee or a tool-enabled session.
+//! Only the appointed manager may supply a planning model. No tool session.
 //! Only a separate owner confirmation can move a draft into the work queue.
 use super::*;
 use crate::core::pihost::PiHostManager;
@@ -26,7 +26,10 @@ pub struct Brief {
 impl CompanyStore {
     // Compute the authority snapshot locally. Neither paths, room history nor
     // memory, tools or staff prompts are part of the model input.
-    fn lead_scope(&self, room: &str) -> Result<(String, Vec<serde_json::Value>), String> {
+    pub(super) fn lead_scope(
+        &self,
+        room: &str,
+    ) -> Result<(String, Vec<serde_json::Value>), String> {
         let r = self
             .get_room(room)?
             .filter(|r| !r.archived && r.kind == RoomKind::Group)
@@ -37,6 +40,12 @@ impl CompanyStore {
         {
             return Err("Group unavailable".into());
         }
+        let team = r
+            .team
+            .as_ref()
+            .filter(|t| t.pending == 0)
+            .ok_or("请先核对群聊负责人")?;
+        let leader = self.manager(&team.leader)?;
         let mut roster = Vec::new();
         let mut versions = Vec::new();
         for id in &r.employee_ids {
@@ -57,9 +66,23 @@ impl CompanyStore {
                 r.project_id,
                 r.cwd,
                 r.employee_ids,
+                team.generation,
+                leader.id,
+                leader.role,
+                leader.purpose,
+                leader.system_prompt,
+                leader.model_chain,
                 versions,
                 roster,
-                self.next_seq(room)?
+                self.next_seq(room)?,
+                self.conn.query_row("SELECT json_group_array(json_array(id,rev,state)) FROM (SELECT id,rev,state FROM work_plans WHERE room_id=?1 AND state IN ('active','paused') ORDER BY id)",[room],|r|r.get::<_,String>(0)).map_err(db)?,
+                self.conn
+                    .query_row(
+                        "SELECT COALESCE((SELECT epoch FROM knowledge_epochs WHERE room=?1),0)",
+                        [room],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .map_err(db)?
             ])
             .to_string(),
         );
@@ -68,19 +91,31 @@ impl CompanyStore {
     fn lead_model(&self, room: &str, model: &str) -> Result<(), String> {
         if short(model, 512) && model.contains('/') {
             let r = self.get_room(room)?.ok_or("Group unavailable")?;
-            for id in r.employee_ids {
-                if self.get_employee(&id)?.is_some_and(|e| {
-                    e.executor()
-                        && e.status != EmployeeStatus::Paused
-                        && e.model_chain.iter().any(|m| m == model)
-                }) {
-                    return Ok(());
-                }
+            let team = r
+                .team
+                .filter(|t| t.pending == 0)
+                .ok_or("请先核对群聊负责人")?;
+            if self
+                .manager(&team.leader)?
+                .model_chain
+                .iter()
+                .any(|key| key == model)
+            {
+                return Ok(());
             }
         }
         Err("Invalid planning model".into())
     }
-    fn create_reviewed(&self, room: &str, plan: Plan, scope: &str) -> Result<(), String> {
+    pub(super) fn create_reviewed(
+        &self,
+        room: &str,
+        plan: Plan,
+        scope: &str,
+    ) -> Result<(), String> {
+        if scope.starts_with("chat:") {
+            self.check_chat_plan(room, scope, &plan)?;
+            return self.create_plan_from(room, plan, Some(scope));
+        }
         self.check_lead(room, scope, &plan.nodes)?;
         let existing:bool=self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM work_plans WHERE room_id=?1 AND state IN ('active','paused') AND json_extract(plan,'$.kind')='main')",
@@ -95,13 +130,20 @@ impl CompanyStore {
             return Err("Invalid goal".into());
         }
         let (scope, people) = self.lead_scope(room)?;
-        let text = json!({"goal":goal,"people":people}).to_string();
+        let team = self
+            .get_room(room)?
+            .and_then(|r| r.team)
+            .ok_or("Missing management binding")?;
+        let lead = self.manager(&team.leader)?;
+        let text =
+            json!({"goal":goal,"people":people,"manager":{"role":lead.role,"scope":lead.purpose}})
+                .to_string();
         if text.len() > 24576 {
             return Err("Planning input too large".into());
         }
         Ok((scope, text))
     }
-    fn check_lead(&self, room: &str, scope: &str, nodes: &[Node]) -> Result<(), String> {
+    pub(super) fn check_lead(&self, room: &str, scope: &str, nodes: &[Node]) -> Result<(), String> {
         let (current, people) = self.lead_scope(room)?;
         if current != scope
             || nodes

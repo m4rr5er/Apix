@@ -87,12 +87,13 @@ export const workApi = {
 	previewFile: (roomId: string, id: string) => invoke<RestorePreview>("company_file_version", { roomId, request: { action: "preview", id } }),
 	restoreFile: (roomId: string, id: string, digest: string, parts: number[] | null) =>
 		invoke<{ id: string; before: string }>("company_file_version", { roomId, request: { action: "restore", id, digest, parts } }),
-	lead: (roomId: string, goal: string, model: string) => invoke<LeadBrief>("company_lead_preview", { roomId, goal, model }),
+	discardProposal: (roomId:string,scope:string)=>invoke<void>("company_proposal_discard",{roomId,scope}),
+ lead: (roomId: string, goal: string, model: string) => invoke<LeadBrief>("company_lead_preview", { roomId, goal, model }),
 	preview: (roomId: string, plan: Plan, planner: string) => invoke<Plan>("company_plan_preview", { roomId, plan, planner }),
 	evidence: (roomId: string, turnId: string) => invoke<Evidence>("company_attempt_evidence", { roomId, turnId }),
 	baseline: (projectId: string) => invoke<ProjectBaseline>("company_project_baseline", { projectId }),
 	list: (roomId: string) => invoke<BoardPlan[]>("company_plans", { roomId }),
-	revise: (roomId: string, rev: number, plan: Plan, interrupt = false) => invoke<void>("company_plan_revise", { roomId, rev, plan, interrupt }),
+	revise: (roomId: string, rev: number, plan: Plan, interrupt = false,leadScope?:string) => invoke<void>("company_plan_revise", { roomId, rev, plan, interrupt,leadScope }),
 	start: (roomId: string, plan: Plan, leadScope?: string) => invoke<void>("company_plan_start", { roomId, plan, leadScope: leadScope ?? null }),
 	reassign: (roomId: string, item: BoardPlan, turnId: string, owner: string) =>
 		invoke<void>("company_plan_reassign", { roomId, id: item.plan.id, rev: item.rev, turnId, owner }),

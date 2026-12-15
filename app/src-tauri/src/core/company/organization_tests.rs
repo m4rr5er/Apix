@@ -190,7 +190,7 @@ fn v1_upgrade_and_failed_migration_preserve_old_roster_and_history() {
                 "Offline report",
             ))
             .unwrap();
-        store.conn.execute_batch("DROP TABLE leader_cards;ALTER TABLE employees DROP COLUMN staff_kind;PRAGMA user_version=1;UPDATE employees SET name='项目经理',role='Leader' WHERE id='lin'; INSERT INTO employees(id,name,builtin,created_at,updated_at) VALUES('builtin-hr','HR',1,0,0);").unwrap();
+        store.conn.execute_batch("DROP TABLE room_teams;DROP TABLE team_transfers;DROP TABLE message_addresses;DROP TRIGGER room_address;DROP TABLE leader_cards;ALTER TABLE employees DROP COLUMN staff_kind;PRAGMA user_version=1;UPDATE employees SET name='项目经理',role='Leader' WHERE id='lin'; INSERT INTO employees(id,name,builtin,created_at,updated_at) VALUES('builtin-hr','HR',1,0,0);").unwrap();
         if collision {
             store
                 .conn

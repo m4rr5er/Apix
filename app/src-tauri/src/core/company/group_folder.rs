@@ -303,6 +303,7 @@ impl CompanyService {
             return Err("Invalid group".into());
         }
         validate(&input, true, false)?;
+        self.lock().team_for(&input)?;
         let grant = {
             let mut pending = self
                 .group_folder

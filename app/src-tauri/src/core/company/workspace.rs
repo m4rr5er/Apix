@@ -101,6 +101,7 @@ impl CompanyService {
                 store.get_employee(id)?.filter(|e|e.executor()).ok_or("Missing assignee")?;
             }
         }
+        self.lock().team_for(&input)?;
         let check = inspect(root).await?;
         if check.dirty || check.head != expected {
             return Err("Project changed; recheck the baseline".into());
@@ -195,7 +196,9 @@ mod tests {
             None,
             true,
         );
+        service.ensure_core_staff().unwrap();
         let input = || CreateRoomInput {
+            leader_id:None,address:None,
             kind: RoomKind::Group,
             title: "team".into(),
             employee_ids: vec!["chen".into(), "xu".into()],

@@ -39,7 +39,10 @@ export type GroupFolder={ticket:string;path:string;existing:boolean;nonempty:boo
 export type RoomKind = "group" | "dm";
 export type ReplyMode = "mentions" | "all" | "duty";
 
+export type RoomTeam = {leader:string;generation:number;address:string|null;revision:number;legacy:number;pending:number};
+export type TransferPreview = {scope:string;summary:{active:number;queued:number;holds:number;unsettled:number;accepted:number;blocked:boolean;plans:{id:string;version:number;goal:string;state:string;owners:string|null;reviews:number;blocked:number;delivered:number}[]}};
 export type Room = {
+ team?:RoomTeam|null;
 	id: string;
 	kind: RoomKind;
 	cover_version: string | null;
@@ -63,7 +66,10 @@ export type Room = {
 
 export type Mention = { kind: "employee"; id: string; name: string } | { kind: "all" };
 
+export type Intake = {scope:string; stale?:boolean} & ({kind:"plan";plan:import("./workbench/policy").Plan}|{kind:"revise";id:string;rev:number;change:string});
 export type Message = {
+ proposal?:Intake;
+ address?:string;
  leader_card?: LeaderCard;
 	id: string;
 	room_id: string;
@@ -85,7 +91,7 @@ export type Turn = {
 	chain_id: string;
 	trigger_message_id: string;
 	employee_id: string;
-	reason: "owner-dm" | "mention" | "all" | "duty" | "handoff";
+	reason: "leader" | "owner-dm" | "mention" | "all" | "duty" | "handoff";
 	depth: number;
 	status: "queued" | "running" | "done" | "failed" | "aborted" | "blocked";
 	session_id: string | null;
@@ -131,7 +137,10 @@ export const companyApi = {
 
 	listRooms: (includeArchived = false) => invoke<Room[]>("company_list_rooms", { includeArchived }),
 	pickGroupFolder:()=>invoke<GroupFolder|null>('company_pick_group_folder'),
- createRoom: (input: { kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; folder?:{ticket:string;author:GitAuthor|null;github?:GitHubProfile}|null }) =>
+ address:(roomId:string,revision:number,value:string)=>invoke<void>('company_room_team',{roomId,action:{kind:'address',revision,value}}),
+ previewTransfer:(roomId:string,next:string)=>invoke<TransferPreview>('company_room_team',{roomId,action:{kind:'preview',next}}),
+ transfer:(roomId:string,next:string,scope:string)=>invoke<void>('company_room_team',{roomId,action:{kind:'transfer',next,scope}}),
+ createRoom: (input: { leaderId?:string; address?:string; kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; folder?:{ticket:string;author:GitAuthor|null;github?:GitHubProfile}|null }) =>
 		invoke<Room>("company_create_room", { input }),
 	updateRoom: (roomId: string, patch: Record<string, unknown>) => invoke<Room>("company_update_room", { roomId, patch }),
 	archiveRoom: (roomId: string, archived: boolean) => invoke<void>("company_archive_room", { roomId, archived }),
@@ -142,8 +151,8 @@ export const companyApi = {
 	listEmployeeTurns: (employeeId: string) => invoke<Turn[]>("company_list_employee_turns", { employeeId }),
 	retryTurn: (turnId: string) => invoke<string>("company_retry_turn", { turnId }),
 	picture:(roomId:string,messageId:string)=>invoke<string|null>("company_picture",{roomId,messageId}),
-	send: (roomId: string, text: string, mentions: Mention[] = [],image?:{reader:string;data:string},audience?:[string|null,string[]]) =>
-		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions, image:image??null, audience }),
+	send: (roomId: string, text: string, mentions: Mention[] = [],image?:{reader:string;data:string},audience?:[string|null,string[],string?,number?],operation?:string) =>
+		invoke<{ message: Message; turn_ids: string[] }>("company_send", { roomId, text, mentions, image:image??null, audience,operation }),
 	stop: (roomId: string, turnId?: string | null) => invoke<void>("company_stop", { roomId, turnId: turnId ?? null }),
 	markRead: (roomId: string) => invoke<void>("company_mark_read", { roomId }),
 

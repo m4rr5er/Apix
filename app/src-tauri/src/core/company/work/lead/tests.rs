@@ -1,14 +1,46 @@
 use super::*;
-use crate::core::company::work_tests::fixture;
+fn fixture() -> CompanyStore {
+    let db = crate::core::company::work_tests::fixture();
+    db.ensure_leader().unwrap();
+    db.conn
+        .execute(
+            "INSERT INTO room_teams(room,leader) VALUES('r',?1)",
+            [LEADER_ID],
+        )
+        .unwrap();
+    db
+}
 fn answer() -> String {
     json!({"understanding":"Create an offline report","questions":[],"criteria":"Preview works offline","nodes":[{"title":"Build preview","owner":"chen","after":[]},{"title":"Check sample data","owner":"xu","after":[0]}]}).to_string()
+}
+#[test]
+fn changing_address_preserves_scope_but_handover_invalidates_it() {
+    let s = fixture();
+    let (scope, _) = s.lead_input("r", "report").unwrap();
+    s.conn
+        .execute(
+            "UPDATE room_teams SET address='Alex',revision=revision+1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(scope, s.lead_input("r", "report").unwrap().0);
+    s.conn
+        .execute("UPDATE room_teams SET generation=generation+1", [])
+        .unwrap();
+    assert!(s
+        .lead_result("r", scope, "report".into(), &answer())
+        .is_err());
 }
 #[test]
 fn lead_preview_is_tool_free_and_does_not_dispatch() {
     let s = fixture();
     let mut member = s.get_employee("xu").unwrap().unwrap();
-    member.model_chain = vec!["fixture/plan".into()];
+    member.model_chain = vec!["fixture/worker".into()];
     s.upsert_employee(&member).unwrap();
+    assert!(s.lead_model("r", "fixture/worker").is_err());
+    let mut lead = s.manager(LEADER_ID).unwrap();
+    lead.model_chain = vec!["fixture/plan".into()];
+    s.upsert_employee(&lead).unwrap();
     assert!(s.lead_model("r", "fixture/plan").is_ok());
     assert!(s.lead_model("r", "fixture/unknown").is_err());
     let (scope, prompt) = s.lead_input("r", "Offline report").unwrap();

@@ -1,0 +1,337 @@
+use super::*;
+fn fixture() -> CompanyStore {
+    let s = crate::core::company::work_tests::fixture();
+    s.ensure_leader().unwrap();
+    let mut lead = s.manager(LEADER_ID).unwrap();
+    lead.model_chain = vec!["fixture/lead".into()];
+    s.upsert_employee(&lead).unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO room_teams(room,leader) VALUES('r',?1)",
+            [LEADER_ID],
+        )
+        .unwrap();
+    s
+}
+#[tokio::test(flavor = "current_thread")]
+async fn sending_uses_one_durable_route_and_checks_the_current_audience() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(
+        fixture(),
+        dir.path().join("mem"),
+        dir.path().join("work"),
+        None,
+        None,
+        true,
+    );
+    let scope = svc.get_room("r").unwrap().audience();
+    let send = |text: &'static str, op: String| {
+        svc.send_once("r", text, None, None, Some(scope.clone()), Some(op))
+    };
+    let id = Uuid::new_v4().to_string();
+    let out = send("report", id.clone()).await.unwrap();
+    assert_eq!(out.turn_ids.len(), 1);
+    let turn = svc.lock().get_turn(&out.turn_ids[0]).unwrap().unwrap();
+    assert_eq!(turn.status, TurnStatus::Running);
+    assert_eq!(turn.reason, TurnReason::Leader);
+    assert_eq!(
+        send("report", id.clone()).await.unwrap().turn_ids,
+        out.turn_ids
+    );
+    assert!(send("different", id).await.is_err());
+    let old = svc.lock().intake_context(&turn).unwrap().2;
+    let follow = send("add export", Uuid::new_v4().to_string())
+        .await
+        .unwrap();
+    assert_eq!(follow.turn_ids.len(), 1);
+    assert_eq!(
+        svc.lock().get_turn(&turn.id).unwrap().unwrap().status,
+        TurnStatus::Aborted
+    );
+    let mut latest = svc.lock().get_turn(&follow.turn_ids[0]).unwrap().unwrap();
+    assert_eq!(latest.status, TurnStatus::Queued);
+    latest.status = TurnStatus::Running;
+    svc.lock().update_turn(&latest).unwrap();
+    assert!(svc
+        .lock()
+        .publish_decision(&turn, &old, &plan("main").to_string())
+        .is_err());
+    assert_eq!(svc.list_messages("r", None, 10).unwrap().len(), 2);
+    svc.lock().fail_intake(&turn, "late error").unwrap();
+    let (merged, _, fresh) = svc.lock().intake_context(&latest).unwrap();
+    assert_eq!(merged, "report\nadd export");
+    svc.lock()
+        .publish_decision(&latest, &fresh, &plan("main").to_string())
+        .unwrap();
+    assert!(svc
+        .list_messages("r", None, 10)
+        .unwrap()
+        .last()
+        .unwrap()
+        .proposal
+        .is_some());
+    svc.lock()
+        .conn
+        .execute("UPDATE room_teams SET generation=2", [])
+        .unwrap();
+    assert!(send("stale", Uuid::new_v4().to_string()).await.is_err());
+    assert!(svc.work_plans("r").unwrap().is_empty());
+}
+#[test]
+fn one_direct_recipient_but_no_fanout_for_joint_mentions_or_broadcast() {
+    let s = fixture();
+    let room = s.get_room("r").unwrap().unwrap();
+    for (text, target) in [
+        ("@chen Hi", "chen"),
+        ("@chen @xu report", LEADER_ID),
+        ("@所有人 report", LEADER_ID),
+        ("普通需求", LEADER_ID),
+    ] {
+        let mut msg = Message::new("r", s.next_seq("r").unwrap(), AuthorKind::Owner, None, text);
+        msg.mentions = crate::core::company::mentions::parse_mentions(
+            text,
+            &[("chen".into(), "chen".into()), ("xu".into(), "xu".into())],
+        );
+        s.insert_message(&msg).unwrap();
+        let recipients = s.group_route(&room, &msg, "test", &mut vec![]).unwrap();
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].employee_id, target);
+    }
+}
+#[test]
+fn controls_are_local_and_ambiguous_stops_do_not_pick_a_task() {
+    let s = fixture();
+    let room = s.get_room("r").unwrap().unwrap();
+    for kind in ["main", "quick"] {
+        let t = request(&s, "report");
+        let m = reply(&s, &t, plan(kind));
+        let c = s.intake_card("r", &m.id).unwrap().unwrap();
+        s.create_reviewed(
+            "r",
+            serde_json::from_value(c["plan"].clone()).unwrap(),
+            c["scope"].as_str().unwrap(),
+        )
+        .unwrap();
+    }
+    let control = |text: &str| {
+        let m = Message::new("r", s.next_seq("r").unwrap(), AuthorKind::Owner, None, text);
+        s.insert_message(&m).unwrap();
+        assert!(s
+            .group_route(&room, &m, "fixture", &mut vec![])
+            .unwrap()
+            .is_empty());
+    };
+    control("现在进度怎么样？");
+    control("停止");
+    assert!(s.plans("r").unwrap().iter().all(|p| p.state == "active"));
+    control("暂停主线");
+    control("停止主线");
+    let plans = s.plans("r").unwrap();
+    assert!(plans
+        .iter()
+        .any(|p| p.plan.kind == "main" && p.state == "cancelled"));
+    assert!(plans
+        .iter()
+        .any(|p| p.plan.kind == "quick" && p.state == "active"));
+}
+#[test]
+fn missing_model_and_stale_proposals_are_not_work() {
+    let s = fixture();
+    let t = request(&s, "report");
+    let msg = reply(&s, &t, plan("quick"));
+    let card = s.intake_card("r", &msg.id).unwrap().unwrap();
+    let mut lead = s.manager(LEADER_ID).unwrap();
+    lead.model_chain.clear();
+    s.upsert_employee(&lead).unwrap();
+    assert!(s
+        .create_reviewed(
+            "r",
+            serde_json::from_value(card["plan"].clone()).unwrap(),
+            card["scope"].as_str().unwrap()
+        )
+        .is_err());
+    let m = Message::new("r", 3, AuthorKind::Owner, None, "do it");
+    assert!(s
+        .group_route(&s.get_room("r").unwrap().unwrap(), &m, "test", &mut vec![])
+        .is_err());
+    assert!(s.plans("r").unwrap().is_empty());
+}
+fn request(s: &CompanyStore, text: &str) -> Turn {
+    let room = s.get_room("r").unwrap().unwrap();
+    let msg = Message::new("r", s.next_seq("r").unwrap(), AuthorKind::Owner, None, text);
+    s.insert_message(&msg).unwrap();
+    let targets = s.group_route(&room, &msg, "fixture", &mut vec![]).unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].employee_id, LEADER_ID);
+    let t:Turn=serde_json::from_value(json!({"id":Uuid::new_v4().to_string(),"room_id":"r","chain_id":msg.id,"trigger_message_id":msg.id,"employee_id":LEADER_ID,"reason":"leader","depth":0,"status":"running","tool_count":0,"created_at":1})).unwrap();
+    s.insert_turn(&t).unwrap();
+    t
+}
+fn reply(s: &CompanyStore, t: &Turn, v: Value) -> Message {
+    let (_, model, text) = s.intake_context(t).unwrap();
+    assert_eq!(model, "fixture/lead");
+    s.publish_decision(t, &text, &v.to_string()).unwrap();
+    s.list_messages("r", None, 1).unwrap().pop().unwrap()
+}
+fn plan(kind: &str) -> Value {
+    json!({"intent":kind,"lines":["我建议分两步。"],"criteria":"offline preview","delivery":"chen","nodes":[{"owner":"chen","title":"prepare","after":[]},{"owner":"xu","title":"verify","after":[0]}]})
+}
+#[test]
+fn group_clarifies_before_one_approved_dispatch() {
+    let s = fixture();
+    let t = request(&s, "offline report");
+    reply(&s, &t, json!({"intent":"ask","lines":["format?"]}));
+    let t = request(&s, "HTML");
+    assert_eq!(s.intake_context(&t).unwrap().0, "offline report\nHTML");
+    let msg = reply(&s, &t, plan("main"));
+    let card = s.intake_card("r", &msg.id).unwrap().unwrap();
+    assert!(s.plans("r").unwrap().is_empty());
+    assert!(s.active_turns("r").unwrap().is_empty());
+    let start = || {
+        s.create_reviewed(
+            "r",
+            serde_json::from_value(card["plan"].clone()).unwrap(),
+            card["scope"].as_str().unwrap(),
+        )
+    };
+    start().unwrap();
+    assert!(start().is_err());
+    let pending = s.active_turns("r").unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].employee_id, "chen");
+    assert_eq!(
+        s.list_messages("r", None, 20)
+            .unwrap()
+            .iter()
+            .filter(|m| m.author_kind == AuthorKind::Owner)
+            .count(),
+        2
+    );
+}
+#[test]
+fn cancelled_or_replaced_requests_reject_late_results() {
+    let s = fixture();
+    let t = request(&s, "report");
+    let (_, _, input) = s.intake_context(&t).unwrap();
+    let r = s.get_room("r").unwrap().unwrap();
+    let m = Message::new("r", 2, AuthorKind::Owner, None, "取消规划");
+    s.insert_message(&m).unwrap();
+    assert!(s
+        .group_route(&r, &m, "cancel", &mut vec![])
+        .unwrap()
+        .is_empty());
+    assert!(s
+        .publish_decision(&t, &input, &plan("main").to_string())
+        .is_err());
+    assert!(s.active_turns("r").unwrap().is_empty());
+    let t = request(&s, "hello");
+    let m = reply(&s, &t, json!({"intent":"chat","lines":["@chen Hi"]}));
+    assert!(s.intake_card("r", &m.id).unwrap().is_none());
+    assert!(s.active_turns("r").unwrap().is_empty());
+}
+#[test]
+fn discard_only_dismisses_the_current_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(
+        fixture(),
+        dir.path().join("mem"),
+        dir.path().join("work"),
+        None,
+        None,
+        true,
+    );
+    let proposal = || {
+        let s = svc.lock();
+        let t = request(&s, "report");
+        let m = reply(&s, &t, plan("quick"));
+        let card = s.intake_card("r", &m.id).unwrap().unwrap();
+        (m.id, card["scope"].as_str().unwrap().to_string())
+    };
+    let (_, old) = proposal();
+    let (id, current) = proposal();
+    assert!(svc.discard_proposal("r", &old).is_err());
+    assert!(svc.lock().intake_card("r", &id).unwrap().is_some());
+    svc.discard_proposal("r", &current).unwrap();
+    assert!(svc.lock().intake_card("r", &id).unwrap().is_none());
+    assert!(svc.work_plans("r").unwrap().is_empty());
+    assert_eq!(svc.list_messages("r", None, 10).unwrap().len(), 4);
+}
+#[tokio::test(flavor = "current_thread")]
+async fn revision_is_bound_to_the_current_task_and_cannot_replay() {
+    let s = fixture();
+    let t = request(&s, "offline report");
+    let m = reply(&s, &t, plan("main"));
+    let c = s.intake_card("r", &m.id).unwrap().unwrap();
+    let mut original: Plan = serde_json::from_value(c["plan"].clone()).unwrap();
+    let id = original.id.clone();
+    s.create_reviewed(
+        "r",
+        serde_json::from_value(c["plan"].clone()).unwrap(),
+        c["scope"].as_str().unwrap(),
+    )
+    .unwrap();
+    s.control_plan("r", &id, 1, "pause").unwrap();
+    let turn = request(&s, "change to PDF");
+    let message = reply(
+        &s,
+        &turn,
+        json!({"intent":"revise","lines":["请核对修改。"],"target":id}),
+    );
+    let card = s.intake_card("r", &message.id).unwrap().unwrap();
+    assert_eq!(card["rev"], 1);
+    assert_eq!(s.plans("r").unwrap()[0].plan.goal, "offline report");
+    let token = card["scope"].as_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let svc = CompanyService::new(
+        s,
+        dir.path().join("mem"),
+        dir.path().join("ws"),
+        None,
+        None,
+        true,
+    );
+    original.goal.push_str(" / PDF");
+    let revised = serde_json::to_value(&original).unwrap();
+    assert!(svc
+        .revise_from_chat(
+            "r",
+            token,
+            2,
+            serde_json::from_value(revised.clone()).unwrap(),
+            false
+        )
+        .await
+        .is_err());
+    svc.revise_from_chat("r", token, 1, original, false)
+        .await
+        .unwrap();
+    assert!(svc
+        .revise_from_chat(
+            "r",
+            token,
+            1,
+            serde_json::from_value(revised).unwrap(),
+            false
+        )
+        .await
+        .is_err());
+    let plans = svc.work_plans("r").unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].rev, 2);
+    assert_eq!(plans[0].state, "paused");
+    assert_eq!(plans[0].plan.goal, "offline report / PDF");
+}
+#[test]
+fn invalid_owner_or_model_cannot_dispatch() {
+    let s = fixture();
+    let t = request(&s, "report");
+    let (_, _, input) = s.intake_context(&t).unwrap();
+    let mut p = plan("main");
+    p["delivery"] = json!(LEADER_ID);
+    assert!(s.publish_decision(&t, &input, &p.to_string()).is_err());
+    s.conn
+        .execute("UPDATE room_teams SET generation=2", [])
+        .unwrap();
+    assert!(s.intake_context(&t).is_err());
+    assert!(s.plans("r").unwrap().is_empty());
+}

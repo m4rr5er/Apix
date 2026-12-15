@@ -1,3 +1,4 @@
+import { roomAudience } from "./leaderPolicy";
 import { useState } from "react";
 import { atom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { pictureDraftsAtom, roomDraftsAtom, toastAtom } from "../atoms";
@@ -13,6 +14,8 @@ interface RoomImage {
 // Never write drafts or base64 to localStorage. An empty data field reserves the
 // room while decoding, including if the operator switches tabs in the meantime.
 const sendingAtom = atom<Record<string, boolean>>({});
+// Retain the operation ID across a lost acknowledgement, never the image bytes.
+const attempts=atom<Record<string,{hash:string;operation:string}>>({});
 const src = (data: string) => "data:image/png;base64," + data;
 
 /** Rasterize locally, strip metadata, and bound the IPC payload before dispatch. */
@@ -89,12 +92,22 @@ export function useRoomImage(room: Room | null, members: Employee[]) {
 		}
 		store.set(sendingAtom, (prev) => ({ ...prev, [id]: true }));
 		try {
-			await companyApi.send(id, text.trim() ? text : ct("请查看这张图片。"), mentions, picture, [room.project_id, room.employee_ids]);
+			const audience=roomAudience(room);
+            let operation:string|undefined;
+            if(room.team){
+                const bytes=new TextEncoder().encode(JSON.stringify([id,text,picture,audience]));
+                const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).join(":");
+                const old=store.get(attempts)[id];
+                const entry=old?.hash===hash?old:{hash,operation:crypto.randomUUID()};
+                store.set(attempts,s=>({...s,[id]:entry}));operation=entry.operation;
+            }
+            await companyApi.send(id, text.trim() ? text : ct("请查看这张图片。"), mentions, picture, audience,operation);
+            store.set(attempts,s=>{const next={...s};delete next[id];return next});
 			if (picture && store.get(pictureDraftsAtom)[id] === picture) update();
 			store.set(roomDraftsAtom, (old) => (old[id] === text ? { ...old, [id]: "" } : old));
 			return true;
 		} catch (err) {
-			toast(ct("消息发送失败") + "：" + String(err));
+			toast(ct("消息发送失败") + "：" + ct(String(err)));
 			return false;
 		} finally {
 			store.set(sendingAtom, (prev) => ({ ...prev, [id]: false }));

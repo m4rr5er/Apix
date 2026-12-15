@@ -2,6 +2,8 @@ use super::super::{service::RoomPatch, work_tests::fixture};
 use super::*;
 fn input() -> CreateRoomInput {
     CreateRoomInput {
+        leader_id: None,
+        address: None,
         kind: RoomKind::Group,
         title: "Test".into(),
         employee_ids: vec!["chen".into(), "xu".into()],
@@ -29,6 +31,7 @@ fn setup() -> (tempfile::TempDir, Arc<CompanyService>, PathBuf) {
         None,
         true,
     );
+    svc.ensure_core_staff().unwrap();
     (tmp, svc, dir)
 }
 fn pick(service: &CompanyService, dir: &Path) -> Selection {
@@ -103,14 +106,40 @@ async fn create_in_place_preserves_files_and_rename_preserves_binding() {
     assert_eq!(service.get_room(&room.id).unwrap().title, "新群名");
     assert_eq!(after.cwd, room.cwd);
     assert_eq!(after.employee_ids, room.employee_ids);
+    run_git(&["add", "--", "mine.txt"], &dir).await.unwrap();
+    fs::write(dir.join("mine.txt"), "unstaged").unwrap();
+    fs::write(dir.join("other.txt"), "untracked").unwrap();
+    let index = fs::read(dir.join(".git/index")).unwrap();
+    let git_head = fs::read(dir.join(".git/HEAD")).unwrap();
     let before = fs::read(dir.join(".git/config")).unwrap();
     let reuse = pick(&service, &dir);
     assert!(reuse.author.is_none());
     service.create_folder_room(input(), reuse).await.unwrap();
     assert_eq!(fs::read(dir.join(".git/config")).unwrap(), before);
+    assert_eq!(fs::read(dir.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(dir.join(".git/HEAD")).unwrap(), git_head);
+    assert_eq!(fs::read(dir.join("mine.txt")).unwrap(), b"unstaged");
+    assert_eq!(fs::read(dir.join("other.txt")).unwrap(), b"untracked");
     let sub = dir.join("sub");
     fs::create_dir(&sub).unwrap();
     assert!(Grant::new(&sub, service.workspace_root.parent().unwrap()).is_err());
+}
+#[tokio::test]
+async fn invalid_team_cannot_initialize_git() {
+    let (_tmp, svc, dir) = setup();
+    let mut invalid = input();
+    invalid.leader_id = Some("chen".into());
+    assert!(svc
+        .create_folder_room(invalid, pick(&svc, &dir))
+        .await
+        .is_err());
+    let mut invalid = input();
+    invalid.address = Some("@all".into());
+    assert!(svc
+        .create_folder_room(invalid, pick(&svc, &dir))
+        .await
+        .is_err());
+    assert!(!dir.join(".git").exists());
 }
 #[tokio::test]
 async fn stale_or_incomplete_request_cannot_initialize() {

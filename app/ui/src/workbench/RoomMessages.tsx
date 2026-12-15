@@ -1,3 +1,4 @@
+import { addressed } from "../pages/groupPolicy";
 import { LeaderProposal } from "./LeaderProposal";
 import { useState } from "react";
 import { ct } from "../companyCopy";
@@ -9,6 +10,7 @@ import { MIcon } from "../components/MIcon";
 import { chatLines, roleCard, samplePortrait } from "../roomAppearance";
 type Roster = Record<string, Employee>;
 export function MessageRow({
+ intake,
  canRegister,
 	hrDraft,
 	group,
@@ -20,7 +22,8 @@ export function MessageRow({
 	onToggleProcess,
 	onRetry,
 }: {
-	canRegister?: boolean;
+	intake?: React.ReactNode;
+ canRegister?: boolean;
  hrDraft?: (draft: string) => void;
 	group: boolean;
 	message: Message;
@@ -70,12 +73,13 @@ export function MessageRow({
 						</button>
 					)}
 				</div>
-				{(card && !card.intro ? [] : chatLines(card?.intro ?? message.body)).map((line, i) => (
+				{(card && !card.intro ? [] : chatLines(card?.intro ?? addressed(message.body,group ? message.address : undefined))).map((line, i) => (
 					<div key={i} className="co-bubble-them max-w-full rounded-[4px_15px_15px_15px] bg-muted px-[14px] py-2 text-body leading-[1.65]">
 						{renderMentions(line)}
 					</div>
 				))}
-				{message.leader_card && !group && emp?.id==="builtin-project-leader" && <LeaderProposal key={message.leader_card.revision+message.leader_card.state} card={message.leader_card} room={message.room_id} message={message.id} active={!!canRegister}/> }
+				{intake}
+                {message.leader_card && !group && emp?.id==="builtin-project-leader" && <LeaderProposal key={message.leader_card.revision+message.leader_card.state} card={message.leader_card} room={message.room_id} message={message.id} active={!!canRegister}/> }
                 {card && (
 					<article className="w-80 max-w-full break-words rounded-xl border border-solid border-edge bg-paper p-4 text-control">
 						<div className="flex items-center gap-2">
@@ -162,7 +166,7 @@ export function MessageRow({
 					</div>
 				)}
 				{/* 失败回合：就地重试（重开一条链，不要求用户重新打字） */}
-				{turn && !emp?.builtin && turn.status === "failed" && (
+				{turn && turn.reason!=="leader" && !emp?.builtin && turn.status === "failed" && (
 					<div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
 						<span style={{ fontSize: 11.5, color: "var(--err)" }}>{turn.error?.slice(0, 90) || ct("本回合失败")}</span>
 						<button

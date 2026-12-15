@@ -124,7 +124,7 @@ impl CompanyService {
         let Some(room) = store.get_room(room_id)?.filter(|r| !r.archived) else {
             return Ok(None);
         };
-        if store.scene_pending(room_id)? {return Ok(None)}
+        if room.check_team_ready().is_err() || store.scene_pending(room_id)? {return Ok(None)}
         let mut queue = store.dispatchable(room_id)?;
         if queue.is_empty() {
             return Ok(None);
@@ -205,7 +205,10 @@ impl CompanyService {
         while let Some(idx) = pick_next(&candidates, &busy) {
             candidates.remove(idx);
             let mut t = queue.remove(idx);
-            if !room.employee_ids.contains(&t.employee_id) || store.get_employee(&t.employee_id)?.is_none() {
+            let eligible=if t.reason==TurnReason::Leader {
+                room.team.as_ref().is_some_and(|team|team.leader==t.employee_id) && store.manager(&t.employee_id).is_ok()
+            } else {room.employee_ids.contains(&t.employee_id) && store.get_employee(&t.employee_id)?.is_some()};
+            if !eligible {
                 t.status = TurnStatus::Blocked;
                 t.error = Some("Assignee unavailable".into());
                 t.ended_at = Some(now_ms());

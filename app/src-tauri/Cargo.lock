@@ -81,6 +81,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tempfile",
  "tokio",
+ "unicode-segmentation",
  "uuid",
  "windows-registry",
  "windows-sys 0.59.0",

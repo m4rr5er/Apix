@@ -9,11 +9,14 @@ import { Input } from "../components/ui-shadcn/input";
 import { WorkspaceChoice } from "../workbench/WorkspaceChoice";
 import { B, Search, Sheet } from "./StaffControls";
 import { isLeader } from "./staffPolicy";
-import { validGroupTitle, validAuthor } from "./groupPolicy";
+import { TeamFields } from "./RoomTeam";
+import { validGroupTitle, validAuthor, validAddress } from "./groupPolicy";
 
 export function GroupSetup({ people, initial, close, enter }: { people: Employee[]; initial?: Employee; close: () => void; enter: (r: Room) => void }) {
 	const projects = useAtomValue(projectsAtom).filter((p) => !p.archived && p.id !== "builtin-chat");
-	const [ids, pick] = useState(initial && !isLeader(initial) ? [initial.id] : []),
+	const [leader, appoint] = useState("builtin-project-leader"),
+		[address, call] = useState("");
+	const [ids, pick] = useState(initial && !initial.builtin && !isLeader(initial) ? [initial.id] : []),
 		[q, search] = useState(""),
 		[title, rename] = useState("");
 	const [folder, choose] = useState<GroupFolder>(),
@@ -31,17 +34,16 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 		},
 		[],
 	);
-	const members = people.filter((x) => ids.includes(x.id)),
-		hr = ids.includes("builtin-hr");
+	const members = people.filter((x) => !x.builtin && !isLeader(x) && ids.includes(x.id));
 	const name =
 		title.trim() ||
 		Array.from(members.map((m) => m.name).join("、"))
 			.slice(0, 40)
 			.join("");
-	const linked = hr ? undefined : projects.find((p) => p.id === project);
+	const linked = projects.find((p) => p.id === project);
 	const github = folder?.github?.find((p) => "github:" + p.id === source);
 	const ok = tree ? !!linked && !!head : folder && (folder.existing || !!github || (!source.startsWith("github:") && validAuthor(author.name, author.email)));
-	const ready = !!ok && !pending && ids.length >= 2 && members.length === ids.length && validGroupTitle(name);
+	const ready = validAddress(address) && people.some((e) => isLeader(e) && e.id === leader && e.status !== "paused") && !!ok && !pending && ids.length >= 2 && members.length === ids.length && validGroupTitle(name);
 	async function browse() {
 		const ticket = ++seq.current;
 		wait(true);
@@ -68,12 +70,11 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 				kind: "group",
 				title: name,
 				employeeIds: ids,
+				leaderId: leader,
+				address,
 				projectId: linked?.id ?? null,
 				worktreeHead: tree ? head : null,
-				folder:
-					!tree && folder
-						? { ticket: folder.ticket, github, author: folder.existing || github ? null : { name: author.name.trim(), email: author.email.trim() } }
-						: null,
+				folder: !tree && folder ? { ticket: folder.ticket, github, author: folder.existing || github ? null : { name: author.name.trim(), email: author.email.trim() } } : null,
 			});
 			enter(room);
 		} catch (e) {
@@ -90,6 +91,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 						<b>{ct("群聊名称")}</b>
 						<Input maxLength={80} placeholder={ct("留空使用成员姓名")} value={title} onChange={(e) => rename(e.target.value)} />
 					</label>
+					<TeamFields people={people} leader={leader} appoint={appoint} address={address} call={call} />
 					<h3>{ct("工作区")}</h3>
 					<div className="folder-options">
 						<B
@@ -102,7 +104,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 						>
 							{ct("指定文件夹")}
 						</B>
-						<B aria-pressed={tree} disabled={pending || hr || !projects.length} onClick={() => setTree(true)}>
+						<B aria-pressed={tree} disabled={pending || !projects.length} onClick={() => setTree(true)}>
 							{ct("独立工作树")}
 						</B>
 					</div>
@@ -117,20 +119,12 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 								</p>
 							)}
 							{!folder ? (
-								<p>{ct("群成员将在所选文件夹中工作。新仓库只在确认建群时初始化。")}</p>
+								<p>{ct("已有 Git 仓库直接复用；没有仓库时，确认建群才初始化。")}</p>
 							) : (
 								<>
 									<div className="folder-review">
 										<b>{folder.path}</b>
-										<small>
-											{ct(
-												folder.existing
-													? "复用已有 Git 仓库，不修改身份或已有文件。"
-													: folder.nonempty
-														? "文件夹非空。仅新建 .git，不暂存或提交已有文件。"
-														: "新建 Git 仓库，初始分支 main。不自动提交或推送。",
-											)}
-										</small>
+										<small>{ct(folder.existing ? "复用已有 Git 仓库，不修改身份或已有文件。" : folder.nonempty ? "文件夹非空。仅新建 .git，不暂存或提交已有文件。" : "新建 Git 仓库，初始分支 main。不自动提交或推送。")}</small>
 									</div>
 									<h3>{ct("Git 提交身份")}</h3>
 									{folder.existing ? (
@@ -181,23 +175,8 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 											)}
 											{source === "custom" && (
 												<>
-													<Input
-														className="field"
-														aria-label={ct("Git 姓名")}
-														placeholder={ct("Git 姓名")}
-														value={author.name}
-														maxLength={100}
-														onChange={(e) => setAuthor({ ...author, name: e.target.value })}
-													/>
-													<Input
-														className="field"
-														type="email"
-														aria-label={ct("Git 邮箱")}
-														placeholder={ct("Git 邮箱")}
-														maxLength={254}
-														value={author.email}
-														onChange={(e) => setAuthor({ ...author, email: e.target.value })}
-													/>
+													<Input className="field" aria-label={ct("Git 姓名")} placeholder={ct("Git 姓名")} value={author.name} maxLength={100} onChange={(e) => setAuthor({ ...author, name: e.target.value })} />
+													<Input className="field" type="email" aria-label={ct("Git 邮箱")} placeholder={ct("Git 邮箱")} maxLength={254} value={author.email} onChange={(e) => setAuthor({ ...author, email: e.target.value })} />
 												</>
 											)}
 											<small>{ct("只写入此仓库的 user.name 和 user.email，不更改全局设置。")}</small>
@@ -207,7 +186,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 							)}
 						</>
 					)}
-					{!hr && projects.length > 0 && (
+					{projects.length > 0 && (
 						<div className="group-project">
 							<label className="field">
 								<b>{ct(tree ? "来源项目" : "项目记忆（可选）")}</b>
@@ -234,27 +213,21 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 							)}
 						</div>
 					)}
-					{hr && <small>{ct("包含 HR 时不能绑定项目记忆或工作树。")}</small>}
 				</div>
 				<div>
 					<h3>
-						{ct("群成员")} · {members.length}
+						{ct("执行成员")} · {members.length}
 					</h3>
 					<Search value={q} change={search} />
 					<small>{ct("至少选择两位员工")}</small>
 					{people
-						.filter((p) => !isLeader(p) && [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
+						.filter((p) => !p.builtin && !isLeader(p) && [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
 						.map((p) => (
 							<B
 								c="area"
 								key={p.id}
 								aria-pressed={ids.includes(p.id)}
 								onClick={() => {
-									if (p.id === "builtin-hr") {
-										baseline(null);
-										setTree(false);
-										bind("");
-									}
 									pick(ids.includes(p.id) ? ids.filter((x) => x !== p.id) : [...ids, p.id]);
 								}}
 							>

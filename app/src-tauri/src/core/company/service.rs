@@ -16,7 +16,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::context::{compose_turn_context, ContextInput, RECENT_LIMIT};
 use super::memory::MemoryStore;
 use super::mentions::parse_mentions;
-use super::recipients::resolve_recipients;
+use super::recipients::Recipient;
 use super::scheduler::{available_slots, decide_handoff, pick_next, HandoffDecision, QueuedTurn, DEFAULT_GLOBAL_PARALLEL, DEFAULT_PARALLEL};
 use super::store::{now_ms, CompanyStore};
 use super::types::*;
@@ -30,6 +30,8 @@ const IDLE_SESSION_TTL: Duration = Duration::from_secs(30 * 60);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateRoomInput {
+    pub leader_id: Option<String>,
+    pub address: Option<String>,
     pub kind: RoomKind,
     pub title: String,
     pub employee_ids: Vec<String>,
@@ -313,7 +315,7 @@ impl CompanyService {
         self.create_room_with_id(input, uuid::Uuid::new_v4(),false)
     }
     pub(super) fn create_room_with_id(&self,input:CreateRoomInput,uuid:uuid::Uuid,tree:bool)->Result<Room,String>{
-        if input.kind==RoomKind::Group { self.lock().check_members(&input.employee_ids)?; }
+        let team=self.lock().team_for(&input)?;
         if input.kind == RoomKind::Dm && (input.employee_ids.len()!=1 || self.lock().get_employee(&input.employee_ids[0])?.is_none()) {return Err("Invalid DM participant".into())}
         if input.employee_ids.is_empty() {
             return Err("至少选择一名员工".into());
@@ -331,15 +333,16 @@ impl CompanyService {
             }
         };
         let room = Room {
+            team,
             id,
             cover_version: None,
             kind: input.kind.clone(),
             title: if input.title.trim().is_empty() { "新建群聊".into() } else { input.title.trim().to_string() },
             project_id: input.project_id,
             cwd,
-            duty_employee_id: input.employee_ids.first().cloned(),
+            duty_employee_id: None,
             employee_ids: input.employee_ids,
-            reply_mode: ReplyMode::Duty,
+            reply_mode: ReplyMode::Mentions,
             relay_depth_limit: 3,
             parallel_limit: DEFAULT_PARALLEL,
             digest: None,
@@ -354,6 +357,7 @@ impl CompanyService {
         let store=self.lock();
         let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
         store.insert_room(&room)?;
+        if let Some(team)=&room.team {store.bind_team(&room,team)?;}
         if tree && tx.execute("UPDATE work_trees SET state='ready' WHERE room_id=?1 AND state='preparing'",[&room.id]).map_err(|e|e.to_string())?!=1{return Err("Missing checkout receipt".into())}
         tx.commit().map_err(|e|e.to_string())?;
         drop(store);
@@ -372,22 +376,16 @@ impl CompanyService {
         }
         if let Some(ids) = patch.employee_ids {
             if room.kind==RoomKind::Dm && ids!=room.employee_ids {return Err("Cannot replace DM participant".into())}
-            if room.kind==RoomKind::Group {store.check_members(&ids)?;}
+            if room.kind==RoomKind::Group {
+                store.check_members(&ids)?;
+                if room.team.is_some() {store.check_staff(&ids)?;}
+                else if ids!=room.employee_ids {return Err("请先核对群聊负责人".into())}
+            }
             if !ids.is_empty() {
-                if let Some(duty) = &room.duty_employee_id {
-                    if !ids.contains(duty) {
-                        room.duty_employee_id = ids.first().cloned();
-                    }
-                }
                 room.employee_ids = ids;
             }
         }
-        if let Some(d) = patch.duty_employee_id {
-            room.duty_employee_id = if d.is_empty() { None } else { Some(d) };
-        }
-        if let Some(m) = patch.reply_mode {
-            room.reply_mode = m;
-        }
+        if patch.duty_employee_id.is_some() || patch.reply_mode.is_some(){ return Err("Legacy reply preferences are read-only".into()) }
         if let Some(v) = patch.relay_depth_limit {
             room.relay_depth_limit = super::scheduler::clamp_depth_limit(v);
         }
@@ -395,6 +393,7 @@ impl CompanyService {
             room.parallel_limit = super::scheduler::clamp_parallel(v);
         }
         if let Some(c) = patch.cwd {
+            if room.team.is_some() && room.cwd.as_deref()!=Some(&c) { return Err("A group workspace cannot be redirected".into()) }
             if self.room_busy(room_id)? || store.has_unresolved_directory(room_id)? || !store.active_turns(room_id)?.is_empty() {
                 return Err("Wait for queued and active work before moving this room".into());
             }
@@ -422,6 +421,7 @@ impl CompanyService {
         let store=self.lock();
         let mut rows=store.list_messages(room_id, before_seq, limit)?;
         for m in &mut rows {
+            if m.author_kind==AuthorKind::Employee {m.proposal=store.intake_card(room_id,&m.id)?;}
             if m.author_id.as_deref()==Some(LEADER_ID){m.leader_card=store.card(room_id,&m.id).ok();}
         }
         Ok(rows)
@@ -547,12 +547,15 @@ impl CompanyService {
     /// Compare the audience the author saw with the live row in the same transaction
     /// as publication. An edit made while the composer is open cannot silently widen delivery.
     pub async fn send_scoped(self:&Arc<Self>,room_id:&str,text:&str,mentions_raw:Option<Vec<Mention>>,image:Option<super::pictures::Picture>,audience:Option<serde_json::Value>)->Result<SendOutcome,String>{
+        self.send_once(room_id,text,mentions_raw,image,audience,None).await
+    }
+    pub async fn send_once(self:&Arc<Self>,room_id:&str,text:&str,mentions_raw:Option<Vec<Mention>>,image:Option<super::pictures::Picture>,audience:Option<serde_json::Value>,operation:Option<String>)->Result<SendOutcome,String>{
         let room = self.get_room(room_id)?;
         if text.trim().is_empty() {
             return Err("消息不能为空".into());
         }
         let employees = self.list_employees()?;
-        let members: Vec<(String, String)> = room
+        let mut members: Vec<(String, String)> = room
             .employee_ids
             .iter()
             .filter_map(|id| employees.iter().find(|e| &e.id == id).map(|e| (e.id.clone(), e.name.clone())))
@@ -567,8 +570,12 @@ impl CompanyService {
                 Some((img.reader,bytes))
             },None=>None,
         };
+        if let Some(team)=&room.team {
+            if let Some(e)=employees.iter().find(|e|e.id==team.leader){members.push((e.id.clone(),e.name.clone()));}
+        }
         let mut mentions = parse_mentions(text, &members);
-        if mentions.is_empty() {
+        if room.team.is_some() && mentions.iter().any(|m|matches!(m,Mention::Employee{name,..} if members.iter().filter(|(_,n)|n==name).count()!=1)) {return Err("成员重名，请先确认收件人".into())}
+        if room.team.is_none() && mentions.is_empty() {
             if let Some(raw) = mentions_raw {
                 // 前端可能给出「点名」而非文本，合并进来（去重）
                 for m in raw {
@@ -579,18 +586,26 @@ impl CompanyService {
             }
         }
 
+        let mut aborts=Vec::new();
         let outcome = {
             let store = self.lock();
             let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
             let live=store.get_room(room_id)?.ok_or("Missing room")?;
+            live.check_team_ready()?;
             if store.scene_pending(room_id)? || live.archived || live.employee_ids!=room.employee_ids || live.project_id!=room.project_id
-                || live.duty_employee_id!=room.duty_employee_id || live.reply_mode!=room.reply_mode
-                || audience.as_ref().is_some_and(|a| a!=&json!([live.project_id,live.employee_ids])) {
+                || live.audience()!=room.audience() || (live.team.is_some() && audience.is_none())
+                || audience.as_ref().is_some_and(|a| a!=&live.audience()) {
                 return Err("Room audience changed; review the draft before sending".into());
             }
             let seq = store.next_seq(room_id)?;
             let mut msg = Message::new(room_id, seq, AuthorKind::Owner, None, text);
             msg.mentions = mentions.clone();
+            let mut digest=String::new();
+            if live.team.is_some(){
+                if let Some(op)=operation {msg.id=uuid::Uuid::parse_str(&op).map_err(|_|"Invalid message ID")?.to_string();}
+                digest=super::work::intake_digest(&live,text,&mentions,picture.as_ref());
+                if let Some(previous)=store.previous_send(room_id,&msg.id,&digest)?{return Ok(previous)}
+            }
             if let Some((who,bytes))=&picture{
                 if mentions.iter().any(|m| !matches!(m, Mention::Employee{id,..} if id==who)) {
                     return Err("Only mention the selected image recipient".into());
@@ -603,15 +618,11 @@ impl CompanyService {
             let preview: String = text.chars().take(40).collect();
             store.touch_room(room_id, &preview, false)?;
 
-            let recipients = if let Some((who,_))=&picture {
-                vec![super::recipients::Recipient{employee_id:who.clone(),reason:if room.kind==RoomKind::Dm{TurnReason::OwnerDm}else{TurnReason::Mention}}]
-            } else {resolve_recipients(
-                &room.kind,
-                &room.employee_ids,
-                room.duty_employee_id.as_deref(),
-                &room.reply_mode,
-                &mentions,
-            )};
+            let recipients = if live.team.is_some(){
+                store.group_route(&live,&msg,&digest,&mut aborts)?
+            } else if let Some((who,_))=&picture {
+                vec![Recipient{employee_id:who.clone(),reason:if room.kind==RoomKind::Dm{TurnReason::OwnerDm}else{TurnReason::Mention}}]
+            } else {super::recipients::private_recipient(&live)?};
             let mut turn_ids = Vec::new();
             let now = now_ms();
             for r in recipients {
@@ -642,7 +653,8 @@ impl CompanyService {
         };
 
         self.emit(json!({ "kind": "messages", "roomId": room_id }));
-        self.pump(room_id.to_string());
+        for t in aborts {self.abort_replaced_attempt(&t).await;}
+        if !outcome.turn_ids.is_empty(){self.pump(room_id.to_string());}
         Ok(outcome)
     }
 
@@ -753,6 +765,15 @@ impl CompanyService {
             return;
         };
 
+        if turn.reason==TurnReason::Leader {
+            if let Err(error)=self.coordinate_group(&host,&turn).await {
+                // Publish a failure only while the original request is current.
+                // The state check and the message must be in the same transaction.
+                let _ = self.lock().fail_intake(&turn,&friendly_turn_error(&error));
+                self.emit(json!({"kind":"messages","roomId":turn.room_id}));
+            }
+            return;
+        }
         if employee.leader() {
             let result=self.leader_dialogue(&host,&room,&employee,&turn,self.memory.read_core(&employee.id)).await;
             if let Err(error)=result {
@@ -1394,6 +1415,7 @@ impl CompanyService {
         let store=self.lock();
         let src = store.get_turn(turn_id)?.ok_or_else(|| format!("turn not found: {turn_id}"))?;
         if store.managed(turn_id)? {return Err("请在工作台核对任务后重新指派".into())}
+        if src.reason==TurnReason::Leader {return Err("请重新发送需求".into())}
         if src.employee_id==HR_EMPLOYEE_ID {return Err("Check the roster before requesting another hire".into())}
         if !matches!(src.status, TurnStatus::Failed | TurnStatus::Aborted) {
             return Err("只有失败/已中止的回合可以重试".into());

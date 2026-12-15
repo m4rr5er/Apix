@@ -16,6 +16,7 @@ const pop =
 
 /** Only show the current branch returned by Git, including for rooms outside managed worktrees. */
 export function RoomHeader({
+ leader,
 	room,
 	people,
 	working,
@@ -35,6 +36,7 @@ export function RoomHeader({
 	select: (p: Panel | null) => void;
 	search: () => void;
 	settings: () => void;
+ leader?:Employee;
 }) {
 	const project = useAtomValue(projectsAtom).find((p) => p.id === room.project_id);
 	const [branch, set] = useState("");
@@ -60,13 +62,14 @@ export function RoomHeader({
 					<span className="co-room-name truncate" title={room.title}>
 						{room.title}
 					</span>
-					{group && <small className="text-caption text-dim">({room.employee_ids.length + 1})</small>}
+					{group && <small className="text-caption text-dim">({room.employee_ids.length + 1 + (leader ? 1 : 0)})</small>}
 				</div>
 				<div className="mt-1 flex h-[18px] items-center gap-2 overflow-hidden whitespace-nowrap text-caption text-secondary">
 					<span className={"h-1.5 w-1.5 shrink-0 rounded-full " + (working ? "bg-[var(--ok)]" : "bg-dim")} />
 					<span className="shrink-0">{group ? working + " " + ct("人工作中") : hr ? ct("HR · 招聘助手") : people[0]?.role}</span>
-					{project && (
-						<button
+					{leader && <span className="truncate" title={ct("项目负责人")+" · "+leader.name}>{ct("项目负责人")} · {leader.name}</span>}
+                    {project && (
+                        <button
 							className="flex min-w-0 items-center gap-1 border-0 border-l border-solid border-edge pl-2 hover:text-ink"
 							onClick={() => select("project")}
 							title={ct("项目记忆")}
@@ -267,27 +270,19 @@ export function QuickActions({
 
 /** Common toolbar for group, direct and recruiting chats. */
 export function ComposerTools({
-	lead,
-	room,
-	group,
 	busy,
 	disabled,
 	stop,
 	mention,
 	attach,
 	insert,
-	settings,
 }: {
-	room: Room;
-	group: boolean;
-	lead?: boolean;
 	busy: boolean;
 	disabled: boolean;
 	stop: () => void;
 	mention: () => void;
 	attach: () => void;
 	insert: (s: string) => void;
-	settings: () => void;
 }) {
 	const [open, toggle] = useState<"emoji" | "phrase" | null>(null);
 	return (
@@ -313,12 +308,6 @@ export function ComposerTools({
 				<MIcon name="chat_bubble_outline" size={19} />
 			</button>
 			<span className="flex-1" />
-			{group && (
-				<button className="flex items-center gap-1 px-1" title={ct("回复方式")} onClick={settings}>
-					{ct(lead ? "负责人主导" : room.reply_mode === "all" ? "所有人回复" : room.reply_mode === "mentions" ? "仅被 @ 的人" : "值班人回复")}
-					<MIcon name="expand_more" size={14} />
-				</button>
-			)}
 			{busy && (
 				<button className={icon + " text-danger"} title={ct("停止整条接力链")} onClick={stop}>
 					<MIcon name="stop" size={18} />

@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
-const { leadRoute, canCoordinate, coordinationKey, teamSnapshot, withAnswers } = loadTsCommonJs("app/ui/src/workbench/leaderPolicy.ts");
+const { roomAudience, canCoordinate, teamSnapshot, withAnswers } = loadTsCommonJs("app/ui/src/workbench/leaderPolicy.ts");
 const room = { id: "team", kind: "group", employee_ids: ["a", "b"], archived: false };
 const members = room.employee_ids.map((id) => ({ id, name: id, status: "idle", builtin: false, skills: [], role: "writer", model_chain: [] }));
 test("a planning role is local to one group and never takes over HR or direct conversations", () => {
-	assert.notEqual(coordinationKey("team"), coordinationKey("other"));
+	assert.equal(JSON.stringify(roomAudience(room)), JSON.stringify([null, room.employee_ids]));
 	assert.equal(canCoordinate(room, members), true);
 	for (const change of [{ kind: "dm" }, { employee_ids: ["a", "builtin-hr"] }, { archived: true }, { employee_ids: [] }]) assert.equal(canCoordinate({ ...room, ...change }, members), false);
 	assert.equal(
@@ -23,14 +23,17 @@ test("a planning role is local to one group and never takes over HR or direct co
 		),
 	);
 });
-test("opt-in planning does not silently start work, duplicate a live or paused plan or hijack explicit recipients", () => {
-	assert.equal(leadRoute(false, false, false, [], false), "chat");
-	assert.equal(leadRoute(true, false, false, [], false), "brief");
-	assert.equal(leadRoute(true, false, false, [], true), "blocked");
-	assert.equal(leadRoute(true, true, false, [], false), "chat");
-	assert.equal(leadRoute(true, false, true, [], false), "chat");
-	for (const state of ["active", "paused"]) assert.equal(leadRoute(true, false, false, [{ plan: { kind: "main" }, state }], false), "review");
-	for (const state of ["accepted", "cancelled"]) assert.equal(leadRoute(true, false, false, [{ plan: { kind: "main" }, state }], false), "brief");
+test("handover changes draft audience and proposal scope, title preferences do not", () => {
+	const a = { ...room, team: { leader: "lead", generation: 1, address: "Boss" } };
+	for (const patch of [{ generation: 2 }, { leader: "other" }]) {
+		const next = { ...a, team: { ...a.team, ...patch } };
+		assert.notDeepEqual(roomAudience(a), roomAudience(next));
+		assert.notEqual(teamSnapshot(a, members), teamSnapshot(next, members));
+	}
+	const b = { ...a, team: { ...a.team, address: "Lin" } };
+	assert.deepEqual(roomAudience(a), roomAudience(b));
+	assert.equal(teamSnapshot(a, members), teamSnapshot(b, members));
+	assert.equal(canCoordinate({ ...a, team: { ...a.team, pending: 1 } }, members), false);
 });
 test("clarifications require all answers and keep the original brief", () => {
 	assert.equal(withAnswers("Report", ["Audience?", "Format?"], ["Team", " "]), "");

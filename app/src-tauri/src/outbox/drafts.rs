@@ -135,7 +135,7 @@ pub async fn draft_record(
     tokio::task::spawn_blocking(move || {
         if address.scope == "room" {
             let r = company.get_room(&address.session)?;
-            let expected = json!([r.project_id, r.employee_ids]);
+            let expected = r.audience();
             if r.archived || serde_json::from_str::<Value>(&address.binding).ok().as_ref() != Some(&expected) {
                 return Err("Room audience changed".into());
             }

@@ -27,6 +27,7 @@ pub(super) fn fixture() -> CompanyStore {
         created_at: 0,
         updated_at: 0,
         cover_version: None,
+        team:None,
     })
     .unwrap();
     s
@@ -35,6 +36,13 @@ pub(super) fn fixture() -> CompanyStore {
 async fn a_stale_audience_cannot_publish_or_dispatch_a_draft() {
     let dir = tempfile::tempdir().unwrap();
     let svc = super::CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    svc.ensure_core_staff().unwrap();
+    {
+        let db = svc.lock();
+        let room = db.get_room("r").unwrap().unwrap();
+        let input = serde_json::from_value(json!({"kind":"group","title":room.title,"employeeIds":room.employee_ids})).unwrap();
+        db.bind_team(&room, &db.team_for(&input).unwrap().unwrap()).unwrap();
+    }
     let old = svc.get_room("r").unwrap();
     svc.update_room(
         "r",
@@ -47,7 +55,7 @@ async fn a_stale_audience_cannot_publish_or_dispatch_a_draft() {
     let result = svc
         .send_scoped("r", "private", None, None, Some(json!([old.project_id, old.employee_ids])))
         .await;
-    assert!(result.is_err(), "stale audience published");
+    assert!(result.as_ref().is_err_and(|e| e.contains("audience changed")), "stale audience published or rejected for the wrong reason");
     assert!(svc.list_messages("r", None, 10).unwrap().is_empty());
     assert!(svc.list_turns("r").unwrap().is_empty());
 }

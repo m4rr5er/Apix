@@ -200,6 +200,8 @@ impl Default for ReplyMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Room {
+    #[serde(default)]
+    pub team:Option<super::team::Team>,
     pub id: String,
     /// Only carry a version on the hot room list path, not the thumbnail bytes.
     #[serde(default)]
@@ -243,6 +245,10 @@ pub enum Mention {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default,skip_serializing_if="Option::is_none")]
+    pub proposal:Option<serde_json::Value>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub address:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
     pub leader_card: Option<super::organization::LeaderCard>,
     pub id: String,
     pub room_id: String,
@@ -262,6 +268,8 @@ impl Message {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             leader_card: None,
+            proposal:None,
+            address: None,
             room_id: room_id.to_string(),
             seq,
             author_kind,
@@ -290,6 +298,7 @@ pub enum TurnStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum TurnReason {
+    Leader,
     OwnerDm,
     Mention,
     All,

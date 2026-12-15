@@ -35,7 +35,7 @@ export function PlanEditor({
 }) {
 	const stale = !!initial.lead && initial.lead.snapshot !== teamSnapshot(room, members);
 	const people = members.filter((e) => !isLeader(e) && e.id !== "builtin-hr" && (!initial.lead || (!e.builtin && e.status !== "paused")));
-	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people.find((e) => e.id === room.duty_employee_id) ?? people[0];
+	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
 			initial.lead?.plan ??
@@ -64,7 +64,7 @@ export function PlanEditor({
 				}
 				yes={ct(interrupt ? "修订并暂停" : initial.previous ? "确认修订" : "确认并派工")}
 				save={async () => {
-					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan, interrupt);
+					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan, interrupt,initial.lead?.scope);
 					else {
 						try {
 							await workApi.start(room.id, plan, initial.lead?.scope);
@@ -128,7 +128,8 @@ export function PlanEditor({
 							choose={(workspace_version) => set((p) => ({ ...p, workspace_version, quality_checks: workspace_version ? p.quality_checks : [] }))}
 						/>
 					)}
-					{plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
+					{plan.delivery_owner && <label className="flex flex-wrap items-center gap-2">{ct("交付负责人")}<select aria-label={ct("交付负责人")} value={plan.delivery_owner} onChange={(e)=>set({...plan,delivery_owner:e.target.value})}><option disabled value={plan.delivery_owner} hidden>{people.find(p=>p.id===plan.delivery_owner)?.name??ct("待指派")}</option>{people.filter(p=>plan.nodes.some((n,i)=>n.owner===p.id&&(!plan.independent_review||i!==plan.nodes.length-1))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+                    {plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
 					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge }))} />
 					<ExecutionEditor
 						plan={plan}
@@ -316,7 +317,8 @@ export function Tasks({
 										</span>
 									</summary>
 									<p className="my-2 whitespace-pre-wrap text-caption text-secondary">
-										{ct("验收要求")} · {p.plan.criteria}
+										{p.plan.delivery_owner&&<span className="block">{ct("交付负责人")} · {members.find(m=>m.id===p.plan.delivery_owner)?.name??ct("成员已离开")}</span>}
+                                        {ct("验收要求")} · {p.plan.criteria}
 										{p.plan.workspace_version && (
 											<span className="block">
 												{ct("节点独立工作树")} · {p.plan.workspace_version.slice(0, 8)}

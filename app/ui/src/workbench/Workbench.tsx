@@ -217,6 +217,7 @@ export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 }
 /** One resizable right column shared by groups, DMs and HR. */
 export function Workbench({
+ leader,
 	board,
 	room,
 	members,
@@ -230,6 +231,7 @@ export function Workbench({
 	profile,
 }: {
 	board: ReturnType<typeof useRoomPlans>;
+ leader?:Employee;
 	room: Room;
 	members: Employee[];
 	turns: Turn[];
@@ -423,6 +425,7 @@ export function Workbench({
 				) : panel === "members" ? (
 					<>
 						<h3>{ct("成员")}</h3>
+      {leader && <div className="flex items-center gap-2 border-0 border-b border-solid border-edge py-3"><Avatar avatar={leader.avatar} name={leader.name} size="s28"/><b className="truncate">{leader.name}</b><small className="text-mark">{ct("项目负责人")}</small></div>}
 						{members.map((e) => (
 							<button key={e.id} className="flex w-full items-center gap-2 py-3" onClick={() => profile(e.id)}>
 								<Avatar avatar={e.avatar} name={e.name} size="s28" />

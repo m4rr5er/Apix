@@ -128,6 +128,10 @@ CREATE TABLE IF NOT EXISTS scene_operations(id TEXT PRIMARY KEY,room TEXT NOT NU
 CREATE UNIQUE INDEX IF NOT EXISTS scene_pending ON scene_operations(room) WHERE phase='pending';
 CREATE TABLE IF NOT EXISTS scene_applied(operation TEXT NOT NULL,file TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(operation,file));
 CREATE TABLE IF NOT EXISTS work_trees(room_id TEXT PRIMARY KEY,project TEXT NOT NULL,base TEXT NOT NULL,state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS group_intake(
+ message TEXT PRIMARY KEY, room TEXT NOT NULL, route TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ generation INTEGER NOT NULL, scope TEXT NOT NULL, goal TEXT NOT NULL, reply TEXT UNIQUE, card TEXT);
+CREATE INDEX IF NOT EXISTS group_intake_room ON group_intake(room);
 CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
 CREATE TABLE IF NOT EXISTS work_nodes(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, turn_id TEXT UNIQUE NOT NULL, PRIMARY KEY(plan_id,ordinal));
@@ -282,6 +286,7 @@ fn turn_status_from(s: &str) -> TurnStatus {
 
 fn reason_str(r: &TurnReason) -> &'static str {
     match r {
+        TurnReason::Leader => "leader",
         TurnReason::OwnerDm => "owner-dm",
         TurnReason::Mention => "mention",
         TurnReason::All => "all",
@@ -292,6 +297,7 @@ fn reason_str(r: &TurnReason) -> &'static str {
 
 fn reason_from(s: &str) -> TurnReason {
     match s {
+        "leader" => TurnReason::Leader,
         "owner-dm" => TurnReason::OwnerDm,
         "mention" => TurnReason::Mention,
         "all" => TurnReason::All,
@@ -346,11 +352,13 @@ impl CompanyStore {
             created_at: r.get::<_, i64>(16)? as u64,
             updated_at: r.get::<_, i64>(17)? as u64,
             cover_version: r.get(18)?,
+            team:r.get::<_,Option<String>>(19)?.map(|s|serde_json::from_str(&s).map_err(|_|rusqlite::Error::InvalidQuery)).transpose()?,
         })
     }
 
     const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at,staff_kind";
-    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at,(SELECT version FROM room_covers WHERE room_id=rooms.id)";
+    const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at,(SELECT version FROM room_covers WHERE room_id=rooms.id),
+    (SELECT json_object('leader',leader,'generation',generation,'address',address,'revision',revision,'legacy',legacy,'pending',pending) FROM room_teams WHERE room=rooms.id)";
     const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,tools,duration_ms,started_at,ended_at,created_at";
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -668,7 +676,8 @@ impl CompanyStore {
             .conn
             .prepare(
                 "SELECT id,room_id,seq,author_kind,author_id,body,mentions,turn_id,created_at,
-                        (SELECT employee_id FROM room_images WHERE message_id=messages.id AND room_id=messages.room_id)
+                        (SELECT employee_id FROM room_images WHERE message_id=messages.id AND room_id=messages.room_id),
+                        (SELECT address FROM message_addresses WHERE message=messages.id)
                  FROM messages WHERE room_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
             )
             .map_err(|e| e.to_string())?;
@@ -676,6 +685,8 @@ impl CompanyStore {
             .query_map(params![room_id, before, limit], |r| {
                 Ok(Message {
                     leader_card:None,
+                    proposal:None,
+                    address:r.get(10)?,
                     id: r.get(0)?,
                     room_id: r.get(1)?,
                     seq: r.get(2)?,
@@ -950,6 +961,7 @@ mod tests {
         Room {
             id: id.into(),
             cover_version: None,
+            team: None,
             kind: RoomKind::Group,
             title: "逆向小队".into(),
             project_id: None,

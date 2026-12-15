@@ -19,6 +19,7 @@ pub mod cover;
 pub mod hr_endpoint;
 pub mod memory;
 pub mod organization;
+pub mod team;
 pub mod mentions;
 pub mod recipients;
 mod recall;

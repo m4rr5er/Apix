@@ -775,6 +775,12 @@ pub async fn company_list_rooms(state: State<'_, Arc<AppState>>, include_archive
 }
 
 #[tauri::command]
+pub async fn company_room_team(state: State<'_, Arc<AppState>>, room_id:String, action:crate::core::company::team::TeamAction)->Result<Value,String>{
+    let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    state.company.team_action(&room_id,action)
+}
+
+#[tauri::command]
 pub async fn company_create_room(state: State<'_, Arc<AppState>>, input: Value) -> Result<Value, String> {
     let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
     let folder=input.get("folder").filter(|v|!v.is_null()).map(|v|serde_json::from_value::<crate::core::company::group_folder::Selection>(v.clone())).transpose().map_err(|_|"Invalid folder selection")?;
@@ -836,6 +842,7 @@ pub async fn company_send(
     mentions: Option<Vec<Value>>,
     image:Option<crate::core::company::pictures::Picture>,
     audience:Option<Value>,
+    operation:Option<String>,
 ) -> Result<Value, String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     let parsed: Vec<crate::core::company::types::Mention> = mentions
@@ -843,7 +850,7 @@ pub async fn company_send(
         .into_iter()
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect();
-    let outcome = state.company.clone().send_scoped(&room_id,&text,Some(parsed),image,audience).await?;
+    let outcome = state.company.clone().send_once(&room_id,&text,Some(parsed),image,audience,operation).await?;
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 

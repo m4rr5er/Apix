@@ -190,7 +190,7 @@ export const settingsEn: Record<string, string> = {
 	质量与记忆: "Quality and memory",
 	"仅处理明确交代的内容，对新建会话生效。": "Stay within the requested scope for new sessions.",
 	员工与群聊: "Employees and rooms",
-	"在群聊设置中调整回复方式、接力和并发上限。": "Set replies, handoffs and concurrency in room settings.",
+	"在群聊设置中调整负责人、称呼、接力和并发上限。": "Set the lead, form of address, handoffs and concurrency in group settings.",
 	独立复核: "Independent review",
 	"在任务工作台中选择复核人。": "Choose a reviewer in the task workbench.",
 	"在项目工作台中确认创建。": "Confirm creation in the project workbench.",

@@ -15,7 +15,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64, String> {
     let v = conn
         .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
         .map_err(db)?;
-    if !(0..=2).contains(&v) {
+    if !(0..=3).contains(&v) {
         return Err("Unsupported company database version".into());
     }
     Ok(v)
@@ -44,6 +44,7 @@ pub(super) fn migrate(conn: &Connection, schema: &str) -> Result<(), String> {
        CREATE TABLE leader_cards(message TEXT PRIMARY KEY, source TEXT UNIQUE NOT NULL, room TEXT NOT NULL, revision TEXT NOT NULL, draft TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('draft','cancelled','created')), employee TEXT UNIQUE);
        PRAGMA user_version=2;").map_err(db)?;
     }
+    if v<3 { super::team::migrate(&tx)?; }
     let invalid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM employees e WHERE
         (staff_kind='general-leader')!=(id=?1) OR (staff_kind='hr')!=(id=?2)
         OR (staff_kind IN ('general-leader','hr') AND builtin!=1)
@@ -95,6 +96,7 @@ impl CompanyStore {
                 return Err("Built-in employee cannot be removed".into());
             }
             if e.leader() {
+                if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM room_teams WHERE leader=?1)",[id],|r|r.get::<_,bool>(0)).map_err(db)? {return Err("请先交接该负责人管理的群聊".into())}
                 let busy:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM turns t WHERE employee_id=?1 AND (status IN ('queued','running') OR EXISTS(SELECT 1 FROM work_directories d WHERE d.turn_id=t.id AND phase IN ('live','held')))) OR EXISTS(SELECT 1 FROM rooms r,json_each(r.employee_ids) j WHERE j.value=?1 AND (r.archived=0 OR r.kind='group'))",[id],|row|row.get(0)).map_err(db)?;
                 if busy {
                     return Err(

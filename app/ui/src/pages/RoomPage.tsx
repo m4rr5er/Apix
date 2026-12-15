@@ -1,9 +1,10 @@
 // Room-level conversation, controls and the shared workbench.
 import { createPortal } from "react-dom";
-import { Choice } from "../components/ui-shadcn/choice";
+import { IntakeCard } from "../workbench/IntakeCard";
 import { Input } from "../components/ui-shadcn/input";
 import { bindAudience } from "../components/draftJournal";
 import { DraftRecovery } from "../components/DraftRecovery";
+import { TeamSettings } from "./RoomTeam";
 import { isLeader } from "./staffPolicy";
 import { MessageRow, ApprovalCard, TypingRow, dayLabel, dayKey } from "../workbench/RoomMessages";
 import { RoomHeader, ChatFilter, ComposerTools, QuickActions } from "../workbench/RoomChrome";
@@ -11,7 +12,7 @@ import { filterChat } from "../roomAppearance";
 import { useRoomImage } from "../workbench/Pictures";
 import { Workbench, useRoomPlans } from "../workbench/Workbench";
 import { ProjectLead } from '../workbench/ProjectLead';
-import {canCoordinate,coordinationKey,leadRoute} from '../workbench/leaderPolicy';
+import {canCoordinate,roomAudience} from '../workbench/leaderPolicy';
 import { PlanEditor, type NewPlan } from "../workbench/Tasks";
 import { mergeMessages, ownsApproval, type Panel } from "../workbench/policy";
 import { CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +36,7 @@ import {
 	securityAsksAtom,
 	toastAtom,
 } from "../atoms";
-import { companyApi, Employee, Message, Room, Turn, parseMentionsForDisplay } from "../company";
+import { companyApi, Employee, Message, Room, Turn } from "../company";
 
 type Roster = Record<string, Employee>;
 
@@ -49,10 +50,7 @@ function RoomView() {
 	const setPage = useSetPage();
 	const setToast = useSetAtom(toastAtom);
 	const [newPlan, openPlan] = useState<NewPlan | null>(null);
- const [chatOnce,regular]=useState(false);
  const [leadGoal,brief]=useState<string|null>(null);
- const [leadMode,setLead]=useState(()=>{try{return !!roomId&&localStorage.getItem(coordinationKey(roomId))==='1'}catch{return false}});
- function toggleLead(){if(!roomId)return;try{localStorage.setItem(coordinationKey(roomId),leadMode?'0':'1');regular(false);setLead(!leadMode)}catch{setToast(ct('无法保存群聊设置'))}}
 
 	const [room, setRoom] = useState<Room | null>(null);
 	const [employees, setEmployees] = useState<Employee[]>([]);
@@ -84,7 +82,8 @@ function RoomView() {
 		[searching, showSearch] = useState(false);
 	const visible = useMemo(() => filterChat(messages, sender, query, turns), [messages, sender, query, turns]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [renaming,rename]=useState<string|null>(null);
+	const [teamRoom,manage]=useState<string|null>(null);
+ const [renaming,rename]=useState<string|null>(null);
  const [editingCover, setEditingCover] = useState(false);
 	const request = useRef(0);
 	// 房间内审批：公司员工的会话 id 是 `company-<roomId>-<employeeId>`，
@@ -194,6 +193,14 @@ function RoomView() {
 		if (!el || !stickRef.current) return;
 		el.scrollTop = el.scrollHeight;
 	}, [messages.length, turns.filter((t) => t.status === "running").length]);
+    useEffect(()=>{
+        const el=scrollRef.current;
+        const content=el?.firstElementChild;
+        if(!el||!content)return;
+        const observer=new ResizeObserver(()=>{if(stickRef.current)el.scrollTop=el.scrollHeight});
+        observer.observe(content);
+        return ()=>observer.disconnect();
+    },[room?.id]);
 
 	const onScroll = () => {
 		const el = scrollRef.current;
@@ -231,7 +238,7 @@ function RoomView() {
 		[attachment.picture],
 	);
 	const [bindings, setBindings] = useAtom(draftAudiencesAtom);
-	const audience = room ? JSON.stringify([room.project_id, room.employee_ids]) : "";
+	const audience = room ? JSON.stringify(roomAudience(room)) : "";
 	const occupied = !!(draft || attachment.picture);
 	const changed = !!(occupied && room && bindings[room.id] && bindings[room.id] !== audience);
 	useLayoutEffect(() => {
@@ -245,20 +252,17 @@ function RoomView() {
 			return updated;
 		});
 	}, [roomId, occupied, audience, setBindings]);
- const eligible=!!room&&canCoordinate(room,members);
- const lead=leadMode&&room?.kind==='group'&&room.employee_ids.length>=2&&!room.employee_ids.includes('builtin-hr')&&!room.archived;
- const route=leadRoute(lead&&!chatOnce,!!attachment.picture,parseMentionsForDisplay(draft,members).length>0,board.plans,!eligible||!!board.error||!board.ready);
+ const leader=room?.team?roster[room.team.leader]:undefined;
+ const eligible=!!room&&!!leader&&canCoordinate(room,members);
  function requestBrief(){
    if(!eligible||!board.ready||board.error){setToast(ct('项目负责人暂不可用，请核对群成员和任务状态。'));return}
-   if(leadRoute(true,false,false,board.plans,false)==='review'){setDrawer('tasks');setToast(ct('已有主线任务，请先核对任务面板'));return}
+   if(board.plans.some(p=>p.plan.kind==="main" && ["active","paused"].includes(p.state))){setDrawer('tasks');setToast(ct('已有主线任务，请先核对任务面板'));return}
    brief(draft);
  }
 	const send = async () => {
 		if (changed || room?.archived || attachment.sending || !room || (!draft.trim()&&!attachment.picture)) return;
-  if(route!=='chat'){setPicker({open:false,index:0,query:''});requestBrief();return}
 		setPicker({ open: false, index: 0, query: "" });
 		if (await attachment.send(draft)) {
-   regular(false);
 			filter("");
 			search("");
 			showSearch(false);
@@ -283,9 +287,9 @@ function RoomView() {
 	const candidates = useMemo(() => {
 		const q = picker.query.toLowerCase();
 		const all = [{ id: "__all", name: "所有人", role: "让群里每个被 @ 到的员工一起看" }];
-		const list = [...all, ...members.map((e) => ({ id: e.id, name: e.name, role: e.role }))];
+		const list = [...all, ...(leader?[leader,...members]:members).map((e) => ({ id: e.id, name: e.name, role: e.role }))];
 		return q ? list.filter((e) => e.name.toLowerCase().includes(q) || e.role.includes(q)) : list;
-	}, [members, picker.query]);
+	}, [members, leader, picker.query]);
 
 	if (!roomId || !room) {
 		return (
@@ -299,7 +303,6 @@ function RoomView() {
 	}
 
 	const titleSlot = document.getElementById("room-title-slot");
-	const duty = members.find((m) => m.id === room.duty_employee_id) ?? members[0];
 	const hr = room.employee_ids.length === 1 && room.employee_ids[0] === "builtin-hr";
 	const group = room.kind === "group" && !hr;
 	const workingCount = new Set(running.map((t) => t.employee_id)).size;
@@ -318,7 +321,7 @@ function RoomView() {
 
 	return (
 		<div className="co-room workbench-scope">
-   {leadGoal!==null&&<ProjectLead room={room} members={members} initial={leadGoal} close={()=>brief(null)} review={value=>{brief(null);openPlan(value)}}/>}
+   {leadGoal!==null&&<ProjectLead leader={leader} room={room} members={members} initial={leadGoal} close={()=>brief(null)} review={value=>{brief(null);openPlan(value)}}/>}
 			{newPlan && (
 				<PlanEditor
 					room={room}
@@ -327,7 +330,7 @@ function RoomView() {
 					close={() => openPlan(null)}
 					started={() => {
 						setDrawer("tasks");
-      if (!newPlan.previous) setDraft(current=>newPlan.goal===current?'':current);
+      if (!newPlan.previous && !newPlan.lead?.scope.startsWith("chat:")) setDraft(current=>newPlan.goal===current?'':current);
       board.refresh(n=>n+1);
 						void load();
 					}}
@@ -380,7 +383,7 @@ function RoomView() {
 			) : null}
 			<div className="relative flex min-h-0 flex-1 bg-[var(--room-surface)] [--fg-50:var(--room-dim)] [--fg-70:var(--room-sub)] [--bg-3:var(--room-muted)] [--line:var(--room-edge)] [--info:var(--room-mark)]">
 				<section className="relative flex min-w-0 flex-1 flex-col">
-					<RoomHeader
+					<RoomHeader leader={leader}
 						room={room}
 						people={members}
 						working={workingCount}
@@ -410,15 +413,15 @@ function RoomView() {
 						sender={sender}
 						filter={filter}
 					/>
-					{group&&renaming===room.id&&<RenameGroup key={room.id} room={room} close={()=>rename(null)}/>}
+					{group&&teamRoom===room.id&&<TeamSettings key={room.id} room={room} people={employees} close={()=>manage(null)} reload={load}/>}
+     {group&&room.team?.pending===1&&<button className="co-btn" onClick={()=>manage(room.id)}>{ct("请先核对群聊负责人")}</button>}
+     {group&&room.employee_ids.includes("builtin-hr")&&<small>{ct("此群包含 HR，请先核对成员。")}</small>}
+     {group&&renaming===room.id&&<RenameGroup key={room.id} room={room} close={()=>rename(null)}/>}
      {editingCover && room.kind === "group" && <RoomCoverSheet room={room} members={members} close={() => setEditingCover(false)} />}
 					{settingsOpen && (
 						<div className="co-room-settings">
 							<div className="co-pop-head">{ct("房间设置")}</div>
-       {group&&(eligible||lead)&&<div className="rounded-lg bg-muted p-2 text-caption">
-        <button className="co-btn is-ghost w-full" aria-pressed={lead} onClick={toggleLead}><MIcon name={lead?'check_circle':'radio_button_unchecked'}/>{ct('负责人主导')}</button>
-        <p className="mt-1 text-secondary">{ct('仅此群。未点名的文字先规划，确认前不派工。图片和 @ 仍按指定对象发送。')}</p>
-       </div>}
+       {group&&room.team&&<button className="co-btn is-ghost" onClick={()=>{setSettingsOpen(false);manage(room.id)}}><MIcon name="group"/>{ct("负责人和称呼")}</button>}
        {group&&<button className="co-btn is-ghost" onClick={()=>{setSettingsOpen(false);rename(room.id)}}><MIcon name="edit"/>{ct('修改群聊名称')}</button>}
 							{room.kind === "group" && (
 								<button
@@ -432,47 +435,9 @@ function RoomView() {
 									{ct("编辑群聊封面")}
 								</button>
 							)}
-							{room.kind === "group" && (
-								<div className="co-opt flex-wrap gap-1">
-									{ct("值班人")}
-									{members.map((x) => (
-										<button
-											key={x.id}
-											className={"co-btn is-sm " + (duty?.id === x.id ? "is-primary" : "is-ghost")}
-											aria-pressed={duty?.id === x.id}
-											onClick={() =>
-												void companyApi
-													.updateRoom(room.id, { dutyEmployeeId: x.id })
-													.then(load)
-													.catch((e) => setToast(String(e)))
-											}
-										>
-											{x.name}
-										</button>
-									))}
-								</div>
-							)}
-							<label className="co-opt" style={{ padding: "4px 8px" }}>
-								<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>{ct("回复方式")}</span>
-								<Choice
-									label={ct("回复方式")}
-									value={room.reply_mode}
-									items={[
-										{ value: "duty", label: ct("值班人") },
-										{ value: "mentions", label: ct("仅被 @ 的人") },
-										{ value: "all", label: ct("所有人") },
-									]}
-									onChange={(replyMode) =>
-										void companyApi
-											.updateRoom(room.id, { replyMode })
-											.then(load)
-											.catch((e) => setToast(String(e)))
-									}
-								/>
-							</label>
-							<label className="co-opt" style={{ padding: "4px 8px" }}>
-								<span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>
-									{ct("接力上限")} {room.relay_depth_limit}
+                            <label className="co-opt" style={{ padding: "4px 8px" }}>
+                                <span style={{ fontSize: 11.5, color: "var(--fg-50)" }}>
+                                    {ct("接力上限")} {room.relay_depth_limit}
 								</span>
 								<Input
 									type="range"
@@ -565,7 +530,8 @@ function RoomView() {
 									return (
 										<div key={m.id} style={{ display: "contents" }}>
 											{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
-											<MessageRow
+                                            <MessageRow
+                                                intake={group && m.proposal && m.author_id===leader?.id && <IntakeCard room={room} members={members} message={m} card={m.proposal} plans={board.plans} edit={openPlan} stale={room.archived||m.id!==messages.at(-1)?.id||!board.ready||!!board.error} reload={async()=>{board.refresh(n=>n+1);await load()}}/>}
             canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===messages.at(-1)?.id}
 												hrDraft={
 													hr && !occupied && !room.archived && !attachment.sending && !pendingTurns.length && m.id === messages.at(-1)?.id
@@ -640,7 +606,8 @@ function RoomView() {
 						/>
 					)}
 					<div className="co-composer-wrap mx-auto w-full max-w-[900px] px-[clamp(16px,2.2vw,32px)] pb-[10px] pt-3">
-						{canPlan && !attachment.picture && (
+						{group && leader && !attachment.picture && <div className="mb-1 truncate text-caption text-dim" title={ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}>{leader.name} · {ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}</div>}
+      {canPlan && !attachment.picture && (
 							<QuickActions
         lead={eligible?requestBrief:undefined}
         primary={board.primary}
@@ -654,14 +621,10 @@ function RoomView() {
 								}}
 							/>
 						)}
-      {lead&&!attachment.picture&&<div className="mb-2 flex flex-wrap items-center gap-2 text-caption text-secondary">
-       <MIcon name="account_tree"/><b>{ct('项目负责人')}</b><span>{ct(chatOnce?'下一条按普通消息发送':'仅本群 · 先确认计划')}</span>
-       <button className="co-btn is-sm ml-auto" aria-pressed={chatOnce} onClick={()=>regular(!chatOnce)}>{ct(chatOnce?'先规划':'普通消息')}</button>
-      </div>}
 						{changed && (
 							<div role="alert" className="mb-2 text-caption text-secondary">
 								{ct("收件范围已变化，请核对后再发送。")}
-								<span className="mx-2">{members.map((e) => e.name).join(", ")}</span>
+								<span className="mx-2">{[...members,...(leader?[leader]:[])].map((e) => e.name).join(", ")}</span>
 								<button className="co-btn is-sm" onClick={() => setBindings((old) => ({ ...old, [room.id]: audience }))}>
 									{ct("已核对当前成员")}
 								</button>
@@ -669,7 +632,7 @@ function RoomView() {
 						)}
 						{!changed && !room.archived && (
 							<DraftRecovery
-								address={{ scope: "room", session: room.id, binding: JSON.stringify([room.project_id, room.employee_ids]) }}
+								address={{ scope: "room", session: room.id, binding: audience }}
 								text={draft}
 								images={draftImages}
 								blocked={attachment.sending || !!(attachment.picture && !attachment.picture.data)}
@@ -708,9 +671,6 @@ function RoomView() {
 								</div>
 							)}
 							<ComposerTools
-								room={room}
-								group={group}
-        lead={lead&&!chatOnce}
         busy={pendingTurns.length > 0}
 								stop={() =>
 									void companyApi
@@ -730,7 +690,6 @@ function RoomView() {
 									el?.focus();
 									el?.setSelectionRange(start + s.length, start + s.length);
 								}}
-								settings={() => setSettingsOpen((v) => !v)}
 								disabled={attachment.sending || room.archived}
 							/>
 							<Input
@@ -775,7 +734,7 @@ function RoomView() {
 									}}
 									rows={1}
 									value={draft}
-									placeholder={lead&&!chatOnce?ct('输入新需求，先由项目负责人规划；@ 可直接发给同事'):group ? ct("发消息，输入 @ 提及同事") : hr ? ct("描述你想招的同事…") : ct("发消息给") + room.title + "…"}
+									placeholder={group ? ct("说说需求，或 @ 一位同事直接交流") + "…" : hr ? ct("描述你想招的同事…") : ct("发消息给") + room.title + "…"}
 									onChange={(e) => onComposerInput(e.target.value)}
 									onKeyDown={(e) => {
 										if (e.nativeEvent.isComposing) return;
@@ -811,7 +770,7 @@ function RoomView() {
 									className="co-send h-[34px] w-[34px] shrink-0 bg-[var(--room-send)] text-white disabled:bg-muted disabled:text-dim"
 									disabled={changed || room.archived || attachment.sending || !attachment.ready || (!draft.trim() && !attachment.picture)}
 									onClick={() => void send()}
-									title={ct(route==='chat'?'发送':route==='review'?'查看任务':'项目负责人')}
+									title={ct('发送')}
 								>
 									<MIcon name="send" size={19} />
 								</button>
@@ -821,7 +780,7 @@ function RoomView() {
 					</div>
 				</section>
 				{drawer && (
-					<Workbench
+					<Workbench leader={leader}
 						board={board}
 						room={room}
 						members={members}
@@ -894,7 +853,7 @@ function RoomFiles({ room }: { room: Room }) {
 	);
 }
 
-/** 拉人进群：勾选不在群里的员工 → update_room 追加（后端维持值班人合法）。 */
+/** 拉人进群：勾选不在群里的员工 → update_room 追加（负责人单独绑定）。 */
 function InviteSheet({
 	room,
 	employees,
@@ -906,7 +865,7 @@ function InviteSheet({
 	onClose: () => void;
 	onDone: () => void | Promise<void>;
 }) {
-	const candidates = employees.filter((e) => !isLeader(e) && !room.employee_ids.includes(e.id));
+	const candidates = employees.filter((e) => !e.builtin && !isLeader(e) && !room.employee_ids.includes(e.id));
 	const [picked, setPicked] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 

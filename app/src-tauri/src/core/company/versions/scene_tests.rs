@@ -44,9 +44,11 @@ async fn setup() -> (tempfile::TempDir, std::sync::Arc<CompanyService>, String, 
         None,
         true,
     );
+    svc.ensure_core_staff().unwrap();
     let room = svc
         .create_project_room(
             CreateRoomInput {
+                leader_id:None,address:None,
                 kind: RoomKind::Group,
                 title: "team".into(),
                 employee_ids: vec!["chen".into(), "xu".into()],

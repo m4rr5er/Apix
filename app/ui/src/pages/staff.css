@@ -108,6 +108,10 @@
 
 .staff dialog { margin:auto;inset:0;border:none;outline:none;padding:0;color:var(--fg);background:var(--paper);border-radius:16px;width:min(460px,94vw);max-width:none;max-height:none;box-shadow:0 16px 80px var(--line-strong); }
 .staff dialog.wide { width:min(800px,94vw) }
+.staff .team-fields{border:0;min-width:0;padding:0;margin:0}
+.staff .team-sample{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 16px}
+.staff .team-sample button{flex-shrink:0}
+.staff .team-summary{margin-top:12px;padding:12px;background:var(--muted);border-radius:8px}
 .staff .group-setup{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:24px;align-items:start}
 .staff .group-setup>div+div{border-left:1px solid var(--line);padding-left:20px;max-height:60vh;overflow:auto}
 .staff .group-setup .area[aria-pressed=true]{color:var(--accent);background:var(--sel)}

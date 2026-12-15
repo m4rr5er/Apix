@@ -247,7 +247,7 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 					"质量与记忆",
 					<>
 						{field("boundary_constraint", "仅处理明确交代的内容，对新建会话生效。")}
-						<Row title={t("员工与群聊")} desc={t("在群聊设置中调整回复方式、接力和并发上限。")} />
+						<Row title={t("员工与群聊")} desc={t("在群聊设置中调整负责人、称呼、接力和并发上限。")} />
 						<Row title={t("独立复核")} desc={t("在任务工作台中选择复核人。")} />
 					</>,
 				)}

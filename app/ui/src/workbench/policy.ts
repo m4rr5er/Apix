@@ -39,7 +39,8 @@ export type Plan = {
 	id: string;
 	goal: string;
 	criteria: string;
-	kind: "main" | "quick";
+	delivery_owner?: string;
+ kind: "main" | "quick";
 	nodes: PlanNode[];
 };
 export type BoardPlan = {
@@ -177,7 +178,8 @@ export function validExecution(plan: Plan) {
 }
 export function readyToStart(plan: Plan, ids: string[]) {
 	return (
-		validReview(plan) &&
+		(!plan.delivery_owner || plan.nodes.some((n,i)=>n.owner===plan.delivery_owner && (!plan.independent_review || i!==plan.nodes.length-1))) &&
+        validReview(plan) &&
 		validExecution(plan) &&
 		validChecks(plan) &&
 		!!plan.goal.trim() &&

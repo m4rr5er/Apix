@@ -197,6 +197,11 @@ pub async fn company_plans(state: State<'_, Arc<AppState>>, room_id: String) -> 
     state.company.work_plans(&room_id)
 }
 #[tauri::command]
+pub async fn company_proposal_discard(state:State<'_,Arc<AppState>>,room_id:String,scope:String)->Result<(),String>{
+    let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    state.company.discard_proposal(&room_id,&scope)
+}
+#[tauri::command]
 pub async fn company_plan_start(state: State<'_, Arc<AppState>>, room_id: String, plan: Plan, lead_scope:Option<String>) -> Result<(), String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     if state.pihost.is_none() {
@@ -212,11 +217,13 @@ pub async fn company_plan_revise(
     rev: i64,
     plan: Plan,
     interrupt: Option<bool>,
+    lead_scope:Option<String>,
 ) -> Result<(), String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     if state.pihost.is_none() {
         return Err("pi unavailable".into());
     }
+    if let Some(token)=lead_scope {return state.company.revise_from_chat(&room_id,&token,rev,plan,interrupt==Some(true)).await;}
     if interrupt == Some(true) {
         return state.company.interrupt_and_revise(&room_id, rev, plan).await;
     }

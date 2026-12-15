@@ -8,7 +8,9 @@ use crate::core::company::{
 use std::path::Path;
 
 fn create(s: &CompanyService, dir: &Path) -> Room {
+    s.ensure_core_staff().unwrap();
     s.create_room(CreateRoomInput {
+        leader_id:None,address:None,
         kind: RoomKind::Group,
         title: "QA".into(),
         employee_ids: vec!["chen".into(), "xu".into()],

@@ -322,7 +322,7 @@ function Directory({
 						<B c="primary" i="forum" onClick={() => dm(p)}>
 							{ct("私聊")}
 						</B>
-						{isLeader(p) ? <B c="surface" i="tune" onClick={()=>show("chain",p)}>{ct("模型链")}</B> : <B c="surface" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
+						{isLeader(p)||p.builtin ? <B c="surface" i="tune" onClick={()=>show("chain",p)}>{ct("模型链")}</B> : <B c="surface" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
 					</div>
 					<div className="tabs">
 						{tabs.map((t, i) => (
@@ -535,7 +535,7 @@ function StaffPanels({
 					<B c="area" i="forum" onClick={() => dm(p)}>
 						{ct("私聊")}
 					</B>
-					{!isLeader(p) && <B c="area" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
+					{!p.builtin && !isLeader(p) && <B c="area" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
 					<B c="area" i="model" onClick={() => show("chain", p)}>
 						{ct("模型链")}
 					</B>
