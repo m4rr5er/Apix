@@ -14,6 +14,7 @@ export const exitApi = {
 };
 import type { BoardPlan, Plan, PlanAction } from "./policy";
 
+export type LeadBrief = { understanding: string; questions: string[]; scope: string; plan: Plan | null };
 export type ProjectBaseline = { root: string; head: string; dirty: boolean };
 export type ActionRecord = {
 	reference: string;
@@ -68,37 +69,31 @@ export type SceneWrite =
 	| { action: "recover"; id: string; undo: boolean };
 export type AssigneeSuggestion = { employee: string; matched: number; queued: number; running: boolean };
 export const workApi = {
-	suggestAssignees: (roomId: string, query: string, exclude: string[]) =>
-		invoke<AssigneeSuggestion[]>("company_suggest_assignees", { roomId, query, exclude }),
+	suggestAssignees: (roomId: string, query: string, exclude: string[]) => invoke<AssigneeSuggestion[]>("company_suggest_assignees", { roomId, query, exclude }),
 	qualityRework: (roomId: string, item: BoardPlan, node: number, turnId: string, title: string) =>
 		invoke<void>("company_quality_rework", { roomId, id: item.plan.id, rev: item.rev, node, turnId, title }),
 	scenes: (roomId: string) => invoke<SceneBoard>("company_scene", { roomId, request: { action: "list" } }),
-	scenePreview: (roomId: string, id: string, merge: boolean) =>
-		invoke<ScenePreview>("company_scene", { roomId, request: { action: "preview", id, merge } }),
+	scenePreview: (roomId: string, id: string, merge: boolean) => invoke<ScenePreview>("company_scene", { roomId, request: { action: "preview", id, merge } }),
 	sceneWrite: (roomId: string, request: SceneWrite) => invoke<unknown>("company_scene", { roomId, request }),
-	knowledge: (roomId: string, projectId: string, edit?: KnowledgeEdit) =>
-		invoke<KnowledgeBoard>("company_knowledge", { roomId, projectId, edit: edit ?? null }),
+	knowledge: (roomId: string, projectId: string, edit?: KnowledgeEdit) => invoke<KnowledgeBoard>("company_knowledge", { roomId, projectId, edit: edit ?? null }),
 	directoryStatus: (roomId: string) => invoke<DirectoryStatus>("company_directory_status", { roomId }),
 	reviewDirectory: (roomId: string, turnId: string, evidence: string, actions: ActionReview[]) =>
 		invoke<void>("company_directory_review", { roomId, turnId, evidence, actions }),
 	rebuild: (roomId: string, turnId: string, preview: RecoveryPreview, nextStep: string) =>
 		invoke<void>("company_text_rebuild", { roomId, turnId, rev: preview.rev, manifest: preview.manifest, nextStep }),
 	versions: (roomId: string) => invoke<FileVersion[]>("company_file_version", { roomId, request: { action: "list" } }),
-	inspectFile: (roomId: string, file: string) =>
-		invoke<{ digest: string }>("company_file_version", { roomId, request: { action: "inspect", file } }),
-	saveFile: (roomId: string, file: string, digest: string) =>
-		invoke<{ id: string }>("company_file_version", { roomId, request: { action: "save", file, digest } }),
-	previewFile: (roomId: string, id: string) =>
-		invoke<RestorePreview>("company_file_version", { roomId, request: { action: "preview", id } }),
+	inspectFile: (roomId: string, file: string) => invoke<{ digest: string }>("company_file_version", { roomId, request: { action: "inspect", file } }),
+	saveFile: (roomId: string, file: string, digest: string) => invoke<{ id: string }>("company_file_version", { roomId, request: { action: "save", file, digest } }),
+	previewFile: (roomId: string, id: string) => invoke<RestorePreview>("company_file_version", { roomId, request: { action: "preview", id } }),
 	restoreFile: (roomId: string, id: string, digest: string, parts: number[] | null) =>
 		invoke<{ id: string; before: string }>("company_file_version", { roomId, request: { action: "restore", id, digest, parts } }),
+	lead: (roomId: string, goal: string, model: string) => invoke<LeadBrief>("company_lead_preview", { roomId, goal, model }),
 	preview: (roomId: string, plan: Plan, planner: string) => invoke<Plan>("company_plan_preview", { roomId, plan, planner }),
 	evidence: (roomId: string, turnId: string) => invoke<Evidence>("company_attempt_evidence", { roomId, turnId }),
 	baseline: (projectId: string) => invoke<ProjectBaseline>("company_project_baseline", { projectId }),
 	list: (roomId: string) => invoke<BoardPlan[]>("company_plans", { roomId }),
-	revise: (roomId: string, rev: number, plan: Plan, interrupt = false) =>
-		invoke<void>("company_plan_revise", { roomId, rev, plan, interrupt }),
-	start: (roomId: string, plan: Plan) => invoke<void>("company_plan_start", { roomId, plan }),
+	revise: (roomId: string, rev: number, plan: Plan, interrupt = false) => invoke<void>("company_plan_revise", { roomId, rev, plan, interrupt }),
+	start: (roomId: string, plan: Plan, leadScope?: string) => invoke<void>("company_plan_start", { roomId, plan, leadScope: leadScope ?? null }),
 	reassign: (roomId: string, item: BoardPlan, turnId: string, owner: string) =>
 		invoke<void>("company_plan_reassign", { roomId, id: item.plan.id, rev: item.rev, turnId, owner }),
 	control: (roomId: string, item: BoardPlan, action: PlanAction, evidence?: string) =>

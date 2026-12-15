@@ -51,18 +51,11 @@ function EmployeeUsage({ session, live }: { session: string; live: boolean }) {
 	const input = t && t.cacheWrite !== undefined ? t.input + t.cacheRead + t.cacheWrite : 0;
 	return (
 		<span
-			title={[
-				ct("会话累计"),
-				t?.total.toLocaleString() ?? "—",
-				ct("缓存读取份额"),
-				input && t ? Math.round((t.cacheRead / input) * 100) + "%" : "—",
-			].join(" ")}
+			title={[ct("会话累计"), t?.total.toLocaleString() ?? "—", ct("缓存读取份额"), input && t ? Math.round((t.cacheRead / input) * 100) + "%" : "—"].join(" ")}
 			className="flex shrink-0 items-center gap-2 text-caption text-secondary"
 		>
 			<span className="h-1 w-[70px] overflow-hidden rounded-full bg-muted">
-				{pct !== null && (
-					<span className={"block h-full " + (pct >= 80 ? "bg-gold" : "bg-mark")} style={{ width: Math.min(100, pct) + "%" }} />
-				)}
+				{pct !== null && <span className={"block h-full " + (pct >= 80 ? "bg-gold" : "bg-mark")} style={{ width: Math.min(100, pct) + "%" }} />}
 			</span>
 			{pct === null ? "—" : pct + "%"}
 		</span>
@@ -166,9 +159,7 @@ function Timeline({ turns, messages, members, plans }: { turns: Turn[]; messages
 							<span className="flex items-center gap-2">
 								<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
 								<b>{e?.name ?? ct("成员已离开")}</b>
-								<small className="ml-auto text-dim">
-									{new Date(t.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-								</small>
+								<small className="ml-auto text-dim">{new Date(t.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
 							</span>
 							<span className="my-1 block truncate text-secondary">{title || ct("查看回合详情")}</span>
 							<small className={t.status === "failed" ? "text-danger" : t.status === "running" ? "text-mark" : "text-dim"}>
@@ -198,6 +189,7 @@ function Timeline({ turns, messages, members, plans }: { turns: Turn[]; messages
 
 /** Share one plan snapshot between the chat shortcuts and the collapsible workbench. */
 export function useRoomPlans(roomId: string | null, turns: Turn[]) {
+	const [ready, loaded] = useState(false);
 	const [plans, set] = useState<BoardPlan[]>([]),
 		[error, fail] = useState(""),
 		[revision, refresh] = useState(0);
@@ -209,6 +201,7 @@ export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 			.list(roomId)
 			.then((list) => {
 				if (live) {
+					loaded(true);
 					set(list);
 					fail("");
 				}
@@ -220,7 +213,7 @@ export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 			live = false;
 		};
 	}, [roomId, turns, revision]);
-	return { primary, plans, error, revision, refresh };
+	return { primary, plans, error, revision, refresh, ready };
 }
 /** One resizable right column shared by groups, DMs and HR. */
 export function Workbench({
@@ -249,25 +242,25 @@ export function Workbench({
 	profile: (id: string) => void;
 }) {
 	const [width, resize] = useState(() =>
-			clamp(
-				Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382),
-			),
+			clamp(Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382)),
 		),
 		[expanded, toggle] = useState(room.employee_ids.length === 1),
 		[memory, choose] = useState(""),
 		[project, scope] = useState<boolean | "shared">(false);
-	useEffect(()=>{
-      const update=()=>resize(clamp(Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382)));
-      window.addEventListener('apix-work-width',update);
-      return ()=>window.removeEventListener('apix-work-width',update);
-    },[room]);
-    useEffect(() => {
+	useEffect(() => {
+		const update = () =>
+			resize(clamp(Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382)));
+		window.addEventListener("apix-work-width", update);
+		return () => window.removeEventListener("apix-work-width", update);
+	}, [room]);
+	useEffect(() => {
 		if (panel === "project") scope(true);
 		else if (panel === "memory") scope(false);
 	}, [panel]);
 	const { primary, plans, error, revision, refresh } = board;
 	const person = members.find((e) => e.id === memory) ?? members[0];
 	const active = new Set(turns.filter((t) => t.status === "running").map((t) => t.employee_id));
+	const waiting = new Set(turns.filter((t) => t.status === "queued" && !active.has(t.employee_id)).map((t) => t.employee_id));
 	const bar = useRef<HTMLElement>(null);
 	return (
 		<aside
@@ -286,8 +279,7 @@ export function Workbench({
 				className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize touch-none hover:bg-muted"
 				onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
 				onPointerMove={(e) => {
-					if (e.currentTarget.hasPointerCapture(e.pointerId) && bar.current)
-						resize(clamp(bar.current.getBoundingClientRect().right - e.clientX));
+					if (e.currentTarget.hasPointerCapture(e.pointerId) && bar.current) resize(clamp(bar.current.getBoundingClientRect().right - e.clientX));
 				}}
 				onLostPointerCapture={() => localStorage.setItem("apix.work.width", String(width))}
 				onKeyDown={(e) => {
@@ -317,13 +309,7 @@ export function Workbench({
 					</span>
 					<span className="mt-2 flex items-center gap-1">
 						{primary.turns.map((t, i) => (
-							<i
-								key={i}
-								className={
-									"h-1 flex-1 rounded-full " +
-									(t?.status === "done" ? "bg-mark" : t?.status === "running" ? "bg-mark opacity-50" : "bg-edge")
-								}
-							/>
+							<i key={i} className={"h-1 flex-1 rounded-full " + (t?.status === "done" ? "bg-mark" : t?.status === "running" ? "bg-mark opacity-50" : "bg-edge")} />
 						))}
 						<small className="ml-2 text-secondary">
 							{ct("已回复")} {progress(primary).delivered}/{primary.turns.length}
@@ -331,11 +317,7 @@ export function Workbench({
 					</span>
 				</button>
 			)}
-			<button
-				className="mx-5 mt-2 flex shrink-0 items-center gap-2 py-1 text-caption text-secondary"
-				onClick={() => toggle(!expanded)}
-				aria-expanded={expanded}
-			>
+			<button className="mx-5 mt-2 flex shrink-0 items-center gap-2 py-1 text-caption text-secondary" onClick={() => toggle(!expanded)} aria-expanded={expanded}>
 				{members.length === 1 ? (
 					<span>{ct("成员状态")} · 1</span>
 				) : (
@@ -346,6 +328,12 @@ export function Workbench({
 							))}
 						</span>
 						{active.size} {ct("人工作中")}
+						{waiting.size > 0 && (
+							<span>
+								{" "}
+								· {waiting.size} {ct("排队中")}
+							</span>
+						)}
 					</>
 				)}
 				<MIcon name={expanded ? "expand_less" : "expand_more"} />
@@ -367,7 +355,7 @@ export function Workbench({
 								<Avatar avatar={e.avatar} name={e.name} size="s36" />
 								<div className="min-w-0 flex-1">
 									<b>{e.name}</b>
-									<small className="block truncate text-dim">{active.has(e.id) ? ct("工作中") : e.role}</small>
+									<small className="block truncate text-dim">{active.has(e.id) ? ct("工作中") : waiting.has(e.id) ? ct("排队中") : e.role}</small>
 								</div>
 								{sid ? <EmployeeUsage key={sid} session={sid} live={active.has(e.id)} /> : <span>—</span>}
 							</button>
@@ -381,8 +369,7 @@ export function Workbench({
 						key={id}
 						onClick={() => select(id)}
 						className={
-							"border-0 border-b-2 border-solid py-2 " +
-							(id === panel ? "border-ink font-semibold text-ink" : "border-transparent text-dim hover:text-ink")
+							"border-0 border-b-2 border-solid py-2 " + (id === panel ? "border-ink font-semibold text-ink" : "border-transparent text-dim hover:text-ink")
 						}
 					>
 						{ct(label)}
@@ -453,22 +440,14 @@ export function Workbench({
 					<>
 						<div className="mb-3 flex flex-wrap gap-1">
 							{members.map((e) => (
-								<button
-									key={e.id}
-									className={"co-btn is-sm " + (e.id === person.id ? "is-primary" : "is-ghost")}
-									onClick={() => choose(e.id)}
-								>
+								<button key={e.id} className={"co-btn is-sm " + (e.id === person.id ? "is-primary" : "is-ghost")} onClick={() => choose(e.id)}>
 									{e.name}
 								</button>
 							))}
 						</div>
 						<div className="mb-3 flex gap-1">
 							{[false, true].map((flag) => (
-								<button
-									key={String(flag)}
-									onClick={() => scope(flag)}
-									className={"co-btn is-sm " + (project === flag ? "is-on" : "is-ghost")}
-								>
+								<button key={String(flag)} onClick={() => scope(flag)} className={"co-btn is-sm " + (project === flag ? "is-on" : "is-ghost")}>
 									{ct(flag ? "项目记忆" : "全局记忆")}
 								</button>
 							))}

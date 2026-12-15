@@ -9,6 +9,8 @@ import { RoomHeader, ChatFilter, ComposerTools, QuickActions } from "../workbenc
 import { filterChat } from "../roomAppearance";
 import { useRoomImage } from "../workbench/Pictures";
 import { Workbench, useRoomPlans } from "../workbench/Workbench";
+import { ProjectLead } from '../workbench/ProjectLead';
+import {canCoordinate,coordinationKey,leadRoute} from '../workbench/leaderPolicy';
 import { PlanEditor, type NewPlan } from "../workbench/Tasks";
 import { mergeMessages, ownsApproval, type Panel } from "../workbench/policy";
 import { CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -32,7 +34,7 @@ import {
 	securityAsksAtom,
 	toastAtom,
 } from "../atoms";
-import { companyApi, Employee, Message, Room, Turn } from "../company";
+import { companyApi, Employee, Message, Room, Turn, parseMentionsForDisplay } from "../company";
 
 type Roster = Record<string, Employee>;
 
@@ -46,6 +48,10 @@ function RoomView() {
 	const setPage = useSetPage();
 	const setToast = useSetAtom(toastAtom);
 	const [newPlan, openPlan] = useState<NewPlan | null>(null);
+ const [chatOnce,regular]=useState(false);
+ const [leadGoal,brief]=useState<string|null>(null);
+ const [leadMode,setLead]=useState(()=>{try{return !!roomId&&localStorage.getItem(coordinationKey(roomId))==='1'}catch{return false}});
+ function toggleLead(){if(!roomId)return;try{localStorage.setItem(coordinationKey(roomId),leadMode?'0':'1');regular(false);setLead(!leadMode)}catch{setToast(ct('无法保存群聊设置'))}}
 
 	const [room, setRoom] = useState<Room | null>(null);
 	const [employees, setEmployees] = useState<Employee[]>([]);
@@ -231,10 +237,20 @@ function RoomView() {
 			return updated;
 		});
 	}, [roomId, occupied, audience, setBindings]);
+ const eligible=!!room&&canCoordinate(room,members);
+ const lead=leadMode&&room?.kind==='group'&&room.employee_ids.length>=2&&!room.employee_ids.includes('builtin-hr')&&!room.archived;
+ const route=leadRoute(lead&&!chatOnce,!!attachment.picture,parseMentionsForDisplay(draft,members).length>0,board.plans,!eligible||!!board.error||!board.ready);
+ function requestBrief(){
+   if(!eligible||!board.ready||board.error){setToast(ct('项目负责人暂不可用，请核对群成员和任务状态。'));return}
+   if(leadRoute(true,false,false,board.plans,false)==='review'){setDrawer('tasks');setToast(ct('已有主线任务，请先核对任务面板'));return}
+   brief(draft);
+ }
 	const send = async () => {
-		if (changed) return;
+		if (changed || room?.archived || attachment.sending || !room || (!draft.trim()&&!attachment.picture)) return;
+  if(route!=='chat'){setPicker({open:false,index:0,query:''});requestBrief();return}
 		setPicker({ open: false, index: 0, query: "" });
 		if (await attachment.send(draft)) {
+   regular(false);
 			filter("");
 			search("");
 			showSearch(false);
@@ -293,6 +309,7 @@ function RoomView() {
 
 	return (
 		<div className="co-room workbench-scope">
+   {leadGoal!==null&&<ProjectLead room={room} members={members} initial={leadGoal} close={()=>brief(null)} review={value=>{brief(null);openPlan(value)}}/>}
 			{newPlan && (
 				<PlanEditor
 					room={room}
@@ -301,7 +318,8 @@ function RoomView() {
 					close={() => openPlan(null)}
 					started={() => {
 						setDrawer("tasks");
-						if (!newPlan.previous && newPlan.goal === draft) setDraft("");
+      if (!newPlan.previous) setDraft(current=>newPlan.goal===current?'':current);
+      board.refresh(n=>n+1);
 						void load();
 					}}
 				/>
@@ -388,6 +406,10 @@ function RoomView() {
 					{settingsOpen && (
 						<div className="co-room-settings">
 							<div className="co-pop-head">{ct("房间设置")}</div>
+       {group&&(eligible||lead)&&<div className="rounded-lg bg-muted p-2 text-caption">
+        <button className="co-btn is-ghost w-full" aria-pressed={lead} onClick={toggleLead}><MIcon name={lead?'check_circle':'radio_button_unchecked'}/>{ct('负责人主导')}</button>
+        <p className="mt-1 text-secondary">{ct('仅此群。未点名的文字先规划，确认前不派工。图片和 @ 仍按指定对象发送。')}</p>
+       </div>}
        {group&&<button className="co-btn is-ghost" onClick={()=>{setSettingsOpen(false);rename(room.id)}}><MIcon name="edit"/>{ct('修改群聊名称')}</button>}
 							{room.kind === "group" && (
 								<button
@@ -610,7 +632,8 @@ function RoomView() {
 					<div className="co-composer-wrap mx-auto w-full max-w-[900px] px-[clamp(16px,2.2vw,32px)] pb-[10px] pt-3">
 						{canPlan && !attachment.picture && (
 							<QuickActions
-								primary={board.primary}
+        lead={eligible?requestBrief:undefined}
+        primary={board.primary}
 								group={group}
 								draft={draft}
 								openPlan={openPlan}
@@ -621,6 +644,10 @@ function RoomView() {
 								}}
 							/>
 						)}
+      {lead&&!attachment.picture&&<div className="mb-2 flex flex-wrap items-center gap-2 text-caption text-secondary">
+       <MIcon name="account_tree"/><b>{ct('项目负责人')}</b><span>{ct(chatOnce?'下一条按普通消息发送':'仅本群 · 先确认计划')}</span>
+       <button className="co-btn is-sm ml-auto" aria-pressed={chatOnce} onClick={()=>regular(!chatOnce)}>{ct(chatOnce?'先规划':'普通消息')}</button>
+      </div>}
 						{changed && (
 							<div role="alert" className="mb-2 text-caption text-secondary">
 								{ct("收件范围已变化，请核对后再发送。")}
@@ -673,7 +700,8 @@ function RoomView() {
 							<ComposerTools
 								room={room}
 								group={group}
-								busy={pendingTurns.length > 0}
+        lead={lead&&!chatOnce}
+        busy={pendingTurns.length > 0}
 								stop={() =>
 									void companyApi
 										.stop(room.id)
@@ -736,7 +764,7 @@ function RoomView() {
 									}}
 									rows={1}
 									value={draft}
-									placeholder={group ? ct("发消息，输入 @ 提及同事") : hr ? ct("描述你想招的同事…") : ct("发消息给") + room.title + "…"}
+									placeholder={lead&&!chatOnce?ct('输入新需求，先由项目负责人规划；@ 可直接发给同事'):group ? ct("发消息，输入 @ 提及同事") : hr ? ct("描述你想招的同事…") : ct("发消息给") + room.title + "…"}
 									onChange={(e) => onComposerInput(e.target.value)}
 									onKeyDown={(e) => {
 										if (e.nativeEvent.isComposing) return;
@@ -772,7 +800,7 @@ function RoomView() {
 									className="co-send h-[34px] w-[34px] shrink-0 bg-[var(--room-send)] text-white disabled:bg-muted disabled:text-dim"
 									disabled={changed || room.archived || attachment.sending || !attachment.ready || (!draft.trim() && !attachment.picture)}
 									onClick={() => void send()}
-									title={ct("发送")}
+									title={ct(route==='chat'?'发送':route==='review'?'查看任务':'项目负责人')}
 								>
 									<MIcon name="send" size={19} />
 								</button>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { teamSnapshot } from "./leaderPolicy";
 import { useSetAtom } from "jotai";
 import { toastAtom } from "../atoms";
 import type { Employee, Room } from "../company";
@@ -13,20 +14,9 @@ import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
 import { Suggestions, AttemptEvidence } from "./Assistance";
-import {
-	type BoardPlan,
-	type Plan,
-	type PlanNode,
-	type PlanAction,
-	progress,
-	readyToStart,
-	removeNode,
-	removeStepChecks,
-	turnName,
-	validReview,
-} from "./policy";
+import { type BoardPlan, type Plan, type PlanNode, type PlanAction, progress, readyToStart, removeNode, removeStepChecks, turnName, validReview } from "./policy";
 
-export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan };
+export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan; lead?: { plan: Plan; scope: string; understanding: string; snapshot: string } };
 
 /** Only an explicitly approved plan sends work. The initial text is a draft, not an instruction to broadcast. */
 export function PlanEditor({
@@ -42,10 +32,12 @@ export function PlanEditor({
 	close: () => void;
 	started: () => void;
 }) {
-	const people = members.filter((e) => e.id !== "builtin-hr");
+	const stale = !!initial.lead && initial.lead.snapshot !== teamSnapshot(room, members);
+	const people = members.filter((e) => e.id !== "builtin-hr" && (!initial.lead || (!e.builtin && e.status !== "paused")));
 	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people.find((e) => e.id === room.duty_employee_id) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
+			initial.lead?.plan ??
 			initial.previous?.plan ?? {
 				kind: initial.kind,
 				goal: initial.goal,
@@ -55,8 +47,7 @@ export function PlanEditor({
 			},
 	);
 	const interrupt = initial.previous?.turns.some((t) => t?.status === "running") ?? false;
-	const change = (i: number, patch: Partial<PlanNode>) =>
-		set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)) }));
+	const change = (i: number, patch: Partial<PlanNode>) => set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)) }));
 	return (
 		<div className="staff workbench-scope">
 			<Sheet
@@ -64,6 +55,7 @@ export function PlanEditor({
 				close={close}
 				wide
 				off={
+					stale ||
 					!readyToStart(
 						plan,
 						people.map((p) => p.id),
@@ -72,27 +64,43 @@ export function PlanEditor({
 				yes={ct(interrupt ? "修订并暂停" : initial.previous ? "确认修订" : "确认并派工")}
 				save={async () => {
 					if (initial.previous) await workApi.revise(room.id, initial.previous.rev, plan, interrupt);
-					else await workApi.start(room.id, plan);
+					else {
+						try {
+							await workApi.start(room.id, plan, initial.lead?.scope);
+						} catch (e) {
+							throw ct(String(e));
+						}
+					}
 					started();
 				}}
 			>
 				<div className="flex flex-col gap-3 text-control">
+					{initial.lead && (
+						<div className="rounded-lg bg-muted p-3">
+							<b>
+								{ct("项目负责人")} · {ct("需求理解")}
+							</b>
+							<div className="mt-1 whitespace-pre-wrap break-words">{initial.lead.understanding}</div>
+							{stale && (
+								<div role="alert" className="text-danger">
+									{ct("群聊或成员状态已变化，请重新规划")}
+								</div>
+							)}
+						</div>
+					)}
 					{initial.previous && (
 						<p className="text-caption text-secondary">
 							{ct("修改目标或验收要求会重开全部节点。仅调整步骤时保留无关结果；已暂停的计划仍需恢复。请先核实已执行的操作。")}
-							{interrupt && (
-								<span className="mt-2 block text-danger">
-									{ct("将暂停派工并请求停止受影响的步骤。已发出的操作可能仍会完成，恢复前请核对。")}
-								</span>
-							)}
+							{interrupt && <span className="mt-2 block text-danger">{ct("将暂停派工并请求停止受影响的步骤。已发出的操作可能仍会完成，恢复前请核对。")}</span>}
 						</p>
 					)}
 					<label>
 						{ct("工作目标")}
-						<Input
+						<textarea
+							rows={initial.lead ? 4 : 2}
 							className="field"
 							value={plan.goal}
-							maxLength={1000}
+							maxLength={initial.lead ? 4096 : 1000}
 							onChange={(e) => {
 								const goal = e.target.value;
 								set((p) => ({ ...p, goal, nodes: p.nodes.map((n, i) => (i === 0 && n.title === p.goal ? { ...n, title: goal } : n)) }));
@@ -101,10 +109,11 @@ export function PlanEditor({
 					</label>
 					<label>
 						{ct("验收要求")}
-						<Input
+						<textarea
+							rows={2}
 							className="field"
 							value={plan.criteria}
-							maxLength={500}
+							maxLength={initial.lead ? 2048 : 500}
 							placeholder={ct("写明交付物、检查项与禁止事项")}
 							onChange={(e) => set({ ...plan, criteria: e.target.value })}
 						/>
@@ -115,25 +124,18 @@ export function PlanEditor({
 							roomId={room.id}
 							locked={!!initial.previous}
 							selected={plan.workspace_version}
-							choose={(workspace_version) =>
-								set((p) => ({ ...p, workspace_version, quality_checks: workspace_version ? p.quality_checks : [] }))
-							}
+							choose={(workspace_version) => set((p) => ({ ...p, workspace_version, quality_checks: workspace_version ? p.quality_checks : [] }))}
 						/>
 					)}
 					{plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
-					<ReferencePicker
-						key={room.id}
-						room={room}
-						selected={plan.knowledge ?? []}
-						change={(knowledge) => set((p) => ({ ...p, knowledge }))}
-					/>
+					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge }))} />
 					<ExecutionEditor
 						plan={plan}
 						previous={initial.previous?.plan.execution}
 						revising={!!initial.previous}
 						change={(execution) => set((p) => ({ ...p, execution }))}
 					/>
-					<Suggestions roomId={room.id} plan={plan} people={people} apply={set} />
+					{!initial.lead && <Suggestions roomId={room.id} plan={plan} people={people} apply={set} />}
 					{plan.nodes.map((n, i) => (
 						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
 							<div className="flex items-center gap-2">
@@ -149,9 +151,7 @@ export function PlanEditor({
 								{plan.nodes.length > 1 && (
 									<button
 										title={ct("移除节点")}
-										onClick={() =>
-											set((p) => ({ ...p, nodes: removeNode(p.nodes, i), quality_checks: removeStepChecks(p.quality_checks ?? [], i) }))
-										}
+										onClick={() => set((p) => ({ ...p, nodes: removeNode(p.nodes, i), quality_checks: removeStepChecks(p.quality_checks ?? [], i) }))}
 									>
 										<MIcon name="close" />
 									</button>
@@ -196,10 +196,7 @@ export function PlanEditor({
 						onClick={() =>
 							set({
 								...plan,
-								nodes: [
-									...plan.nodes,
-									{ title: "", owner: people[plan.nodes.length % people.length]?.id ?? "", after: [plan.nodes.length - 1] },
-								],
+								nodes: [...plan.nodes, { title: "", owner: people[plan.nodes.length % people.length]?.id ?? "", after: [plan.nodes.length - 1] }],
 							})
 						}
 					>
@@ -230,9 +227,7 @@ export function PlanEditor({
 					)}
 					{plan.independent_review && (
 						<p className={validReview(plan) ? "text-caption text-secondary" : "text-caption text-danger"}>
-							{ct(
-								"最后一步须由未参与前序工作的员工负责，并等待所有前序步骤。复核模型只读交付文本，不能执行工具或验证文件。复核未通过时请修订任务。",
-							)}
+							{ct("最后一步须由未参与前序工作的员工负责，并等待所有前序步骤。复核模型只读交付文本，不能执行工具或验证文件。复核未通过时请修订任务。")}
 						</p>
 					)}
 					{!initial.previous && (
@@ -328,9 +323,7 @@ export function Tasks({
 										)}
 										{p.plan.independent_review && (
 											<span className="block">
-												{ct(
-													p.review_passed === true ? "文本复核通过" : p.review_passed === false ? "复核未通过" : "最后一步独立复核交付文本",
-												)}
+												{ct(p.review_passed === true ? "文本复核通过" : p.review_passed === false ? "复核未通过" : "最后一步独立复核交付文本")}
 											</span>
 										)}
 									</p>
@@ -365,13 +358,15 @@ export function Tasks({
 														(t?.status === "running" ? "bg-[var(--room-mine)]" : t?.status === "failed" ? "text-danger" : "")
 													}
 												>
-													<MIcon
-														name={t?.status === "done" ? "check_circle" : t?.status === "running" ? "play_arrow" : "radio_button_unchecked"}
-													/>
-													<span className="min-w-0 flex-1 break-words">{n.title}</span>
-													<span className="shrink-0 text-caption text-secondary">
-														{p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}
+													<MIcon name={t?.status === "done" ? "check_circle" : t?.status === "running" ? "play_arrow" : "radio_button_unchecked"} />
+													<span className="min-w-0 flex-1 break-words">
+														<small className="block text-caption text-secondary">
+															{i + 1} · {e?.name ?? ct("成员已离开")}
+															{n.after.length > 0 ? " ← " + n.after.map((k) => k + 1).join(", ") : ""}
+														</small>
+														{n.title}
 													</span>
+													<span className="shrink-0 text-caption text-secondary">{p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}</span>
 													<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
 												</summary>
 												<div className="text-caption text-secondary">
@@ -381,18 +376,11 @@ export function Tasks({
 												<div className="mt-2 whitespace-pre-wrap break-words text-caption">{t?.error || t?.output || ct("暂无回复")}</div>
 												{t && <AttemptEvidence roomId={room.id} key={t.id} id={t.id} reload={reload} />}
 												{t && canStart && <ReworkButton key={t.id} roomId={room.id} item={p} index={i} turn={t} reload={reload} />}
-												{t &&
-													!p.knowledge_stale &&
-													canStart &&
-													["active", "paused"].includes(p.state) &&
-													["blocked", "failed", "aborted"].includes(t.status) && (
-														<button
-															className="co-btn is-sm"
-															onClick={() => reviewAttempt({ item: p, turnId: t.id, owner: n.owner, title: n.title })}
-														>
-															{ct("核对后重派")}
-														</button>
-													)}
+												{t && !p.knowledge_stale && canStart && ["active", "paused"].includes(p.state) && ["blocked", "failed", "aborted"].includes(t.status) && (
+													<button className="co-btn is-sm" onClick={() => reviewAttempt({ item: p, turnId: t.id, owner: n.owner, title: n.title })}>
+														{ct("核对后重派")}
+													</button>
+												)}
 											</details>
 										);
 									})}

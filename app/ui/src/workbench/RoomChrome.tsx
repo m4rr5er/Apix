@@ -10,8 +10,7 @@ import { Choice } from "../components/ui-shadcn/choice";
 import type { Panel, BoardPlan } from "./policy";
 import type { NewPlan } from "./Tasks";
 
-const icon =
-	"inline-flex h-[30px] w-8 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink aria-pressed:bg-muted";
+const icon = "inline-flex h-[30px] w-8 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink aria-pressed:bg-muted";
 const pop =
 	"absolute bottom-full left-0 z-30 mb-2 max-h-[36vh] max-w-full overflow-auto rounded-lg border border-solid border-edge bg-pop p-2 text-control text-ink shadow-lg";
 
@@ -214,6 +213,7 @@ export function ChatFilter({
 
 /** Shortcuts edit a draft or open a review surface, never dispatch directly. */
 export function QuickActions({
+	lead,
 	group,
 	draft,
 	openPlan,
@@ -222,6 +222,7 @@ export function QuickActions({
 	primary,
 }: {
 	group: boolean;
+	lead?: () => void;
 	draft: string;
 	openPlan: (p: NewPlan) => void;
 	insert: (s: string) => void;
@@ -233,6 +234,12 @@ export function QuickActions({
 	const current = primary && ["active", "paused"].includes(primary.state) && primary.plan.kind === "main";
 	return (
 		<div className="mb-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap">
+			{lead && (
+				<button className={chip + " inline-flex items-center gap-1"} onClick={lead}>
+					<MIcon name="account_tree" />
+					{ct("项目负责人")}
+				</button>
+			)}
 			<button className={chip} onClick={() => openPlan({ kind: "quick", goal: draft })}>
 				{ct("插一项短单")}
 			</button>
@@ -260,6 +267,7 @@ export function QuickActions({
 
 /** Common toolbar for group, direct and recruiting chats. */
 export function ComposerTools({
+	lead,
 	room,
 	group,
 	busy,
@@ -272,6 +280,7 @@ export function ComposerTools({
 }: {
 	room: Room;
 	group: boolean;
+	lead?: boolean;
 	busy: boolean;
 	disabled: boolean;
 	stop: () => void;
@@ -306,7 +315,7 @@ export function ComposerTools({
 			<span className="flex-1" />
 			{group && (
 				<button className="flex items-center gap-1 px-1" title={ct("回复方式")} onClick={settings}>
-					{ct(room.reply_mode === "all" ? "所有人回复" : room.reply_mode === "mentions" ? "仅被 @ 的人" : "值班人回复")}
+					{ct(lead ? "负责人主导" : room.reply_mode === "all" ? "所有人回复" : room.reply_mode === "mentions" ? "仅被 @ 的人" : "值班人回复")}
 					<MIcon name="expand_more" size={14} />
 				</button>
 			)}
@@ -318,32 +327,7 @@ export function ComposerTools({
 			{open && (
 				<div className={pop + (open === "emoji" ? " grid grid-cols-6" : " flex flex-col")}>
 					{(open === "emoji"
-						? [
-								"👍",
-								"👌",
-								"✅",
-								"🙌",
-								"👀",
-								"🤔",
-								"💡",
-								"🎉",
-								"😊",
-								"🥲",
-								"👏",
-								"❤️",
-								"🫡",
-								"🚀",
-								"📝",
-								"☕",
-								"🔥",
-								"🤝",
-								"💪",
-								"😄",
-								"🙏",
-								"🌱",
-								"🛠️",
-								"📎",
-							]
+						? ["👍", "👌", "✅", "🙌", "👀", "🤔", "💡", "🎉", "😊", "🥲", "👏", "❤️", "🫡", "🚀", "📝", "☕", "🔥", "🤝", "💪", "😄", "🙏", "🌱", "🛠️", "📎"]
 						: [ct("现在进度怎么样？"), ct("你现在上下文还剩多少？"), ct("请把工作接力给下一位同事。")]
 					).map((s) => (
 						<button

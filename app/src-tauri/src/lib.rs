@@ -349,6 +349,7 @@ pub fn run() {
             work_ipc::company_scene,
             work_ipc::company_project_baseline,
             work_ipc::company_picture,
+            work_ipc::company_lead_preview,
             work_ipc::company_plan_preview,
             work_ipc::company_directory_status,
             work_ipc::company_text_rebuild,

@@ -129,6 +129,12 @@ pub async fn company_picture(
     state.company.picture(&room_id, &message_id)
 }
 #[tauri::command]
+pub async fn company_lead_preview(state:State<'_,Arc<AppState>>, room_id:String,goal:String,model:String)->Result<crate::core::company::work::Brief,String>{
+    let _guard=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    let host=state.pihost.as_ref().ok_or("pi unavailable")?;
+    state.company.lead_preview(host,&room_id,goal,model).await
+}
+#[tauri::command]
 pub async fn company_plan_preview(
     state: State<'_, Arc<AppState>>,
     room_id: String,
@@ -191,11 +197,12 @@ pub async fn company_plans(state: State<'_, Arc<AppState>>, room_id: String) -> 
     state.company.work_plans(&room_id)
 }
 #[tauri::command]
-pub async fn company_plan_start(state: State<'_, Arc<AppState>>, room_id: String, plan: Plan) -> Result<(), String> {
+pub async fn company_plan_start(state: State<'_, Arc<AppState>>, room_id: String, plan: Plan, lead_scope:Option<String>) -> Result<(), String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     if state.pihost.is_none() {
         return Err("pi unavailable".into());
     }
+    if let Some(scope)=lead_scope{return state.company.start_reviewed(&room_id,plan,&scope);}
     state.company.start_plan(&room_id, plan)
 }
 #[tauri::command]

@@ -8,6 +8,8 @@ pub mod knowledge;
 mod knowledge_guard;
 mod ledger;
 mod planning;
+mod lead;
+pub use lead::Brief;
 mod quality;
 mod controls;
 pub use controls::{ExecutionPolicy, AssigneeSuggestion};
