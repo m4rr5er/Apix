@@ -152,6 +152,13 @@ CREATE TABLE IF NOT EXISTS work_reviews(turn_id TEXT PRIMARY KEY, candidate TEXT
 CREATE TABLE IF NOT EXISTS work_routes(turn_id TEXT PRIMARY KEY, previous_id TEXT NOT NULL UNIQUE, model TEXT NOT NULL, depth INTEGER NOT NULL, grant_chain TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS execution_charges(plan_id TEXT NOT NULL,turn_id TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(turn_id,kind));
 CREATE INDEX IF NOT EXISTS execution_charges_plan ON execution_charges(plan_id);
+CREATE TABLE IF NOT EXISTS device_queue_epochs(plan_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS device_queue_changed AFTER UPDATE OF state,rev ON work_plans
+ WHEN OLD.state IS NOT NEW.state OR OLD.rev IS NOT NEW.rev BEGIN
+ INSERT INTO device_queue_epochs VALUES(NEW.id,1) ON CONFLICT(plan_id) DO UPDATE SET epoch=epoch+1;
+END;
+CREATE TABLE IF NOT EXISTS device_transfers(source TEXT PRIMARY KEY, receiver TEXT NOT NULL UNIQUE, room TEXT NOT NULL, device TEXT NOT NULL, revision INTEGER NOT NULL, scope TEXT NOT NULL, recorded INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS device_transfer_room ON device_transfers(room,recorded);
 CREATE TABLE IF NOT EXISTS execution_device_leases(device TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS execution_reworks(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,turn_id TEXT NOT NULL UNIQUE,PRIMARY KEY(plan_id,rev));
 CREATE TABLE IF NOT EXISTS work_help(plan_id TEXT PRIMARY KEY, room TEXT NOT NULL, scope TEXT NOT NULL, phase TEXT NOT NULL, ordinal INTEGER, turn_id TEXT UNIQUE, call_ref TEXT, request_id TEXT UNIQUE, question TEXT, peer TEXT, model TEXT, reason TEXT, expires INTEGER);

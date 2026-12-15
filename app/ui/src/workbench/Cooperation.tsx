@@ -14,10 +14,15 @@ export function waitReason(item: BoardPlan, index: number) {
 }
 export function Cooperation({ item, members }: { item: BoardPlan; members: Employee[] }) {
 	const rows = item.exchanges;
-	if (!rows?.length && !item.help) return null;
+	if (!rows?.length && !item.help && !item.device_receipts?.length) return null;
 	const name = (id: string) => members.find((e) => e.id === id)?.name ?? ct("成员已离开");
 	return (
 		<div className="my-2 flex max-h-36 flex-col gap-1 overflow-y-auto rounded-lg bg-muted p-2 text-caption" aria-label={ct("协作记录")}>
+			{item.device_receipts?.map((x, i) => (
+				<div key={i} className="break-words">
+					<time className="text-dim">{new Date(x.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time> · {ct("设备已转交")} · {x.device} · {name(x.from)} → {name(x.to)} · v{x.revision}
+				</div>
+			))}
 			{item.help && (
 				<div className="break-words">
 					{item.help.node + 1} · {helpLabel(item.help)} · {item.help.question}

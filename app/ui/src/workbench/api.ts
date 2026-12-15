@@ -40,7 +40,9 @@ export type RestorePreview = {
 	digest: string;
 	changes: { start: number; end: number; from: number; to: number }[];
 };
+export type DeviceTarget = {turnId:string;employeeId:string;node:number;kind:'main'|'quick';title:string;goal:string;revision:number;scope:string};
 export type DirectoryHold = {
+ queue?:DeviceTarget[];
 	device?: string | null;
 	actions: ActionRecord[];
 	hire: string | null;
@@ -77,8 +79,8 @@ export const workApi = {
 	sceneWrite: (roomId: string, request: SceneWrite) => invoke<unknown>("company_scene", { roomId, request }),
 	knowledge: (roomId: string, projectId: string, edit?: KnowledgeEdit) => invoke<KnowledgeBoard>("company_knowledge", { roomId, projectId, edit: edit ?? null }),
 	directoryStatus: (roomId: string) => invoke<DirectoryStatus>("company_directory_status", { roomId }),
-	reviewDirectory: (roomId: string, turnId: string, evidence: string, actions: ActionReview[]) =>
-		invoke<void>("company_directory_review", { roomId, turnId, evidence, actions }),
+	reviewDirectory: (roomId: string, turnId: string, evidence: string, actions: ActionReview[], transfer: string | null = null) =>
+		invoke<void>("company_directory_review", { roomId, turnId, evidence, actions, transfer }),
 	rebuild: (roomId: string, turnId: string, preview: RecoveryPreview, nextStep: string) =>
 		invoke<void>("company_text_rebuild", { roomId, turnId, rev: preview.rev, manifest: preview.manifest, nextStep }),
 	versions: (roomId: string) => invoke<FileVersion[]>("company_file_version", { roomId, request: { action: "list" } }),

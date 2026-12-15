@@ -87,7 +87,8 @@ export function ExecutionEditor({ leader, people, plan, previous, revising, chan
 				</label>
 				<label>
 					{ct("共享设备标识")}
-					<Input className="field" placeholder="lab-phone-1" maxLength={64} disabled={revising} value={limits.device ?? ""} onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })} />
+					<small className="block text-secondary">{ct("已批准的步骤入队后自动申请，使用结束须在原群核对释放。仅协调逻辑标识，不连接实体设备。")}</small>
+                    <Input className="field" placeholder="lab-phone-1" maxLength={64} disabled={revising} value={limits.device ?? ""} onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })} />
 				</label>
 				<label>
 					{ct("产物返工上限")}

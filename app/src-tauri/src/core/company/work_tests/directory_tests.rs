@@ -247,6 +247,7 @@ async fn shared_device_holds_across_rooms_and_restart_until_review() {
     assert!(reopened.work_plans(&a.id).unwrap()[0].device_held);
     assert!(!reopened.work_plans(&b.id).unwrap()[0].device_held);
     assert_eq!(reopened.directory_status(&a.id).unwrap()["holds"][0]["device"], "test-phone");
+    assert_eq!(reopened.directory_status(&a.id).unwrap()["holds"][0]["queue"], json!([]), "foreign waiters must not be exposed");
     assert!(reopened.review_directory(&b.id, &first.id, "wrong room", &[]).is_err());
     reopened.change_plan(&b.id, "b", 1, "resume").await.unwrap();
     assert_eq!(reopened.list_turns(&b.id).unwrap()[0].status, TurnStatus::Queued);

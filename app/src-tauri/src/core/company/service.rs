@@ -712,6 +712,10 @@ impl CompanyService {
     pub(super) fn pump(self: &Arc<Self>, room_id: String) {
         loop {
             let Ok(Some((turn, directory))) = self.claim_next(&room_id) else { return };
+            self.start_claim(turn,directory);
+        }
+    }
+    fn start_claim(self:&Arc<Self>,turn:Turn,directory:PathBuf){
             let me=self.clone();
             tokio::spawn(async move {
                 let id=turn.id.clone(); let employee=turn.employee_id.clone(); let room_id=turn.room_id.clone();
@@ -735,7 +739,6 @@ impl CompanyService {
                 me.emit(json!({"kind":"turns","turnId":id,"roomId":room_id}));
                 for room in pending { me.pump(room); }
             });
-        }
     }
 
     async fn run_turn(self: Arc<Self>, mut turn: Turn, directory: PathBuf) {

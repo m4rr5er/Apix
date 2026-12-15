@@ -54,6 +54,8 @@ export type BoardPlan = {
 	reworks?: number;
 	device_waiting?: boolean;
  device_owner?:string|null;device_held?:boolean;
+ device_order?:(number|null)[];
+ device_receipts?:{from:string;to:string;at:number;revision:number;device:string}[];
 	quality?: { rev: number; results: QualityResult[] } | null;
 	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];

@@ -158,13 +158,17 @@ pub async fn company_directory_review(
     turn_id: String,
     evidence: String,
     actions: Option<Vec<crate::core::company::work::ActionReview>>,
+    transfer: Option<String>,
 ) -> Result<(), String> {
     uuid::Uuid::parse_str(&room_id).map_err(|_| "Invalid room")?;
     uuid::Uuid::parse_str(&turn_id).map_err(|_| "Invalid attempt")?;
     let _guard = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    if transfer.is_some() && state.pihost.is_none() {
+        return Err("pi unavailable".into());
+    }
     state
         .company
-        .review_directory(&room_id, &turn_id, &evidence, actions.as_deref().unwrap_or_default())
+        .review_resource(&room_id, &turn_id, &evidence, actions.as_deref().unwrap_or_default(),transfer.as_deref())
 }
 #[tauri::command]
 pub async fn company_text_rebuild(

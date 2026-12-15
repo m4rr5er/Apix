@@ -10,6 +10,7 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { ScenePicker } from "./Scenes";
+import { SharedResources } from "./SharedResources";
 import { Cooperation, waitReason } from "./Cooperation";
 import { AssigneePicker, ExecutionEditor, ExecutionStatus, ReworkButton } from "./Execution";
 import { QualityEditor, QualityResults } from "./Quality";
@@ -292,7 +293,8 @@ export function Tasks({
 	}
 	return (
 		<>
-			{reviewing && <h3 className="mb-4 text-body">{ct("验收")}</h3>}
+			{!reviewing && <SharedResources plans={plans} members={members} />}
+            {reviewing && <h3 className="mb-4 text-body">{ct("验收")}</h3>}
 			{(["main", "quick"] as const).map((kind) => (
 				<section key={kind} className="mb-5">
 					<div className="mb-2 flex items-center justify-between">

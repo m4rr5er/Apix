@@ -23,6 +23,7 @@ pub(super) fn intake_digest(r:&Room,text:&str,mentions:&[Mention],picture:Option
 pub use lead::Brief;
 mod quality;
 mod controls;
+mod resources;
 pub use controls::{ExecutionPolicy, AssigneeSuggestion};
 pub use quality::{QualityCheck, QualityReport};
 mod records;
@@ -79,6 +80,12 @@ impl CompanyService {
         let store=self.lock();
         let mut plans=store.plans(room)?;
         self.describe_waits(&store,room,&mut plans)?;
+        if plans.iter().any(|p|p.plan.execution.device.is_some()) {
+            let order:std::collections::HashMap<_,_>=store.dispatchable(room)?.into_iter().enumerate().map(|(i,t)|(t.id,i)).collect();
+            for p in &mut plans {
+                p.device_order=p.turns.iter().map(|t|t.as_ref().and_then(|t|order.get(&t.id).copied())).collect();
+            }
+        }
         Ok(plans)
     }
     pub fn start_plan(self: &Arc<Self>, room: &str, plan: Plan) -> Result<(), String> {
@@ -191,6 +198,8 @@ pub struct BoardPlan {
     pub dispatches: u32,
     pub reworks: u32,
     pub device_waiting: bool,
+    pub device_order:Vec<Option<usize>>,
+    pub device_receipts:Vec<serde_json::Value>,
     pub device_owner: Option<String>,
     pub device_held: bool,
     pub quality: Option<QualityReport>,
@@ -255,7 +264,7 @@ impl CompanyStore {
             help:None, exchanges:vec![], waits:vec![],
             dispatches: 0,
             reworks: 0,
-            device_waiting: false,
+            device_waiting: false,device_receipts:vec![],device_order:vec![],
             device_owner:None, device_held:false,
             quality: None,
             knowledge_stale: self.knowledge_input(room, &plan).is_err(),
@@ -285,6 +294,7 @@ impl CompanyStore {
                 let mut x = self.plan_row(room, id)?;
                 x.quality = self.quality_report(room, &x)?;
                 self.execution_summary(room,&mut x)?;
+                self.device_receipts(room,&mut x)?;
                 x.exchanges=self.exchanges(room,&x)?;
                 x.help=self.help_status(room,&x)?;
                 for t in x.turns.iter_mut().flatten() {
