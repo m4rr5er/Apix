@@ -14,6 +14,7 @@ import { Tasks, type NewPlan } from "./Tasks";
 import { Versions } from "./Versions";
 import { AttemptEvidence } from "./Assistance";
 import { DirectoryReview } from "./DirectoryReview";
+import { Usage } from "./Usage";
 import "./utilities.css";
 
 const tabs = [
@@ -386,6 +387,7 @@ export function Workbench({
 						{error}
 					</p>
 				)}
+				{(panel === "timeline" || panel === "tasks") && <Usage key={`usage:${room.id}`} room={room.id} plans={plans} archived={room.archived} people={leader ? [leader,...members] : members} />}
 				<DirectoryReview key={room.id} room={room} members={members} turns={turns} revision={revision} />
 				{panel === "handoff" ? (
 					<>

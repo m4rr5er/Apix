@@ -173,7 +173,7 @@ impl CompanyService {
         app: Option<AppHandle>,
         boundary: bool,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let service = Arc::new(Self {
             workspace_root,
             store: Mutex::new(store),
             group_folder: Mutex::new(None),
@@ -187,7 +187,9 @@ impl CompanyService {
             running: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_used: Mutex::new(HashMap::new()),
-        })
+        });
+        if let Some(host) = &service.host { service.observe_usage(host); }
+        service
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, CompanyStore> {
@@ -230,6 +232,10 @@ impl CompanyService {
                 }
             }
         });
+    }
+
+    pub(super) fn usage_changed(&self, room: &str) {
+        if let Some(app) = &self.app { let _ = app.emit("company://usage", room); }
     }
 
     pub(super) fn emit(&self, payload: serde_json::Value) {
@@ -947,10 +953,7 @@ impl CompanyService {
             return;
         }
         let mut rx = host.subscribe();
-        let turn_prompt = if managed { ctx } else { format!("{}
-
-【本轮】
-{}", ctx, trigger.body) };
+        // compose_turn_context includes the full current request, including its tail.
         let image=if let Some(reader)=trigger.image_reader.as_deref(){
             let source={
                 let store=self.lock();
@@ -978,12 +981,11 @@ impl CompanyService {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
             return;
         }
-        let sent=if employee.id==HR_EMPLOYEE_ID {
-            let images=image.map(|data|vec![json!({"type":"image","data":data,"mimeType":"image/png"})]);
-            host.call(json!({"cmd":"prompt","sessionId":session_id,"message":turn_prompt,"hrTurn":turn.id,"images":images})).await
-        }else if let Some(data)=image {
-            host.prompt_with_images(&session_id,&turn_prompt,vec![json!({"type":"image","data":data,"mimeType":"image/png"})]).await
-        }else{host.prompt(&session_id, &turn_prompt).await};
+        let kind = if managed {"work"} else if image.is_some() {"image"} else {"chat"};
+        let images=image.map(|data|vec![json!({"type":"image","data":data,"mimeType":"image/png"})]);
+        let mut command=json!({"cmd":"prompt","sessionId":session_id,"message":ctx,"images":images});
+        if employee.id==HR_EMPLOYEE_ID {command["hrTurn"]=json!(turn.id);}
+        let sent=self.metered_call(&host,&room.id,Some(&turn),&employee.id,kind,command,Duration::from_secs(1800)).await;
         if let Err(e) = sent {
             if e.contains("no such session") || e.contains("unknown session:") {if let Ok(mut sessions)=self.sessions.lock(){sessions.remove(&session_id);}}
             self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("prompt 被拒绝：{e}")), 0, vec![]).await;

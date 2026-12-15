@@ -292,8 +292,7 @@ impl CompanyService {
         Ok(job)
     }
     pub(crate) async fn finish_rebuild(&self, host: &PiHostManager, job: Rebuild) -> Result<(), String> {
-        let response = host
-            .call_with_timeout(
+        let response = self.metered_call(host, &job.turn.room_id, Some(&job.turn), &job.turn.employee_id, "rebuild",
                 json!({"cmd":"company_text_rebuild","model":job.model,"text":job.input}),
                 Duration::from_secs(45),
             )

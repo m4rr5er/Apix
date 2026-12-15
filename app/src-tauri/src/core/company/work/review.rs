@@ -210,8 +210,7 @@ impl CompanyService {
             store.checkpoint(t, "review", "")?;
             tx.commit().map_err(db)?;
         }
-        let result = host
-            .call_with_timeout(
+        let result = self.metered_call(host, &t.room_id, Some(t), &t.employee_id, "review",
                 json!({"cmd":"company_plan_review","text":request.0,"model":request.1}),
                 Duration::from_secs(45),
             )

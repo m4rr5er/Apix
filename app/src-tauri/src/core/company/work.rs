@@ -9,6 +9,7 @@ mod knowledge_guard;
 mod ledger;
 mod delivery;
 mod watch;
+mod usage;
 pub(super) use watch::Watch;
 mod collaboration;
 mod help;

@@ -127,8 +127,7 @@ impl CompanyService {
         if let Some(guard) = &lease {
             self.emit(json!({"kind":"messages","roomId":t.room_id}));
             let job = &guard.job;
-            let result = host
-                .call_with_timeout(
+            let result = self.metered_call(host, &t.room_id, Some(t), &job.peer, "peer",
                     json!({"cmd":"company_peer_reply","text":job.input,"model":job.model,"sessionId":sid,"call":call,"nonce":nonce}),
                     Duration::from_secs(44),
                 )

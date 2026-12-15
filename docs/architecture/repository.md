@@ -20,6 +20,12 @@ The GitHub card under External connections separates public commit profiles from
 
 The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
 
+## Room usage accounting
+
+- company-usage.mjs observes SDK final events and isolated company completions in host.mjs. The existing stdio reader routes bounded company_usage receipts to a weak native sink before processing the following reply. No second provider client, session replay, or cache-warmer loop. The older session composition estimator and JSONL usage scan are separate views, not additional charges.
+- core/company/work/usage.rs records a native UUID before each metered command. usage_scopes binds the room, employee, category, optional plan/revision/node and attempt. usage_receipts is unique by scope and sequence. Missing assistant frames stay unknown; late reports cannot change execution state. Counters and SDK price estimates are optional, never inferred from dispatches. The observer records neither prompts nor raw model IDs.
+- company_usage reads aggregates; company_usage_limit checks the previous room reminder and refuses archived rooms. company://usage refreshes the visible workbench without triggering the chat router. See Usage.tsx, usagePolicy.ts, tests/CompanyUsage.test.mjs and work/usage/tests.rs. These are SDK observations, not provider reconciliation or hard limits.
+
 ## Delivery and quality controls
 
 Managed work uses core/company/work/watch.rs for one-shot inactivity notices and repeated failure detection. The operation fingerprint is transient; work_alerts records only attempt, category and timestamp. service.rs requests a targeted abort on the third consecutive matching failure and continues to require settlement. Ordinary sessions do not use this guard.

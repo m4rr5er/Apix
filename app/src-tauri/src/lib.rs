@@ -357,6 +357,8 @@ pub fn run() {
             work_ipc::company_text_rebuild,
             work_ipc::company_directory_review,
             work_ipc::company_attempt_evidence,
+            work_ipc::company_usage,
+            work_ipc::company_usage_limit,
             work_ipc::company_plans,
             work_ipc::company_plan_start,
             work_ipc::company_proposal_discard,

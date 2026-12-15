@@ -58,8 +58,7 @@ impl CompanyService {
     /// personal memories, credentials or executable tools enter this request.
     pub async fn suggest_plan(&self, host: &PiHostManager, room: &str, draft: Plan, planner: &str) -> Result<Plan, String> {
         let (text, model) = self.lock().planning_input(room, &draft.goal, &draft.criteria, planner)?;
-        let response = host
-            .call_with_timeout(
+        let response = self.metered_call(host, room, None, planner, "planning",
                 json!({"cmd":"company_plan_preview","text":text,"model":model}),
                 Duration::from_secs(45),
             )

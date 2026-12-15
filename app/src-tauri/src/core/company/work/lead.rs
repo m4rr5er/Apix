@@ -201,13 +201,13 @@ impl CompanyService {
         goal: String,
         model: String,
     ) -> Result<Brief, String> {
-        let (scope, text) = {
+        let ((scope, text), leader) = {
             let store = self.lock();
             store.lead_model(room, &model)?;
-            store.lead_input(room, &goal)?
+            let leader = store.get_room(room)?.and_then(|r| r.team).ok_or("Group unavailable")?.leader;
+            (store.lead_input(room, &goal)?, leader)
         };
-        let response = host
-            .call_with_timeout(
+        let response = self.metered_call(host, room, None, &leader, "planning",
                 json!({"cmd":"company_plan_preview","lead":true,"text":text,"model":model}),
                 Duration::from_secs(45),
             )

@@ -151,8 +151,7 @@ impl CompanyService {
             .filter(|s| s.contains('/'))
             .ok_or("请先在员工名册为项目负责人配置模型链")?;
         let text = self.lock().dialogue_input(room, e, t, facts)?;
-        let result = host
-            .call_with_timeout(
+        let result = self.metered_call(host, &t.room_id, Some(t), &e.id, "leader",
                 json!({"cmd":"company_leader_chat","text":text,"model":model}),
                 Duration::from_secs(45),
             )

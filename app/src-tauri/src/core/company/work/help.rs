@@ -29,6 +29,7 @@ struct Recommendation {
     reason: String,
 }
 pub(in crate::core::company) struct ReviewJob {
+    pub leader: String,
     pub request: String,
     pub input: String,
     pub model: String,
@@ -187,6 +188,7 @@ impl CompanyStore {
         if tx.execute("UPDATE work_help SET phase='reviewing',ordinal=?1,turn_id=?2,call_ref=?3,request_id=?4,question=?5 WHERE plan_id=?6 AND phase='ready'",params![i,t.id,call_ref,request,text,t.chain_id]).map_err(db)?!=1{return Err("Already reviewed".into())}
         tx.commit().map_err(db)?;
         Ok(ReviewJob {
+            leader: lead.id,
             request,
             input,
             model: lead.model_chain[0].clone(),

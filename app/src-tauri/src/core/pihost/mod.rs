@@ -68,7 +68,10 @@ pub struct PiHostConfig {
     pub hr_config_path: Option<PathBuf>,
 }
 
+type UsageSink = Arc<dyn Fn(Value) + Send + Sync>;
+
 pub struct PiHostManager {
+    usage_sink: Arc<std::sync::OnceLock<UsageSink>>,
     config: PiHostConfig,
     inner: Arc<Mutex<Option<HostInner>>>,
     event_tx: broadcast::Sender<PiHostEvent>,
@@ -83,10 +86,15 @@ impl PiHostManager {
 let (event_tx, _) = broadcast::channel(8192);
         Arc::new(Self {
             config,
+            usage_sink: Default::default(),
             inner: Arc::new(Mutex::new(None)),
             event_tx,
             next_id: Arc::new(Mutex::new(0)),
         })
+    }
+
+    pub(crate) fn on_company_usage(&self, sink: impl Fn(Value) + Send + Sync + 'static) {
+        let _ = self.usage_sink.set(Arc::new(sink));
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<PiHostEvent> {
@@ -157,6 +165,7 @@ let (event_tx, _) = broadcast::channel(8192);
         // stdout reader: route responses to pending, forward events.
         let inner_arc = self.inner.clone();
         let event_tx = self.event_tx.clone();
+        let usage_sink = self.usage_sink.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -169,6 +178,14 @@ let (event_tx, _) = broadcast::channel(8192);
                 };
                 if let Some(event) = msg.get("event").and_then(|e| e.as_str()) {
                     match event {
+                        // Account before the matching reply or settlement. Never broadcast
+                        // an internal receipt to the renderer or the session event bus.
+                        "company_usage" => {
+                            if let Some(sink) = usage_sink.get().cloned().filter(|_| line.len() <= 1024) {
+                                let receipt = msg["receipt"].clone();
+                                let _ = tokio::task::spawn_blocking(move || sink(receipt)).await;
+                            }
+                        }
                         "session_event" => {
                             let session_id = msg
                                 .get("sessionId")

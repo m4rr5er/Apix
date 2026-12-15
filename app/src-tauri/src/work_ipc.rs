@@ -197,6 +197,15 @@ pub async fn company_attempt_evidence(
     state.company.attempt_evidence(&room_id, &turn_id)
 }
 #[tauri::command]
+pub async fn company_usage(state: State<'_, Arc<AppState>>, room_id:String, plan:Option<String>) -> Result<serde_json::Value,String> {
+    state.company.company_usage(&room_id,plan.as_deref())
+}
+#[tauri::command]
+pub async fn company_usage_limit(state: State<'_, Arc<AppState>>, room_id:String, expected:u64, tokens:u64) -> Result<(),String> {
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    state.company.set_usage_limit(&room_id,expected,tokens)
+}
+#[tauri::command]
 pub async fn company_plans(state: State<'_, Arc<AppState>>, room_id: String) -> Result<Vec<BoardPlan>, String> {
     state.company.work_plans(&room_id)
 }

@@ -70,7 +70,22 @@ export type SceneWrite =
 	| { action: "apply"; id: string; merge: boolean; token: string; choices: Record<string, "current" | "incoming"> }
 	| { action: "recover"; id: string; undo: boolean };
 export type AssigneeSuggestion = { employee: string; matched: number; queued: number; running: boolean };
+import type { UsageReport } from "./usagePolicy";
 export const workApi = {
+	usage: (roomId: string, plan: string | null) => invoke<UsageReport>("company_usage", { roomId, plan }),
+	usageLimit: (roomId: string, expected: number, tokens: number) => invoke<void>("company_usage_limit", { roomId, expected, tokens }),
+	observeUsage(roomId: string, reload: () => void) {
+		let closed = false, timer = 0;
+		const stop = listen<string>("company://usage", ({ payload }) => {
+			if (closed || payload !== roomId || timer) return;
+			timer = window.setTimeout(() => { timer = 0; reload(); }, 150);
+		});
+		return () => {
+			closed = true;
+			window.clearTimeout(timer);
+			void stop.then(unlisten => unlisten()).catch(() => undefined);
+		};
+	},
 	suggestAssignees: (roomId: string, query: string, exclude: string[]) => invoke<AssigneeSuggestion[]>("company_suggest_assignees", { roomId, query, exclude }),
 	qualityRework: (roomId: string, item: BoardPlan, node: number, turnId: string, title: string) =>
 		invoke<void>("company_quality_rework", { roomId, id: item.plan.id, rev: item.rev, node, turnId, title }),

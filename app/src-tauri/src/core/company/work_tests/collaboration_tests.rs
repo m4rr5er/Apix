@@ -15,7 +15,11 @@ import {createInterface} from 'node:readline';
 const send = obj=>console.log(JSON.stringify(obj));
 const armed=new Set();let queries=0;
 createInterface({input:process.stdin}).on('line',line=>{
- const {id,cmd,sessionId,peerConsult,model,text,answer,call}=JSON.parse(line);
+ const {id,cmd,sessionId,peerConsult,model,text,answer,call,usageScope}=JSON.parse(line);
+ if(cmd==='prompt'||cmd==='company_peer_reply'){
+   const receipt={scope:usageScope,seq:1,kind:'model',failed:false,tokens:[5,4,1,2],usd:0.01,miss:0,gap:0,changed:false};
+   send({event:'company_usage',receipt});send({event:'company_usage',receipt});
+ }
  const evt=payload=>send({event:'session_event',sessionId,payload});
  if(cmd==='shutdown')process.exit(0);
  if(cmd==='company_peer_reply'){
@@ -90,6 +94,16 @@ createInterface({input:process.stdin}).on('line',line=>{
     let _ = tokio::time::timeout(Duration::from_secs(2), host.shutdown()).await;
     let board = result.expect("consultation timed out");
     assert_eq!(board.dispatches, 4, "{:?}", board.turns);
+    let report=svc.company_usage("r",Some(&board.plan.id)).unwrap();
+    assert_eq!(report["missing"],0);
+    let people=report["people"].as_array().unwrap();
+    assert_eq!(people.len(),2);
+    for person in people {assert_eq!(person["tokens"],24);}
+    let rows=report["groups"].as_array().unwrap();
+    assert_eq!(rows.len(),2);
+    assert_eq!(rows[0]["kind"],"peer");
+    assert_eq!(rows[1]["kind"],"work");
+    for row in rows { assert_eq!(row["reports"],2); assert_eq!(row["read"],8); }
     assert_eq!(
         board.turns[1].as_ref().unwrap().output.as_deref(),
         Some("candidate 2")

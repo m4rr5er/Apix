@@ -44,13 +44,13 @@ fn name_of(members: &[(String, String)], id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-fn render_message(m: &Message, members: &[(String, String)]) -> String {
+fn render_message(m: &Message, members: &[(String, String)], current: bool) -> String {
     let who = match m.author_kind {
         AuthorKind::Owner => "老板".to_string(),
         AuthorKind::Employee => name_of(members, m.author_id.as_deref().unwrap_or("")),
         AuthorKind::System => "系统".to_string(),
     };
-    format!("{who}：{}", clip(&m.body, MESSAGE_CLIP_CHARS))
+    if current { format!("{who}：{}", m.body) } else { format!("{who}：{}", clip(&m.body, MESSAGE_CLIP_CHARS)) }
 }
 
 pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
@@ -109,7 +109,7 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
     if !recent.is_empty() {
         out.push_str("\n【最近的对话】\n");
         for m in recent.iter().rev().take(RECENT_LIMIT as usize).rev() {
-            out.push_str(&render_message(m, i.members));
+            out.push_str(&render_message(m, i.members, false));
             out.push('\n');
         }
     }
@@ -121,7 +121,7 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
     if i.trigger.author_kind == AuthorKind::System {
         out.push_str(&i.trigger.body);
     } else {
-        out.push_str(&render_message(i.trigger, i.members));
+        out.push_str(&render_message(i.trigger, i.members, true));
     }
     out.push('\n');
     if i.depth > 0 {
@@ -289,21 +289,25 @@ mod tests {
     }
 
     #[test]
-    fn long_message_is_clipped() {
+    fn only_history_is_clipped_and_current_constraints_appear_once() {
         let e = emp();
         let r = room();
         let long = "x".repeat(MESSAGE_CLIP_CHARS + 100);
-        let trigger = Message::new("r1", 1, AuthorKind::Owner, None, &long);
+        let history = Message::new("r1", 1, AuthorKind::Owner, None, &format!("{long}OLD_TAIL"));
+        let trigger = Message::new("r1", 2, AuthorKind::Owner, None, &format!("CHECK_ONCE{long}REQUIRED_TAIL"));
         let ctx = compose_turn_context(&ContextInput {
             employee: &e,
             room: &r,
             trigger: &trigger,
-            recent: &[],
+            recent: &[history, trigger.clone()],
             members: &members(),
             memory_facts: &[],
             depth: 0,
             baseline: "",
         });
         assert!(ctx.contains('…'));
+        assert!(!ctx.contains("OLD_TAIL"));
+        assert!(ctx.contains("REQUIRED_TAIL"));
+        assert_eq!(ctx.matches("CHECK_ONCE").count(), 1);
     }
 }

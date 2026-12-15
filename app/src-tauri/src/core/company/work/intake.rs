@@ -286,8 +286,7 @@ impl CompanyService {
         t: &Turn,
     ) -> Result<(), String> {
         let (_, model, text) = self.lock().intake_context(t)?;
-        let response = host
-            .call_with_timeout(
+        let response = self.metered_call(host, &t.room_id, Some(t), &t.employee_id, "intake",
                 json!({"cmd":"company_group_intake","text":text,"model":model}),
                 Duration::from_secs(45),
             )

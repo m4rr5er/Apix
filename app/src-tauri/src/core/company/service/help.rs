@@ -78,8 +78,7 @@ impl CompanyService {
             complete: false,
         };
         self.emit(json!({"kind":"messages","roomId":t.room_id}));
-        let response = host
-            .call_with_timeout(
+        let response = self.metered_call(host, &t.room_id, Some(t), &job.leader, "help",
                 json!({"cmd":"company_help_review","text":job.input,"model":job.model,"sessionId":t.session_id,"call":call,"nonce":nonce}),
                 Duration::from_secs(44),
             )
