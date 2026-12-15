@@ -496,6 +496,7 @@ fn project_notes_require_an_exact_project_and_a_member() {
     assert!(s.note("r", "chen", "other", "wrong").is_err());
 }
 
+mod collaboration_tests;
 mod directory_tests;
 mod knowledge_tests;
 

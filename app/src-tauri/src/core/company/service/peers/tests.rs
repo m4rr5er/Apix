@@ -30,8 +30,11 @@ fn plan() -> Plan {
 }
 fn start(svc: &CompanyService) -> Turn {
     svc.lock().create_plan("r", plan()).unwrap();
+    claim(svc)
+}
+fn claim(svc: &CompanyService) -> Turn {
     let (mut t, _) = svc.claim_next("r").unwrap().unwrap();
-    let sid = format!("company-r-chen:work:{}", t.id);
+    let sid = format!("company-r-{}:work:{}", t.employee_id, t.id);
     svc.running
         .lock()
         .unwrap()
@@ -174,6 +177,64 @@ fn no_grant_for_self_reviewer_foreign_or_unapproved_model() {
     svc.lock().create_plan("r", p).unwrap();
     let (t, _) = svc.claim_next("r").unwrap().unwrap();
     assert!(svc.lock().consult_target(&t).is_none());
+}
+#[test]
+fn two_consults_use_distinct_grants_and_cannot_replay_or_overdraw() {
+    let (_dir, svc) = fixture();
+    let mut p = plan();
+    let mut e = svc.lock().get_employee("chen").unwrap().unwrap();
+    e.model_chain = vec!["fixture/chen".into()];
+    svc.lock().upsert_employee(&e).unwrap();
+    let first = p.execution.consult.take().unwrap();
+    let second =
+        serde_json::from_value(json!({"node":1,"employee":"chen","model":"fixture/chen"})).unwrap();
+    p.execution.consults = vec![first.clone(), first];
+    p.execution.dispatch_limit = Some(4);
+    assert!(svc
+        .lock()
+        .create_plan("r", serde_json::from_value(json!(p)).unwrap())
+        .is_err());
+    p.execution.consults[1] = second;
+    p.execution.dispatch_limit = Some(3);
+    assert!(svc
+        .lock()
+        .create_plan("r", serde_json::from_value(json!(p)).unwrap())
+        .is_err());
+    p.execution.dispatch_limit = Some(4);
+    svc.lock().create_plan("r", p).unwrap();
+    for (i, peer) in ["xu", "chen"].into_iter().enumerate() {
+        let mut t = claim(&svc);
+        let lease = svc.reserve_peer(&t, "one", "Width?").unwrap();
+        assert_eq!(lease.job.peer, peer);
+        let answer = r#"{"answer":"Try 960 px."}"#;
+        svc.lock().answer_consult(&t, &lease.job, answer).unwrap();
+        svc.lock()
+            .close_consult(&t, &lease.job.event, true)
+            .unwrap();
+        drop(lease);
+        assert!(svc.reserve_peer(&t, "one", "Again?").is_err());
+        let db = svc.lock();
+        db.observe_tool(
+            &t,
+            &json!({"type":"tool_execution_end","toolCallId":"one","isError":false}),
+        )
+        .unwrap();
+        db.record_settlement(&t).unwrap();
+        t.status = TurnStatus::Done;
+        t.output = Some(format!("artifact {i}"));
+        assert!(db.settle_managed(&t).unwrap());
+        db.retire_directory(&t.id).unwrap();
+        svc.running.lock().unwrap().remove(&t.id);
+    }
+    let p = svc.work_plans("r").unwrap().remove(0);
+    assert_eq!(p.dispatches, 4);
+    let ids = p
+        .exchanges
+        .iter()
+        .filter(|x| x.kind == "consult")
+        .map(|x| x.source)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![0, 1]);
 }
 #[test]
 fn capacity_is_shared_but_no_second_directory_claim_is_created() {

@@ -228,6 +228,8 @@ async fn shared_device_holds_across_rooms_and_restart_until_review() {
     assert_eq!(first.status, TurnStatus::Running);
     assert_eq!(second.status, TurnStatus::Queued);
     assert!(svc.work_plans(&b.id).unwrap()[0].device_waiting);
+    assert!(svc.work_plans(&b.id).unwrap()[0].device_owner.is_none());
+    assert_eq!(svc.work_plans(&a.id).unwrap()[0].device_owner.as_deref(),Some("chen"));
     first.session_id = Some("fixture-device-run".into());
     let db = dir.path().join("reopen.sqlite");
     {
@@ -242,6 +244,8 @@ async fn shared_device_holds_across_rooms_and_restart_until_review() {
     store.quarantine_interrupted().unwrap();
     let reopened = CompanyService::new(store, dir.path().join("mem2"), dir.path().join("ws2"), None, None, true);
     assert_eq!(reopened.work_plans(&a.id).unwrap()[0].dispatches, 1);
+    assert!(reopened.work_plans(&a.id).unwrap()[0].device_held);
+    assert!(!reopened.work_plans(&b.id).unwrap()[0].device_held);
     assert_eq!(reopened.directory_status(&a.id).unwrap()["holds"][0]["device"], "test-phone");
     assert!(reopened.review_directory(&b.id, &first.id, "wrong room", &[]).is_err());
     reopened.change_plan(&b.id, "b", 1, "resume").await.unwrap();

@@ -15,7 +15,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64, String> {
     let v = conn
         .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
         .map_err(db)?;
-    if !(0..=3).contains(&v) {
+    if !(0..=4).contains(&v) {
         return Err("Unsupported company database version".into());
     }
     Ok(v)
@@ -45,6 +45,19 @@ pub(super) fn migrate(conn: &Connection, schema: &str) -> Result<(), String> {
        PRAGMA user_version=2;").map_err(db)?;
     }
     if v<3 { super::team::migrate(&tx)?; }
+    if v<4 {
+        // Pre-S5-B releases could store a single approval per plan, always for step zero.
+        let old:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('work_consults') WHERE name='ordinal')",[],|r|r.get(0)).map_err(db)?;
+        if old {
+            tx.execute_batch("ALTER TABLE work_consults RENAME TO single_consults;
+            CREATE TABLE work_consults(plan_id TEXT NOT NULL, room TEXT NOT NULL, rev INTEGER NOT NULL, source TEXT NOT NULL, peer TEXT NOT NULL, scope TEXT NOT NULL,
+            turn_id TEXT UNIQUE, trigger_id TEXT, call_ref TEXT, request_id TEXT UNIQUE, answer_id TEXT UNIQUE, phase TEXT NOT NULL, recorded INTEGER,
+            ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 11),PRIMARY KEY(plan_id,ordinal));
+            INSERT INTO work_consults SELECT plan_id,room,rev,source,peer,scope,turn_id,trigger_id,call_ref,request_id,answer_id,phase,recorded,0 FROM single_consults;
+            DROP TABLE single_consults;").map_err(db)?;
+        }
+        tx.pragma_update(None,"user_version",4).map_err(db)?;
+    }
     let invalid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM employees e WHERE
         (staff_kind='general-leader')!=(id=?1) OR (staff_kind='hr')!=(id=?2)
         OR (staff_kind IN ('general-leader','hr') AND builtin!=1)

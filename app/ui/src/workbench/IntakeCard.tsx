@@ -8,13 +8,19 @@ import type { NewPlan } from "./Tasks";
 
 /** The message, not a component mount, owns the proposal. No automatic model or task calls. */
 export function IntakeCard({ room, members, message, card, plans, edit, stale, reload }: { room: Room; members: Employee[]; message: Message; card: Intake; plans: BoardPlan[]; edit: (draft: NewPlan) => void; stale: boolean; reload: () => Promise<void> }) {
+	const [selected, select] = useState<Record<number, string>>({});
 	const [busy, wait] = useState(false),
 		[error, fail] = useState("");
 	const current = card.kind === "revise" ? plans.find((p) => p.plan.id === card.id && p.rev === card.rev && ["active", "paused"].includes(p.state)) : undefined;
 	const plan = card.kind === "plan" ? card.plan : current?.plan;
 	const name = (id?: string) => members.find((e) => e.id === id)?.name ?? ct("成员已离开");
 	if (!plan || stale || card.stale) return <small className="text-caption text-secondary">{ct("此建议已失效")}</small>;
-	const draft = card.kind === "revise" ? { ...plan, goal: plan.goal + "\n" + card.change } : plan;
+	const options = card.kind === "plan" ? (card.assistance ?? []) : [];
+	const grants = options.flatMap((h) => {
+		const model = selected[h.node];
+		return model ? [{ node: h.node, employee: h.employee, model }] : [];
+	});
+	const draft = card.kind === "revise" ? { ...plan, goal: plan.goal + "\n" + card.change } : grants.length ? { ...plan, execution: { ...plan.execution, consults: grants } } : plan;
 	async function act(approve: boolean) {
 		if (busy) return;
 		wait(true);
@@ -66,6 +72,27 @@ export function IntakeCard({ room, members, message, card, plans, edit, stale, r
 				<p className="mt-2 whitespace-pre-wrap">
 					{ct("修改要求")} · {card.change}
 				</p>
+			)}
+			{!!options.length && (
+				<div className="my-2 rounded-lg bg-muted p-2 text-caption">
+					<b>{ct("负责人建议 · 按需请教")}</b>
+					{options.map((h) => {
+						const e = members.find((x) => x.id === h.employee);
+						const model = e?.model_chain?.[0];
+						return (
+							<label key={h.node} className="mt-2 flex items-start gap-2">
+								<input type="checkbox" disabled={!model || busy || e?.status === "paused"} checked={!!selected[h.node]} onChange={(ev) => select((prev) => ({ ...prev, [h.node]: ev.target.checked && model ? model : "" }))} />
+								<span className="min-w-0 flex-1 break-words">
+									{h.node + 1} · {name(plan.nodes[h.node]?.owner)} → {name(h.employee)}
+									<small className="block text-secondary">
+										{h.reason} · {model}
+									</small>
+								</span>
+							</label>
+						);
+					})}
+					<p className="mt-2 text-secondary">{ct("未勾选不调用。每项最多一次，问答在本群公开，调用对方模型会占用派工额度，可能产生费用。")}</p>
+				</div>
 			)}
 			{error && (
 				<p role="alert" className="text-danger">

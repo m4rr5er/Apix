@@ -188,6 +188,8 @@ pub struct BoardPlan {
     pub dispatches: u32,
     pub reworks: u32,
     pub device_waiting: bool,
+    pub device_owner: Option<String>,
+    pub device_held: bool,
     pub quality: Option<QualityReport>,
     pub knowledge_stale: bool,
     pub plan: Plan,
@@ -251,6 +253,7 @@ impl CompanyStore {
             dispatches: 0,
             reworks: 0,
             device_waiting: false,
+            device_owner:None, device_held:false,
             quality: None,
             knowledge_stale: self.knowledge_input(room, &plan).is_err(),
             prior_operations: self.prior_operations(id)?,
@@ -278,7 +281,7 @@ impl CompanyStore {
             .map(|id| {
                 let mut x = self.plan_row(room, id)?;
                 x.quality = self.quality_report(room, &x)?;
-                self.execution_summary(&mut x)?;
+                self.execution_summary(room,&mut x)?;
                 x.exchanges=self.exchanges(room,&x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {

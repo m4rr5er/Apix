@@ -4,7 +4,8 @@ import { ct } from "../companyCopy";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { workApi, type AssigneeSuggestion } from "./api";
-import { validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
+import { ConsultationEditor } from "./ConsultationEditor";
+import { consultations, validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
 
 export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId: string; plan: Plan; index: number; people: Employee[]; choose: (id: string) => void }) {
 	const [busy, lock] = useState(false),
@@ -61,7 +62,7 @@ export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId
 
 export function ExecutionEditor({ people, plan, previous, revising, change }: { plan: Plan; people: Employee[]; previous?: ExecutionPolicy; revising: boolean; change: (value: ExecutionPolicy) => void }) {
 	const limits = plan.execution ?? {};
-	const peers = people.filter((e) => e.id !== plan.nodes[0]?.owner && !e.builtin && e.status !== "paused" && (!plan.independent_review || e.id !== plan.nodes.at(-1)?.owner) && e.model_chain?.[0]?.includes("/"));
+	const grants = consultations(plan);
 	const reworkEnabled = !!plan.workspace_version && !!plan.quality_checks?.length && !limits.device;
 	return (
 		<details className="text-caption" open={!validExecution(plan) || undefined}>
@@ -69,42 +70,14 @@ export function ExecutionEditor({ people, plan, previous, revising, change }: { 
 				{ct("执行限制")}
 				{people.length > 0 && !revising && " · " + ct("工作中请教")}
 			</summary>
-			{!!people.length && !revising && (
-				<label className="mt-2 flex flex-col gap-1">
-					{ct("首个节点可请教")}
-					<select
-						className="field"
-						aria-label={ct("首个节点可请教")}
-						value={limits.consult?.employee ?? ""}
-						onChange={(ev) => {
-							const e = peers.find((x) => x.id === ev.target.value);
-							change({ ...limits, consult: e ? { employee: e.id, model: e.model_chain[0] } : undefined });
-						}}
-					>
-						<option value="">{ct("不额外调用模型")}</option>
-						{limits.consult && (!!plan.knowledge?.length || !peers.some((e) => e.id === limits.consult?.employee && e.model_chain[0] === limits.consult?.model)) && (
-							<option disabled value={limits.consult.employee}>
-								{ct("等待授权核对")}
-							</option>
-						)}
-						{!plan.knowledge?.length &&
-							peers.map((e) => (
-								<option key={e.id} value={e.id}>
-									{e.name} · {e.role} · {e.model_chain[0]}
-								</option>
-							))}
-					</select>
-					<span className="text-secondary">{ct("仅限一次，问答在本群公开。问题会发给对方模型，消耗一次派工额度，可能产生费用。暂停或修订后授权失效。")}</span>
-					{(!peers.length || !!plan.knowledge?.length) && <span>{ct("请使用无共享资料的任务，选择已配置模型的其他执行员工，独立复核人除外。")}</span>}
-				</label>
-			)}
+			{!!people.length && !revising && <ConsultationEditor plan={plan} people={people} change={change} />}
 			<div className="mt-2 flex flex-col gap-2">
 				<label>
 					{ct("任务派工额度")}
 					<Input
 						className="field"
 						type="number"
-						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length + (limits.consult ? 1 : 0)}
+						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length + grants.length}
 						max={96}
 						placeholder={ct("不限")}
 						disabled={revising && previous?.dispatch_limit == null}
@@ -135,9 +108,10 @@ export function ExecutionEditor({ people, plan, previous, revising, change }: { 
 	);
 }
 
-export function ExecutionStatus({ item }: { item: BoardPlan }) {
+export function ExecutionStatus({ item, members }: { item: BoardPlan; members: Employee[] }) {
+	const grants = consultations(item.plan);
 	const limits = item.plan.execution;
-	if (!limits?.device && limits?.dispatch_limit == null && !limits?.rework_limit) return null;
+	if (!limits || (!limits.device && limits.dispatch_limit == null && !limits.rework_limit && !grants.length)) return null;
 	const used = item.dispatches ?? 0,
 		exhausted = limits.dispatch_limit != null && used >= limits.dispatch_limit && item.turns.some((t) => t?.status === "queued");
 	return (
@@ -152,9 +126,21 @@ export function ExecutionStatus({ item }: { item: BoardPlan }) {
 					{ct("产物返工上限")} {item.reworks ?? 0}/{limits.rework_limit}
 				</span>
 			)}
+			{grants.length > 0 && (
+				<span>
+					{ct("原计划请教上限")} · {grants.length}
+				</span>
+			)}
 			{limits.device && (
 				<span className="break-all">
-					{ct(item.device_waiting ? "等待设备释放" : "共享设备标识")} · {limits.device}
+					{ct(item.device_held ? "设备待核对释放" : item.device_waiting ? "等待设备释放" : "共享设备标识")} · {limits.device}
+					{item.device_owner ? (
+						<span className="block">
+							{ct("本群占用人")} · {members.find((e) => e.id === item.device_owner)?.name ?? ct("成员已离开")}
+						</span>
+					) : (
+						item.device_waiting && <span className="block">{ct("设备已占用，等待原群核对释放")}</span>
+					)}
 				</span>
 			)}
 		</div>

@@ -66,7 +66,7 @@ export type Room = {
 
 export type Mention = { kind: "employee"; id: string; name: string } | { kind: "all" };
 
-export type Intake = {scope:string; stale?:boolean} & ({kind:"plan";plan:import("./workbench/policy").Plan}|{kind:"revise";id:string;rev:number;change:string});
+export type Intake = {scope:string; stale?:boolean} & ({kind:"plan";plan:import("./workbench/policy").Plan;assistance?:import("./workbench/policy").HelpSuggestion[]}|{kind:"revise";id:string;rev:number;change:string});
 export type Message = {
  proposal?:Intake;
  address?:string;

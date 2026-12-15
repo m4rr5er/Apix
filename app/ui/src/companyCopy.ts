@@ -7,6 +7,13 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+ "每步最多请教一次，整项任务最多四次。问答在本群公开，每次请教会调用对方模型、消耗一个派工额度，可能产生费用。暂停或修订后授权失效。":"One question per step, up to four per task. Exchanges are public in this group. Each uses the peer’s model and one dispatch, and may incur costs. Pausing or revising revokes permission.",
+ "负责人建议 · 按需请教":"Lead suggestions · Optional consultations",
+ "未勾选不调用。每项最多一次，问答在本群公开，调用对方模型会占用派工额度，可能产生费用。":"Unchecked suggestions make no calls. Each approved step may ask once in this group. This uses one dispatch and the peer’s model, and may incur costs.",
+ "本群占用人":"In use in this group by",
+ "设备已占用，等待原群核对释放":"Device in use; the owning room must verify release",
+ "设备待核对释放":"Device pending verified release",
+ "原计划请教上限":"Original consultation limit",
  "等待派工额度":"Dispatch budget exhausted",
  "等员工空闲":"Waiting for employee",
  "等待目录核对":"Directory review needed",
@@ -24,9 +31,7 @@ export const companyEn: Record<string, string> = {
  "协作记录":"Collaboration history",
  "工作中请教":"Consult a teammate",
  "请教":"asks",
- "首个节点可请教":"First step may consult",
  "不额外调用模型":"No additional model call",
- "仅限一次，问答在本群公开。问题会发给对方模型，消耗一次派工额度，可能产生费用。暂停或修订后授权失效。":"One public exchange in this group. Sends the question to their model, uses one dispatch and may incur costs. Pausing or revising revokes permission.",
  "请使用无共享资料的任务，选择已配置模型的其他执行员工，独立复核人除外。":"Requires a task without shared references and another employee with a model, excluding independent reviewers.",
  "放大查看":"Enlarge",
  "正在读取图片":"Loading image",

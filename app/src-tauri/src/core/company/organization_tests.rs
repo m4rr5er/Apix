@@ -303,6 +303,32 @@ fn private_visual_survives_reopen_without_a_registration() {
     assert_eq!(reopened.list_employees().unwrap().len(), 2);
 }
 #[test]
+fn legacy_consult_upgrade_preserves_receipts_and_never_resumes_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("v3.db");
+    {
+        let db = CompanyStore::open(&file).unwrap();
+        db.conn.execute_batch("DROP TABLE work_consults;
+          CREATE TABLE work_consults(plan_id TEXT PRIMARY KEY,room TEXT,rev INTEGER,source TEXT,peer TEXT,scope TEXT,turn_id TEXT,trigger_id TEXT,call_ref TEXT,request_id TEXT,answer_id TEXT,phase TEXT,recorded INTEGER);
+          INSERT INTO work_consults VALUES('old','room',1,'a','b','scope','turn','trigger','ref','request','answer','received',100);
+          INSERT INTO work_consults VALUES('pending','room',1,'a','b','scope','turn2','trigger2','ref','request2',NULL,'asking',101);
+          PRAGMA user_version=3;").unwrap();
+    }
+    for _ in 0..2 {
+        let db = CompanyStore::open(&file).unwrap();
+        db.quarantine_interrupted().unwrap();
+        assert_eq!(super::organization::version(&db.conn).unwrap(), 4);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM work_consults WHERE ordinal=0 AND ((plan_id='old' AND answer_id='answer' AND phase='received') OR (plan_id='pending' AND phase='interrupted'))",[],|r|r.get::<_,usize>(0)).unwrap(),2);
+        assert_eq!(
+            db.conn
+                .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        assert!(db.active_turns("room").unwrap().is_empty());
+    }
+}
+#[test]
 fn builtin_leader_is_unique_and_protected() {
     let dir = tempfile::tempdir().unwrap();
     let svc = service(&dir);

@@ -12,6 +12,8 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Decision {
+    #[serde(default)]
+    assistance: Vec<HelpSuggestion>,
     intent: String,
     lines: Vec<String>,
     visual: Option<super::super::communication::Visual>,
@@ -25,7 +27,52 @@ struct Decision {
     target: String,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct HelpSuggestion {
+    node: usize,
+    employee: String,
+    reason: String,
+}
 impl CompanyStore {
+    // Suggestions are deliberately outside the executable plan. The model never
+    // supplies approval or selects a provider. Stale or invalid hints are omitted.
+    fn help_options(
+        &self,
+        room: &str,
+        plan: &Plan,
+        items: Vec<HelpSuggestion>,
+    ) -> Result<Vec<HelpSuggestion>, String> {
+        let mut used = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        let r = self.get_room(room)?.ok_or("Missing room")?;
+        for hint in items.into_iter().take(4) {
+            let Some(node) = plan.nodes.get(hint.node) else {
+                continue;
+            };
+            if node.owner == hint.employee
+                || !r.employee_ids.contains(&hint.employee)
+                || !short(&hint.reason, 360)
+                || hint.reason.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let Some(e) = self.get_employee(&hint.employee)? else {
+                continue;
+            };
+            if !e.executor()
+                || e.status != EmployeeStatus::Idle
+                || !e.model_chain.first().is_some_and(|id| id.contains('/'))
+            {
+                continue;
+            }
+            let occupied:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE employee_id=?1 AND status='running') OR EXISTS(SELECT 1 FROM work_consults WHERE peer=?1 AND phase IN ('asking','answered'))",[&e.id],|row|row.get(0)).map_err(db)?;
+            if !occupied && used.insert(hint.node) {
+                out.push(hint);
+            }
+        }
+        Ok(out)
+    }
     pub(in crate::core::company) fn fail_intake(
         &self,
         t: &Turn,
@@ -140,7 +187,8 @@ impl CompanyStore {
                         return Err("请核对被点名的成员，本次没有派工".into());
                     }
                     self.check_lead(room, &self.lead_scope(room)?.0, &plan.nodes)?;
-                    json!({"kind":"plan","plan":plan})
+                    let assistance = self.help_options(room, &plan, d.assistance)?;
+                    json!({"kind":"plan","plan":plan,"assistance":assistance})
                 }
             }
             _ => return Err("负责人未返回有效建议，没有派工".into()),

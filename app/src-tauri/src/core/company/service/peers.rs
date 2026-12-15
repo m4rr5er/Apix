@@ -79,7 +79,7 @@ impl CompanyService {
         })
     }
     pub(super) async fn consult_peer(
-        &self,
+        self: &Arc<Self>,
         host: &PiHostManager,
         t: &Turn,
         sid: &str,
@@ -121,6 +121,12 @@ impl CompanyService {
             let received = answer.is_some() && ack.is_ok_and(|v| v["received"] == true);
             let _ = self.lock().close_consult(t, &guard.job.event, received);
             drop(guard);
+            // Wake other work waiting on the peer, without releasing the parent directory.
+            let rooms = self.lock().pending_rooms().unwrap_or_default();
+            for id in rooms {
+                self.pump(id.clone());
+                self.emit(json!({"kind":"turns","roomId":id}));
+            }
             self.emit(json!({"kind":"messages","roomId":t.room_id}));
         }
     }

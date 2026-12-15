@@ -27,7 +27,9 @@ export type QualityResult = {
 	candidate: string | null;
 	digest: string | null;
 };
-export type ExecutionPolicy = { consult?: { employee:string; model:string }; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
+export type HelpSuggestion = {node:number; employee:string; reason:string};
+export type Consultation = {node:number;employee:string;model:string};
+export type ExecutionPolicy = { consult?: { employee:string; model:string }; consults?:Consultation[]; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
 export type Plan = {
 	execution?: ExecutionPolicy;
 	quality_checks?: QualityCheck[];
@@ -49,6 +51,7 @@ export type BoardPlan = {
 	dispatches?: number;
 	reworks?: number;
 	device_waiting?: boolean;
+ device_owner?:string|null;device_held?:boolean;
 	quality?: { rev: number; results: QualityResult[] } | null;
 	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
@@ -167,11 +170,18 @@ export function validChecks(plan: Plan) {
 		)
 	);
 }
+export function consultations(plan:Plan):Consultation[]{
+ const limits=plan.execution;
+ return limits?.consult ? [{...limits.consult,node:0}] : limits?.consults??[];
+}
 export function validExecution(plan: Plan) {
-	const { consult, dispatch_limit: cap, rework_limit: rework = 0, device } = plan.execution ?? {};
-	return (
-		(!consult || (!plan.knowledge?.length && !!consult.employee && consult.employee !== plan.nodes[0]?.owner && (!plan.independent_review || consult.employee!==plan.nodes.at(-1)?.owner) && /^[^/]+\/.+/.test(consult.model))) &&
-		(cap == null || (Number.isInteger(cap) && cap >= plan.nodes.length + (consult?1:0) && cap <= 96)) &&
+    const {consult,consults,dispatch_limit:cap,rework_limit:rework=0,device}=plan.execution??{};
+    const grants=consultations(plan);
+    const reviewer=plan.independent_review?plan.nodes.at(-1)?.owner:undefined;
+    return (
+        !(consult&&consults?.length) && grants.length<=4 && new Set(grants.map(c=>c.node)).size===grants.length &&
+        grants.every(g=>Number.isInteger(g.node) && !!plan.nodes[g.node] && !plan.knowledge?.length && !!g.employee && g.employee!==plan.nodes[g.node].owner && g.employee!==reviewer && plan.nodes[g.node].owner!==reviewer && /^[^/]+\/.+/.test(g.model)) &&
+        (cap==null || (Number.isInteger(cap) && cap>=plan.nodes.length+grants.length && cap<=96)) &&
 		Number.isInteger(rework) &&
 		rework >= 0 &&
 		rework <= 3 &&

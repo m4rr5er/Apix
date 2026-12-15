@@ -199,6 +199,49 @@ fn reply_image_is_bound_to_the_trigger_room_and_reader() {
     assert_eq!(last().reply_picture, Some(t.trigger_message_id));
 }
 #[test]
+fn assistance_omits_self_duplicate_foreign_and_unavailable_targets() {
+    let s = fixture();
+    let mut xu = s.get_employee("xu").unwrap().unwrap();
+    xu.model_chain = vec!["fixture/check".into()];
+    s.upsert_employee(&xu).unwrap();
+    let t = request(&s, "offline report");
+    let mut d = plan("main");
+    d["assistance"] = json!([{"node":1,"employee":"xu","reason":"self"},{"node":0,"employee":"lin","reason":"outside"},{"node":0,"employee":"xu","reason":"width"},{"node":0,"employee":"xu","reason":"duplicate"}]);
+    let m = reply(&s, &t, d);
+    let card = s.intake_card("r", &m.id).unwrap().unwrap();
+    assert_eq!(
+        card["assistance"],
+        json!([{"node":0,"employee":"xu","reason":"width"}])
+    );
+}
+#[test]
+fn leader_can_recommend_help_but_never_grants_a_call() {
+    let s = fixture();
+    let mut xu = s.get_employee("xu").unwrap().unwrap();
+    xu.model_chain = vec!["fixture/check".into()];
+    s.upsert_employee(&xu).unwrap();
+    let t = request(&s, "offline report");
+    let mut d = plan("main");
+    d["assistance"] = json!([{"node":0,"employee":"xu","reason":"Check layout constraints"}]);
+    let m = reply(&s, &t, d);
+    let card = s.intake_card("r", &m.id).unwrap().unwrap();
+    assert_eq!(card["assistance"][0]["employee"], "xu");
+    assert!(card["plan"]["execution"].is_null());
+    s.create_reviewed(
+        "r",
+        serde_json::from_value(card["plan"].clone()).unwrap(),
+        card["scope"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.conn
+            .query_row("SELECT count(*) FROM work_consults", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
+#[test]
 fn group_visual_is_one_read_only_reply_not_a_handoff() {
     let s = fixture();
     let t = request(&s, "compare formats");

@@ -54,6 +54,7 @@ export function DirectoryReview({ room, members, turns, revision }: { room: Room
 						{members.find((m) => m.id === hold.employeeId)?.name ?? ct("成员已离开")} · {new Date(hold.updated).toLocaleString()}
 					</p>
 					<span className="mr-2 text-danger">
+                        {hold.device && <span className="block">{ct("设备待核对释放")} · {hold.device}</span>}
 						{hold.unknown && <span className="mr-2">{ct("执行结果未知")}</span>}
 						{hold.missing > 0 && (
 							<span>

@@ -1,11 +1,12 @@
 //! A bounded public question to one owner-approved peer, not another agent run.
 use super::*;
 use ledger::fingerprint;
-use rusqlite::OptionalExtension;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Consult {
+    #[serde(default)]
+    pub node: usize,
     pub employee: String,
     pub model: String,
 }
@@ -35,21 +36,27 @@ fn public_line(s: &str) -> bool {
     short(s,640) && s.chars().count()<=160 && !s.chars().any(|c|c.is_control() || matches!(c,'@'|'<'|'>'|'`'|'['|']'|'|'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) && !s.contains("://")
 }
 impl CompanyStore {
-    fn consult_scope(&self, r: &Room, p: &Plan) -> Result<(String, Employee, Employee), String> {
+    fn consult_scope(
+        &self,
+        r: &Room,
+        p: &Plan,
+        ordinal: usize,
+    ) -> Result<(String, Employee, Employee), String> {
         let c = p
             .execution
-            .consult
-            .as_ref()
+            .grants()
+            .find(|c| c.node == ordinal)
             .ok_or("No consultation grant")?;
-        let first = &p.nodes.first().ok_or("Empty task")?.owner;
+        let owner = &p.nodes.get(ordinal).ok_or("Missing step")?.owner;
         r.check_team_ready()?;
         let team = r.team.as_ref().ok_or("Not a managed group")?;
         if r.archived
             || r.kind != RoomKind::Group
             || !p.knowledge.is_empty()
-            || first == &c.employee
+            || p.is_reviewer(owner)
+            || owner == &c.employee
             || p.is_reviewer(&c.employee)
-            || !r.employee_ids.contains(first)
+            || !r.employee_ids.contains(owner)
             || !r.employee_ids.contains(&c.employee)
             || !short(&c.model, 256)
             || !c
@@ -64,7 +71,7 @@ impl CompanyStore {
                 .filter(|e| e.executor() && e.status != EmployeeStatus::Paused)
                 .ok_or_else(|| "Consultation member unavailable".to_string())
         };
-        let sender = get(first)?;
+        let sender = get(owner)?;
         let peer = get(&c.employee)?;
         if peer.model_chain.first() != Some(&c.model) {
             return Err("Consultation model changed".into());
@@ -99,7 +106,8 @@ impl CompanyStore {
                 team.generation,
                 p.id,
                 p.goal,
-                p.nodes[0],
+                ordinal,
+                p.nodes[ordinal],
                 sender.name,
                 sender.model_chain,
                 peer.id,
@@ -113,19 +121,23 @@ impl CompanyStore {
         Ok((scope, sender, peer))
     }
     pub(super) fn allow_consult(&self, r: &Room, p: &Plan) -> Result<(), String> {
-        if p.execution.consult.is_none() {
-            return Ok(());
+        for grant in p.execution.grants() {
+            let (scope, sender, peer) = self.consult_scope(r, p, grant.node)?;
+            self.conn.execute("INSERT INTO work_consults(plan_id,room,rev,source,peer,scope,phase,ordinal) VALUES(?1,?2,1,?3,?4,?5,'ready',?6)",params![p.id,r.id,sender.id,peer.id,scope,grant.node]).map_err(db)?;
         }
-        let (scope, sender, peer) = self.consult_scope(r, p)?;
-        self.conn.execute("INSERT INTO work_consults(plan_id,room,rev,source,peer,scope,phase) VALUES(?1,?2,1,?3,?4,?5,'ready')",params![p.id,r.id,sender.id,peer.id,scope]).map_err(db)?;
         Ok(())
     }
-    fn consult_context(&self, t: &Turn, phase: &str) -> Result<(Employee, Employee), String> {
+    fn consult_context(
+        &self,
+        t: &Turn,
+        phase: &str,
+    ) -> Result<(Employee, Employee, usize), String> {
         let p = self.plan_row(&t.room_id, &t.chain_id)?;
-        let current = p
+        let (ordinal, current) = p
             .turns
-            .first()
-            .and_then(Option::as_ref)
+            .iter()
+            .enumerate()
+            .find_map(|(i, x)| x.as_ref().filter(|v| v.id == t.id).map(|v| (i, v)))
             .ok_or("Missing attempt")?;
         if p.state != "active"
             || p.rev != 1
@@ -138,16 +150,16 @@ impl CompanyStore {
             return Err("Stale consultation".into());
         }
         let room = self.get_room(&t.room_id)?.ok_or("Room missing")?;
-        let (scope, sender, peer) = self.consult_scope(&room, &p.plan)?;
-        let valid:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM work_consults WHERE plan_id=?1 AND room=?2 AND source=?3 AND peer=?4 AND scope=?5 AND phase=?6 AND rev=1)
-            AND NOT EXISTS(SELECT 1 FROM messages WHERE room_id=?2 AND author_kind='owner' AND seq>(SELECT seq FROM messages WHERE id=?7))",params![t.chain_id,t.room_id,t.employee_id,peer.id,scope,phase,t.trigger_message_id],|row|row.get(0)).map_err(db)?;
+        let (scope, sender, peer) = self.consult_scope(&room, &p.plan, ordinal)?;
+        let valid:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM work_consults WHERE plan_id=?1 AND room=?2 AND source=?3 AND peer=?4 AND scope=?5 AND phase=?6 AND rev=1 AND ordinal=?8)
+            AND NOT EXISTS(SELECT 1 FROM messages WHERE room_id=?2 AND author_kind='owner' AND seq>(SELECT seq FROM messages WHERE id=?7))",params![t.chain_id,t.room_id,t.employee_id,peer.id,scope,phase,t.trigger_message_id,ordinal],|row|row.get(0)).map_err(db)?;
         if !valid || peer.status != EmployeeStatus::Idle || current.session_id != t.session_id {
             return Err("Consultation grant expired or peer busy".into());
         }
-        Ok((sender, peer))
+        Ok((sender, peer, ordinal))
     }
     pub(in crate::core::company) fn consult_target(&self, t: &Turn) -> Option<Employee> {
-        self.consult_context(t, "ready").ok().map(|(_, e)| e)
+        self.consult_context(t, "ready").ok().map(|(_, e, _)| e)
     }
     fn post_peer(
         &self,
@@ -186,7 +198,7 @@ impl CompanyStore {
             return Err("Invalid question".into());
         }
         let tx = self.conn.unchecked_transaction().map_err(db)?;
-        let (sender, peer) = self.consult_context(t, "ready")?;
+        let (sender, peer, ordinal) = self.consult_context(t, "ready")?;
         let call_ref = fingerprint(call);
         let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_action_names a JOIN work_dispatches d ON a.turn_id=d.turn_id WHERE a.turn_id=?1 AND a.ref=?2 AND a.name='consult_peer') AND NOT EXISTS(SELECT 1 FROM work_events WHERE turn_id=?1 AND ref=?2 AND kind!='start') AND NOT EXISTS(SELECT 1 FROM work_settlements WHERE turn_id=?1)",params![t.id,call_ref],|r|r.get(0)).map_err(db)?;
         if !valid {
@@ -195,7 +207,7 @@ impl CompanyStore {
         self.verify_execution_device(t)?;
         self.charge_dispatch(t, "consult", 1)?;
         let event = self.post_peer(t, &sender, &peer, text)?;
-        if tx.execute("UPDATE work_consults SET phase='asking',turn_id=?1,trigger_id=?2,call_ref=?3,request_id=?4,recorded=?5 WHERE plan_id=?6 AND phase='ready'",params![t.id,t.trigger_message_id,call_ref,event,now_ms(),t.chain_id]).map_err(db)?!=1{return Err("Duplicate consultation".into())}
+        if tx.execute("UPDATE work_consults SET phase='asking',turn_id=?1,trigger_id=?2,call_ref=?3,request_id=?4,recorded=?5 WHERE plan_id=?6 AND ordinal=?7 AND phase='ready'",params![t.id,t.trigger_message_id,call_ref,event,now_ms(),t.chain_id,ordinal]).map_err(db)?!=1{return Err("Duplicate consultation".into())}
         let input = json!({"role":peer.role,"name":peer.name,"question":text}).to_string();
         if input.len() > 4096 {
             return Err("Question too large".into());
@@ -223,7 +235,7 @@ impl CompanyStore {
             return Err("Invalid peer reply".into());
         }
         let tx = self.conn.unchecked_transaction().map_err(db)?;
-        let (sender, peer) = self.consult_context(t, "asking")?;
+        let (sender, peer, _) = self.consult_context(t, "asking")?;
         if peer.id != job.peer {
             return Err("Peer changed".into());
         }
@@ -257,7 +269,22 @@ impl CompanyStore {
     }
     pub(super) fn exchanges(&self, room: &str, p: &BoardPlan) -> Result<Vec<Exchange>, String> {
         let mut rows = Vec::new();
-        if let Some(q)=self.conn.query_row("SELECT peer,phase,recorded FROM work_consults WHERE plan_id=?1 AND room=?2 AND rev=?3 AND phase!='ready'",params![p.plan.id,room,p.rev],|r|Ok(Exchange{kind:"consult".into(),source:0,target:r.get(0)?,phase:r.get(1)?,at:r.get(2)?,receiver:None})).optional().map_err(db)?{rows.push(q)}
+        let mut questions=self.conn.prepare("SELECT peer,phase,recorded,ordinal FROM work_consults WHERE plan_id=?1 AND room=?2 AND rev=?3 AND phase!='ready' ORDER BY recorded,ordinal LIMIT 4").map_err(db)?;
+        for row in questions
+            .query_map(params![p.plan.id, room, p.rev], |r| {
+                Ok(Exchange {
+                    kind: "consult".into(),
+                    source: r.get(3)?,
+                    target: r.get(0)?,
+                    phase: r.get(1)?,
+                    at: r.get(2)?,
+                    receiver: None,
+                })
+            })
+            .map_err(db)?
+        {
+            rows.push(row.map_err(db)?)
+        }
         let mut sql=self.conn.prepare("SELECT h.dependency,h.ordinal,h.target,h.recorded FROM work_transfers h JOIN work_nodes s ON s.turn_id=h.source AND s.plan_id=h.plan_id JOIN work_nodes t ON t.turn_id=h.receiver AND t.plan_id=h.plan_id WHERE h.plan_id=?1 AND h.room=?2 AND h.rev=?3 ORDER BY h.recorded,h.ordinal,h.dependency LIMIT 66").map_err(db)?;
         for row in sql
             .query_map(params![p.plan.id, room, p.rev], |r| {
@@ -274,6 +301,7 @@ impl CompanyStore {
         {
             rows.push(row.map_err(db)?)
         }
+        rows.sort_by_key(|row| row.at);
         Ok(rows)
     }
 }

@@ -125,7 +125,7 @@ impl CompanyStore {
             || old.plan.independent_review != next.independent_review
             || old.plan.allow_continuation != next.allow_continuation
             || old.plan.workspace_version != next.workspace_version
-            || next.execution.consult.is_some()
+            || next.execution.grants().next().is_some()
             || old.plan.execution.device != next.execution.device
             || old.plan.execution.rework_limit != next.execution.rework_limit
             || (old.plan.execution.dispatch_limit != next.execution.dispatch_limit && !matches!((old.plan.execution.dispatch_limit, next.execution.dispatch_limit),(Some(a),Some(b)) if b>a))
@@ -281,6 +281,7 @@ impl CompanyStore {
         let previous=std::mem::replace(&mut p.plan.nodes[idx].owner,owner.to_owned());
         if p.plan.delivery_owner.as_deref()==Some(&previous) && !p.plan.nodes.iter().any(|n|n.owner==previous){p.plan.delivery_owner=Some(owner.to_owned());}
         p.plan.execution.consult=None;
+        p.plan.execution.consults.clear();
         p.plan.validate_review()?;
         let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
         if tx

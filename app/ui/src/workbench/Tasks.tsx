@@ -16,7 +16,7 @@ import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
 import { Suggestions, AttemptEvidence } from "./Assistance";
-import { type BoardPlan, type Plan, type PlanNode, type PlanAction, progress, readyToStart, removeNode, removeStepChecks, turnName, validReview } from "./policy";
+import { type BoardPlan, type Plan, type PlanNode, type PlanAction, progress, readyToStart, removeNode, removeStepChecks, consultations, turnName, validReview } from "./policy";
 
 export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan; lead?: { plan: Plan; scope: string; understanding: string; snapshot: string } };
 
@@ -39,7 +39,7 @@ export function PlanEditor({
 	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
-			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,consult:undefined}}) ??
+			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,consult:undefined,consults:undefined}}) ??
             initial.lead?.plan ?? {
 				kind: initial.kind,
 				goal: initial.goal,
@@ -49,7 +49,7 @@ export function PlanEditor({
 			},
 	);
 	const interrupt = initial.previous?.turns.some((t) => t?.status === "running") ?? false;
-	const change = (i: number, patch: Partial<PlanNode>) => set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)) }));
+	const change = (i: number, patch: Partial<PlanNode>) => set((p) => ({ ...p, nodes: p.nodes.map((n, k) => (i === k ? { ...n, ...patch } : n)),execution:patch.owner?{...p.execution,consult:undefined,consults:consultations(p).filter(c=>c.node!==i)}:p.execution }));
 	return (
 		<div className="staff workbench-scope">
 			<Sheet
@@ -58,7 +58,7 @@ export function PlanEditor({
 				wide
 				off={
 					stale ||
-                    (!!plan.execution?.consult && !people.some(e=>e.id===plan.execution?.consult?.employee && e.model_chain?.[0]===plan.execution?.consult?.model && e.status!=="paused")) ||
+                    consultations(plan).some(c=>!people.some(e=>e.id===c.employee && e.model_chain?.[0]===c.model && e.status!=="paused")) ||
 					!readyToStart(
 						plan,
 						people.map((p) => p.id),
@@ -132,14 +132,14 @@ export function PlanEditor({
 					)}
 					{plan.delivery_owner && <label className="flex flex-wrap items-center gap-2">{ct("交付负责人")}<select aria-label={ct("交付负责人")} value={plan.delivery_owner} onChange={(e)=>set({...plan,delivery_owner:e.target.value})}><option disabled value={plan.delivery_owner} hidden>{people.find(p=>p.id===plan.delivery_owner)?.name??ct("待指派")}</option>{people.filter(p=>plan.nodes.some((n,i)=>n.owner===p.id&&(!plan.independent_review||i!==plan.nodes.length-1))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     {plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
-					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge }))} />
+					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge, execution:knowledge.length?{...p.execution,consults:undefined,consult:undefined}:p.execution }))} />
 					<ExecutionEditor people={room.team?people:[]}
 						plan={plan}
 						previous={initial.previous?.plan.execution}
 						revising={!!initial.previous}
 						change={(execution) => set((p) => ({ ...p, execution }))}
 					/>
-					{!initial.lead && <Suggestions roomId={room.id} plan={plan} people={people} apply={set} />}
+					{!initial.lead && <Suggestions roomId={room.id} plan={plan} people={people} apply={next=>set({...next,execution:{...next.execution,consult:undefined,consults:undefined}})} />}
 					{plan.nodes.map((n, i) => (
 						<div key={i} className="flex flex-col gap-2 rounded-lg bg-muted p-3">
 							<div className="flex items-center gap-2">
@@ -155,7 +155,7 @@ export function PlanEditor({
 								{plan.nodes.length > 1 && (
 									<button
 										title={ct("移除节点")}
-										onClick={() => set((p) => ({ ...p, nodes: removeNode(p.nodes, i), quality_checks: removeStepChecks(p.quality_checks ?? [], i) }))}
+										onClick={() => set((p) => ({ ...p, nodes: removeNode(p.nodes, i), execution:{...p.execution,consults:undefined,consult:undefined}, quality_checks: removeStepChecks(p.quality_checks ?? [], i) }))}
 									>
 										<MIcon name="close" />
 									</button>
@@ -212,7 +212,7 @@ export function PlanEditor({
 							type="button"
 							className="co-btn is-sm"
 							aria-pressed={!!plan.independent_review}
-							onClick={() => set({ ...plan, independent_review: !plan.independent_review })}
+							onClick={() => set({ ...plan, independent_review: !plan.independent_review, execution:{...plan.execution,consult:undefined,consults:undefined} })}
 						>
 							<MIcon name={plan.independent_review ? "check_circle" : "radio_button_unchecked"} />
 							{ct("最后一步独立复核交付文本")}
@@ -343,7 +343,7 @@ export function Tasks({
 											{p.knowledge_stale && <p className="text-danger">{ct("资料已变更或授权失效。旧结果仅供核对，继续前请修订任务。")}</p>}
 										</div>
 									)}
-									<ExecutionStatus item={p} />
+									<ExecutionStatus item={p} members={members}/>
                                     <Cooperation item={p} members={members}/>
 									<QualityResults plan={p} />
 									{p.acceptance && (

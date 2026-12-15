@@ -4,6 +4,19 @@ import { peerConsult } from "../app/pi-host/peer-consult.mjs";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 const { validExecution } = loadTsCommonJs("app/ui/src/workbench/policy.ts");
 const id = "company-room-chen:work:abc-123";
+test("node grants are distinct, bounded, and budgeted per question", () => {
+	const nodes = [{ owner: "chen" }, { owner: "xu" }, { owner: "li" }];
+	const a = { node: 0, employee: "xu", model: "test/small" },
+		b = { node: 1, employee: "chen", model: "test/small" };
+	const check = (consults, dispatch_limit = 5, other = {}) => validExecution({ nodes, execution: { consults, dispatch_limit }, ...other });
+	assert.ok(check([a, b]));
+	assert.ok(!check([a, b], 4));
+	assert.ok(!check([a, a]));
+	assert.ok(!check([{ ...b, node: 0 }]));
+	assert.ok(!check([{ ...b, node: 3 }]));
+	assert.ok(!check([{ ...a, node: 2 }], 5, { independent_review: true }));
+	assert.ok(!check([a], 5, { knowledge: [{}] }));
+});
 function fixture() {
 	const events = [];
 	let tool;
