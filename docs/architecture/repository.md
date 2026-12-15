@@ -20,6 +20,12 @@ The GitHub card under External connections separates public commit profiles from
 
 The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
 
+## Employee reply projection
+
+Company service progress remains in the ledger rather than being broadcast as chat text. The existing tool-free host requests can return an optional bounded visual in conversational replies. core/company/communication.rs validates it alongside the short lines before recording one message. store.rs derives reply_picture only from the same turn, room and designated reader. No new IPC or database migration is required.
+
+The employee UI uses workbench/bubblePolicy.ts for Markdown syntax and presentation sequencing, ReplyBubbles.tsx for live reveal, BubbleContent.tsx for an explicit GFM node allowlist, and reply.css for scoped layouts. Reuse MarkdownCodeBlock, DiagramBlock and MermaidBlock without inheriting session file-link permissions. The timeline retains the original permitted reply. See tests/ReplyBubbles.test.mjs and the native intake and dialogue tests.
+
 ## Room planning
 
 **Next design, not yet shipped:** [Team organization and communication](team-collaboration.md) and [rollout and acceptance plan](team-rollout.md). The target replaces the optional planning mode with a persistent project lead, room-specific forms of address and a separate conversation layer. The description below is the current implementation.

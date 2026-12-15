@@ -7,6 +7,18 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+ "放大查看":"Enlarge",
+ "正在读取图片":"Loading image",
+ "图片不可用或未授权":"Image unavailable or not authorized",
+ "图表无法预览，查看源文":"Preview unavailable. Show diagram source",
+ "数据表":"Data table",
+ "工作台查看原文":"Read original in workbench",
+ "展开全文":"Show full reply",
+ "收起全文":"Collapse reply",
+ "回复原文":"Original reply",
+ "返回时间线":"Back to timeline",
+ "展开代码":"Show code",
+ "请核对完整回复中的风险或待确认事项":"Review the full reply for risks or pending decisions.",
 	"交付负责人": "Delivery owner",
 	"说说需求，或 @ 一位同事直接交流": "Describe a request or @ a teammate directly",
 	"需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。": "Requests and team profiles go to the lead model. Charges may apply. Plans require approval.",

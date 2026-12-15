@@ -168,7 +168,7 @@ function Timeline({ turns, messages, members, plans }: { turns: Turn[]; messages
 							</small>
 						</summary>
 						<div className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-caption">
-							{t.error || t.output || ct("暂无回复")}
+							{t.error && <p className="text-danger">{t.error}</p>}{t.output || (!t.error && ct("暂无回复"))}
 							{t.tools.map((v, k) => (
 								<p key={k} className={v.failed ? "text-danger" : "text-secondary"}>
 									{v.name} · {v.summary} · {v.duration_ms}ms
@@ -217,6 +217,7 @@ export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 }
 /** One resizable right column shared by groups, DMs and HR. */
 export function Workbench({
+ source,closeSource,
  leader,
 	board,
 	room,
@@ -231,6 +232,7 @@ export function Workbench({
 	profile,
 }: {
 	board: ReturnType<typeof useRoomPlans>;
+ source?: Message; closeSource:()=>void;
  leader?:Employee;
 	room: Room;
 	members: Employee[];
@@ -378,7 +380,7 @@ export function Workbench({
 					</button>
 				))}
 			</nav>
-			<div className="min-h-0 flex-1 overflow-y-auto p-5" key={panel}>
+			<div className="min-h-0 flex-1 overflow-y-auto p-5" key={panel+ (source?.id??"")}>
 				{error && (
 					<p role="alert" className="text-danger">
 						{error}
@@ -411,7 +413,7 @@ export function Workbench({
 				) : panel === "versions" ? (
 					<Versions room={room} />
 				) : panel === "timeline" ? (
-					<Timeline turns={turns} messages={messages} members={members} plans={plans} />
+					source ? <section className="reply-source"><button className="co-btn is-sm mb-3" onClick={closeSource}>{ct("返回时间线")}</button><h3>{ct("回复原文")} · {new Date(source.created_at).toLocaleTimeString()}</h3><div className="whitespace-pre-wrap break-words">{source.body}</div></section> : <Timeline turns={turns} messages={messages} members={leader?[leader,...members]:members} plans={plans} />
 				) : panel === "tasks" || panel === "acceptance" ? (
 					<Tasks
 						reviewing={panel === "acceptance"}

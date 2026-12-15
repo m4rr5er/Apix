@@ -177,6 +177,41 @@ fn plan(kind: &str) -> Value {
     json!({"intent":kind,"lines":["我建议分两步。"],"criteria":"offline preview","delivery":"chen","nodes":[{"owner":"chen","title":"prepare","after":[]},{"owner":"xu","title":"verify","after":[0]}]})
 }
 #[test]
+fn reply_image_is_bound_to_the_trigger_room_and_reader() {
+    let s = fixture();
+    let t = request(&s, "view");
+    let msg = reply(&s, &t, json!({"intent":"chat","lines":["Example."]}));
+    let last = || s.list_messages("r", None, 1).unwrap().pop().unwrap();
+    assert_eq!(last().id, msg.id);
+    assert!(last().reply_picture.is_none());
+    s.conn.execute("INSERT INTO room_images(message_id,room_id,employee_id,png) VALUES(?1,'r','chen',X'00')",[&t.trigger_message_id]).unwrap();
+    assert!(last().reply_picture.is_none());
+    s.conn
+        .execute(
+            "UPDATE room_images SET employee_id=?1,room_id='other'",
+            [LEADER_ID],
+        )
+        .unwrap();
+    assert!(last().reply_picture.is_none());
+    s.conn
+        .execute("UPDATE room_images SET room_id='r'", [])
+        .unwrap();
+    assert_eq!(last().reply_picture, Some(t.trigger_message_id));
+}
+#[test]
+fn group_visual_is_one_read_only_reply_not_a_handoff() {
+    let s = fixture();
+    let t = request(&s, "compare formats");
+    let table = "| Item | Owner |\n|--|--|\n| HTML | @chen |";
+    let v = json!({"intent":"chat","lines":["Here it is.","Which one?"],"visual":{"after":1,"markdown":table}});
+    let m = reply(&s, &t, v);
+    assert_eq!(m.body, format!("Here it is.\n\n{table}\n\nWhich one?"));
+    assert!(m.mentions.is_empty());
+    assert!(s.intake_card("r", &m.id).unwrap().is_none());
+    assert!(s.active_turns("r").unwrap().is_empty());
+    assert!(s.plans("r").unwrap().is_empty());
+}
+#[test]
 fn group_clarifies_before_one_approved_dispatch() {
     let s = fixture();
     let t = request(&s, "offline report");

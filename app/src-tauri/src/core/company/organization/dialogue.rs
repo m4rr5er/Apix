@@ -15,6 +15,7 @@ struct Proposal {
 #[serde(deny_unknown_fields)]
 struct Reply {
     lines: Vec<String>,
+    visual: Option<super::super::communication::Visual>,
     draft: Option<Proposal>,
 }
 
@@ -61,18 +62,11 @@ impl CompanyStore {
         t: &Turn,
         raw: &str,
     ) -> Result<(), String> {
-        if raw.len() > 8192 {
+        if raw.len() > 16384 {
             return Err("Leader reply exceeds limit".into());
         }
         let reply: Reply = serde_json::from_str(raw).map_err(|_| "Invalid leader response")?;
-        if reply.lines.is_empty()
-            || reply.lines.len() > 4
-            || reply.lines.iter().any(|s| {
-                s.trim().is_empty() || s.chars().count() > 120 || s.chars().any(char::is_control)
-            })
-        {
-            return Err("Invalid leader reply".into());
-        }
+        let body = super::super::communication::compose(&reply.lines, 4, reply.visual, reply.draft.is_none())?;
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let live = self.get_room(&room.id)?.ok_or("Missing room")?;
         let staff = self.get_employee(&e.id)?.ok_or("Missing employee")?;
@@ -104,7 +98,6 @@ impl CompanyStore {
         {
             return Err("Leader instruction changed".into());
         }
-        let body = reply.lines.join("\n\n");
         let mut msg = Message::new(
             &room.id,
             source.seq + 1,

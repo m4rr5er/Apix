@@ -79,6 +79,7 @@ export type Message = {
 	body: string;
 	mentions: Mention[];
 	image_reader?: string | null;
+	reply_picture?: string;
 	turn_id: string | null;
 	created_at: number;
 };

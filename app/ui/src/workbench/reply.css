@@ -1,0 +1,146 @@
+.co-turn .reply-bubble {
+	box-sizing: border-box;
+	white-space: normal;
+	min-width: 0;
+	max-width: 100%;
+}
+.co-turn .reply-bubble.is-wide {
+	width: min(100%, 560px);
+	padding: 8px;
+}
+.reply-bubble .reply-p {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.reply-bubble .reply-link {
+	color: var(--fg-70);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.reply-bubble .reply-heading {
+	font-size: 1.08em;
+}
+.reply-bubble blockquote {
+	margin: 4px 0;
+	padding-left: 12px;
+	border-left: 3px solid var(--fg-30);
+	color: var(--fg-70);
+}
+.reply-bubble :is(ol, ul) {
+	margin: 0;
+	padding-inline-start: 20px;
+	list-style: revert;
+}
+.reply-bubble li + li {
+	margin-top: 4px;
+}
+.reply-inline {
+	font: 0.94em var(--font-mono);
+	background: var(--bg-2);
+	padding: 2px 4px;
+	border-radius: 4px;
+}
+.reply-grid {
+	border-radius: 8px;
+	overflow: auto;
+	max-height: 340px;
+	background: var(--bg-2);
+}
+.reply-grid table {
+	border-collapse: separate;
+	border-spacing: 0;
+	width: 100%;
+	font-size: 0.94em;
+	font-variant-numeric: tabular-nums;
+}
+.reply-grid :is(th, td) {
+	min-width: 76px;
+	max-width: 320px;
+	padding: 8px 12px;
+	vertical-align: top;
+	overflow-wrap: break-word;
+}
+.reply-grid th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	color: var(--fg-70);
+	font-weight: 600;
+	background: color-mix(in srgb, var(--bg-2) 94%, var(--fg-70));
+}
+.reply-grid td {
+	border-top: 1px solid color-mix(in srgb, var(--fg-30) 38%, transparent);
+}
+.reply-grid tr:hover td {
+	background: color-mix(in srgb, var(--fg-30) 14%, transparent);
+}
+.reply-grid td[style*="right"] {
+	white-space: nowrap;
+}
+.reply-photo {
+	display: block;
+	padding: 0;
+	border: 0;
+	background: none;
+	cursor: zoom-in;
+	max-width: 100%;
+	margin: auto;
+}
+.reply-photo img {
+	display: block;
+	max-width: 100%;
+	max-height: 320px;
+	object-fit: contain;
+	border-radius: 8px;
+}
+.reply-bubble :is(.md-code, .mmd-block) {
+	margin: 0;
+	max-width: 100%;
+}
+.reply-bubble .mmd-canvas svg {
+	max-width: 100%;
+	height: auto;
+}
+.reply-bubble :is(.md-code-body, pre) {
+	max-height: 360px;
+	overflow: auto;
+}
+.reply-code summary {
+	cursor: pointer;
+	padding: 4px 8px;
+	color: var(--fg-70);
+}
+.reply-note {
+	display: block;
+	padding: 4px 8px;
+	color: var(--fg-70);
+	font-size: 12px;
+}
+.reply-more {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.reply-alert {
+	width: 100%;
+	color: var(--err);
+	font-size: 12px;
+}
+.reply-source {
+	overflow-wrap: anywhere;
+}
+.reply-source h3 {
+	font-size: 12px;
+	color: var(--fg-70);
+	margin-bottom: 12px;
+}
+.co-turn .co-turn-head {
+	max-width: 100%;
+	flex-wrap: wrap;
+	overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+	.co-turn .co-typing i {
+		animation: none;
+	}
+}

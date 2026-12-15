@@ -26,7 +26,10 @@
     "elkjs": "^0.9.3",
     "jotai": "^3.0.2",
     "lucide-react": "0.577.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
     "mermaid": "^11.16.1",
+    "micromark-extension-gfm": "^3.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "streamdown": "^2.5.0"
@@ -34,6 +37,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.3.11",
     "@tauri-apps/cli": "^2.13.0",
+    "@types/mdast": "^4.0.4",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",

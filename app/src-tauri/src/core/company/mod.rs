@@ -14,6 +14,7 @@
 //! - `context`    上下文装配（预算内拼 prompt）
 //! - `service`    运行时编排（队列 → pi 回合 → 消息 → 接力）
 
+mod communication;
 pub mod context;
 pub mod cover;
 pub mod hr_endpoint;

@@ -93,8 +93,11 @@ function RoomView() {
 	const readRef = useRef<string | null>(null);
 	/** 正在看这个房间时新消息进来 → 也要清未读，但别每条都打 IPC */
 	const lastClearRef = useRef(0);
-	/** 正在流式的回合文本：turnId → 快照（message_update 推的是全量，直接替换） */
-	const [stream, setStream] = useState<Record<string, string>>({});
+	const [source,openSource]=useState<string|null>(null);
+	const lastSequence=useRef<number|null>(null);
+	const newest=messages.at(-1);
+	const fresh=lastSequence.current!==null && newest && newest.seq>lastSequence.current && !sender && !query && !document.hidden ? newest.id : null;
+	useLayoutEffect(()=>{ if(room)lastSequence.current=newest?.seq??0; },[room,newest]);
 	/** 已加载的最早一条 seq（用于「加载更早」） */
 	const [earliest, setEarliest] = useState<number | null>(null);
 	const [loadingMore, setLoadingMore] = useState(false);
@@ -113,6 +116,7 @@ function RoomView() {
 		setOpenRoomIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
 	}, [roomId, setOpenRoomIds]);
 
+	useEffect(()=>{ if(drawer!=="timeline")openSource(null); },[drawer]);
 	const load = useCallback(async () => {
 		if (!roomId) return;
 		const ticket = ++request.current;
@@ -144,7 +148,7 @@ function RoomView() {
 		void load();
 	}, [load]);
 
-	// Filter before applying streamed snapshots; coalesce non-stream notifications for this room.
+	// Only settled messages reach the chat. Coalesce state notifications for this room.
 	useEffect(() => {
 		let un: (() => void) | undefined;
 		let disposed = false;
@@ -152,12 +156,6 @@ function RoomView() {
 		void listen<{ kind: string; roomId?: string; turnId?: string; text?: string }>("company://changed", (ev) => {
 			const kind = ev.payload?.kind ?? "";
 			if (disposed || (ev.payload?.roomId && ev.payload.roomId !== roomId)) return;
-			// 流式事件只更新本地快照，绝不触发 IPC 重取（否则每个 token 打一轮 4 个 IPC）
-			if (kind === "turn-text" && ev.payload.turnId) {
-				const { turnId, text } = ev.payload;
-				setStream((prev) => (prev[turnId] === text ? prev : { ...prev, [turnId]: text ?? "" }));
-				return;
-			}
 			if (kind === "turn-tool" || kind === "turn-text") return;
 			if (!reloadTimer)
 				reloadTimer = window.setTimeout(() => {
@@ -207,20 +205,6 @@ function RoomView() {
 		if (!el) return;
 		stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
 	};
-
-	// 回合一旦结束，清掉它的流式快照（正文已经落到消息里）
-	useEffect(() => {
-		const live = new Set(turns.filter((t) => t.status === "running" || t.status === "queued").map((t) => t.id));
-		setStream((prev) => {
-			const next: Record<string, string> = {};
-			let changed = false;
-			for (const [k, v] of Object.entries(prev)) {
-				if (live.has(k)) next[k] = v;
-				else changed = true;
-			}
-			return changed ? next : prev;
-		});
-	}, [turns]);
 
 	const roomAsks = useMemo(() => (roomId ? asks.filter((a) => a.sessionId.startsWith(`company-${roomId}-`)) : []), [asks, roomId]);
 
@@ -530,7 +514,7 @@ function RoomView() {
 									return (
 										<div key={m.id} style={{ display: "contents" }}>
 											{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
-                                            <MessageRow
+                                            <MessageRow latest={newest?.id===m.id} live={fresh===m.id} read={()=>{openSource(m.id);setDrawer("timeline")}}
                                                 intake={group && m.proposal && m.author_id===leader?.id && <IntakeCard room={room} members={members} message={m} card={m.proposal} plans={board.plans} edit={openPlan} stale={room.archived||m.id!==messages.at(-1)?.id||!board.ready||!!board.error} reload={async()=>{board.refresh(n=>n+1);await load()}}/>}
             canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===messages.at(-1)?.id}
 												hrDraft={
@@ -555,7 +539,7 @@ function RoomView() {
 								})}
 								{pendingTurns.map((t) => (
 									<div key={t.id}>
-										<TypingRow turn={t} employee={roster[t.employee_id]} streamed={stream[t.id]} />
+										<TypingRow turn={t} employee={roster[t.employee_id]} />
 										<div style={{ paddingLeft: 38, marginTop: 2 }}>
 											<button
 												className="co-btn is-ghost is-sm"
@@ -780,14 +764,14 @@ function RoomView() {
 					</div>
 				</section>
 				{drawer && (
-					<Workbench leader={leader}
+					<Workbench leader={leader} source={source?messages.find(m=>m.id===source):undefined} closeSource={()=>openSource(null)}
 						board={board}
 						room={room}
 						members={members}
 						messages={messages}
 						turns={turns}
 						panel={drawer}
-						select={setDrawer}
+						select={panel=>{openSource(null);setDrawer(panel)}}
 						openPlan={openPlan}
 						files={<RoomFiles room={room} />}
 						invite={() => setInviteOpen(true)}

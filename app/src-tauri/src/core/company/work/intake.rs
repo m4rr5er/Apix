@@ -14,6 +14,7 @@ mod tests;
 struct Decision {
     intent: String,
     lines: Vec<String>,
+    visual: Option<super::super::communication::Visual>,
     #[serde(default)]
     criteria: String,
     #[serde(default)]
@@ -97,7 +98,7 @@ impl CompanyStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         let question:Option<String>=self.conn.query_row("SELECT m.body FROM group_intake i JOIN messages m ON m.id=i.reply JOIN messages source ON source.room_id=m.room_id AND source.seq=m.seq+1 WHERE source.id=?1 AND i.room=?2 AND i.generation=?3 AND json_extract(i.card,'$.kind')='ask'",params![t.trigger_message_id,room,team.generation],|row|row.get(0)).optional().map_err(db)?;
-        let text=json!({"request":goal,"previousQuestion":question,"manager":{"role":lead.role,"scope":lead.purpose},"people":people,"active":active}).to_string();
+        let text=json!({"request":goal,"previousQuestion":question,"manager":{"role":lead.role,"scope":lead.purpose,"style":lead.system_prompt.chars().take(1200).collect::<String>()},"people":people,"active":active}).to_string();
         if text.len() > 24576 {
             return Err("需求过长，请缩小范围".into());
         }
@@ -109,20 +110,14 @@ impl CompanyStore {
         }
         let d: Decision =
             serde_json::from_str(raw).map_err(|_| "负责人未返回有效建议，没有派工")?;
-        if !(1..=3).contains(&d.lines.len())
-            || d.lines.iter().any(|s| {
-                s.trim().is_empty() || s.chars().count() > 120 || s.chars().any(char::is_control)
-            })
-        {
-            return Err("Invalid response lines".into());
-        }
+        let mut body =
+            super::super::communication::compose(&d.lines, 3, d.visual, d.intent == "chat")?;
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let (goal, _, current) = self.intake_context(t)?;
         if current != input {
             return Err("需求已变化，请重新核对".into());
         }
         let room = &t.room_id;
-        let mut body = d.lines.join("\n\n");
         let mut card = match d.intent.as_str() {
             "chat" | "ask" if d.nodes.is_empty() && d.target.is_empty() => json!({"kind":d.intent}),
             "revise" if d.nodes.is_empty() && !d.target.is_empty() => {

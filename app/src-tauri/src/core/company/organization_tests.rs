@@ -266,6 +266,43 @@ fn service(dir: &tempfile::TempDir) -> std::sync::Arc<CompanyService> {
     )
 }
 #[test]
+fn private_visual_survives_reopen_without_a_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(&dir);
+    svc.ensure_core_staff().unwrap();
+    let e = svc
+        .patch_profile(
+            LEADER_ID,
+            serde_json::from_value(json!({"model_chain":["fixture/lead"]})).unwrap(),
+        )
+        .unwrap();
+    let room = svc
+        .create_room(
+            serde_json::from_value(json!({"kind":"dm","title":"Visual","employeeIds":[LEADER_ID]}))
+                .unwrap(),
+        )
+        .unwrap();
+    let owner = Message::new(&room.id, 1, AuthorKind::Owner, None, "画一个流程图");
+    let turn:Turn=serde_json::from_value(json!({"id":"dm-visual","room_id":room.id,"chain_id":owner.id,"trigger_message_id":owner.id,"employee_id":LEADER_ID,"reason":"owner-dm","depth":0,"status":"running","tool_count":0,"created_at":1})).unwrap();
+    let graph = "```mermaid\nflowchart LR\nA --> B\n```";
+    {
+        let store = svc.lock();
+        store.insert_message(&owner).unwrap();
+        store.insert_turn(&turn).unwrap();
+        let raw = json!({"lines":["分两步。"],"visual":{"after":1,"markdown":graph},"draft":null})
+            .to_string();
+        store.publish_dialogue(&room, &e, &turn, &raw).unwrap();
+        assert!(store.publish_dialogue(&room, &e, &turn, &raw).is_err());
+    }
+    drop(svc);
+    let reopened = service(&dir);
+    let rows = reopened.list_messages(&room.id, None, 20).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].body, format!("分两步。\n\n{graph}"));
+    assert!(rows[1].leader_card.is_none());
+    assert_eq!(reopened.list_employees().unwrap().len(), 2);
+}
+#[test]
 fn builtin_leader_is_unique_and_protected() {
     let dir = tempfile::tempdir().unwrap();
     let svc = service(&dir);

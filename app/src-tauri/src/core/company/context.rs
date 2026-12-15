@@ -80,6 +80,7 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
         if i.room.kind == super::types::RoomKind::Dm { "私聊" } else { "群聊" }
     ));
 
+    out.push_str("像同事聊天，用你自己的语气，通常一两句，一句一段。不要固定开场或假报进度，不要输出推理过程或工具参数。先说结论和重要风险，详细报告另起段。用户要的表用 Markdown 表格，流程图用 diagram JSON 围栏（nodes: id,label；edges: from,to），趋势图用 mermaid xychart-beta 围栏。不要编数据。仅在需要回显本次收到的图片时用 ![原图](attachment:input)，不使用外部图片地址。\n");
     if i.room.team.is_some() {
         out.push_str("如需直接称呼群主，只在回复开头使用‘老板，’或‘Boss, ’作为称呼，应用会按本群偏好显示。不要在每次回复中重复称呼。\n");
     }

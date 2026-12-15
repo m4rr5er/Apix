@@ -677,7 +677,10 @@ impl CompanyStore {
             .prepare(
                 "SELECT id,room_id,seq,author_kind,author_id,body,mentions,turn_id,created_at,
                         (SELECT employee_id FROM room_images WHERE message_id=messages.id AND room_id=messages.room_id),
-                        (SELECT address FROM message_addresses WHERE message=messages.id)
+                        (SELECT address FROM message_addresses WHERE message=messages.id),
+                        (SELECT p.message_id FROM turns t JOIN room_images p ON p.message_id=t.trigger_message_id
+                         WHERE t.id=messages.turn_id AND t.employee_id=messages.author_id
+                         AND t.room_id=messages.room_id AND p.room_id=t.room_id AND p.employee_id=t.employee_id)
                  FROM messages WHERE room_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
             )
             .map_err(|e| e.to_string())?;
@@ -695,6 +698,7 @@ impl CompanyStore {
                     body: r.get(5)?,
                     mentions: parse_vec::<Mention>(&r.get::<_, String>(6)?),
                     image_reader:r.get(9)?,
+                    reply_picture:r.get(11)?,
                     turn_id: r.get(7)?,
                     created_at: r.get::<_, i64>(8)? as u64,
                 })

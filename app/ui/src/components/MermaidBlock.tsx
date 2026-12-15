@@ -17,6 +17,8 @@ import { useEffect, useRef, useState, createContext, useContext } from "react";
 
 /// the streaming flag is set at the Streamdown call site — during streaming a
 /// mermaid fence is incomplete syntax and must not be parse-attempted
+import { DiagramLightbox } from "./DiagramLightbox";
+import { ct } from "../companyCopy";
 export const MermaidStreamingContext = createContext(false);
 
 type MermaidApi = typeof import("mermaid").default;
@@ -141,7 +143,8 @@ function themeConfig() {
   };
 }
 
-export function MermaidBlock({ source }: { source: string }) {
+export function MermaidBlock({ source, compact=false }: { source: string; compact?:boolean }) {
+  const [zoom,setZoom]=useState(false);
   const streaming = useContext(MermaidStreamingContext);
   const epoch = useThemeEpoch();
   const [svg, setSvg] = useState<string | null>(null);
@@ -156,7 +159,7 @@ export function MermaidBlock({ source }: { source: string }) {
   useEffect(() => {
     if (streaming) return;
     const light = document.documentElement.dataset.theme === "light";
-    const key = (light ? "light:" : "dark:") + source;
+    const key = (compact ? "bubble:" : "") + (light ? "light:" : "dark:") + source;
     const hit = cacheGet(key);
     if (hit) {
       setSvg(hit);
@@ -174,11 +177,15 @@ export function MermaidBlock({ source }: { source: string }) {
         const m = await loadMermaid();
         if (dead || seq !== seqRef.current) return;
         const { config } = themeConfig();
+        const fg=cssVar("--fg-70",config.themeVariables.primaryTextColor);
+        const accent=cssVar("--room-send",fg);
+        const axis={xAxisLineColor:fg,xAxisLabelColor:fg,xAxisTitleColor:fg,xAxisTickColor:fg,yAxisLineColor:fg,yAxisLabelColor:fg,yAxisTitleColor:fg,yAxisTickColor:fg};
         m.initialize({
           startOnLoad: false,
           securityLevel: "strict",
           fontFamily: "MiSans VF, Segoe UI, Microsoft YaHei, sans-serif",
           ...config,
+          ...(compact ? {xyChart:{width:640,height:284,titleFontSize:18},themeVariables:{...config.themeVariables,xyChart:{...axis,backgroundColor:"transparent",titleColor:fg,plotColorPalette:[accent,fg,cssVar("--ok",fg)].join(",")}}}:{}),
         });
         const id = "mmd-" + ++idSeq;
         const { svg: rendered } = await m.render(id, source);
@@ -229,6 +236,7 @@ export function MermaidBlock({ source }: { source: string }) {
   return (
     <div className="mmd-block">
       <div className="mmd-toolbar">
+        {compact && <button type="button" className="mmd-tool" onClick={()=>setZoom(true)}>{ct("放大查看")}</button>}
         <button
           type="button"
           className="mmd-tool"
@@ -250,7 +258,8 @@ export function MermaidBlock({ source }: { source: string }) {
           {copied === "img" ? "已复制" : "复制图片"}
         </button>
       </div>
-      <div className="mmd-canvas" dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className={compact?"mmd-canvas dg-clickable":"mmd-canvas"} onClick={compact?()=>setZoom(true):undefined} dangerouslySetInnerHTML={{ __html: svg }} />
+      {zoom && <DiagramLightbox svg={svg} onClose={()=>setZoom(false)} onCopyImage={()=>void copyAsImage(svg,setCopied)}/>}
     </div>
   );
 }

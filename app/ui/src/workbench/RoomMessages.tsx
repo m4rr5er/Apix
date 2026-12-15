@@ -1,4 +1,4 @@
-import { addressed } from "../pages/groupPolicy";
+import { ReplyBubbles } from "./ReplyBubbles";
 import { LeaderProposal } from "./LeaderProposal";
 import { useState } from "react";
 import { ct } from "../companyCopy";
@@ -7,7 +7,7 @@ import { companyApi, type Employee, type Message, type Turn } from "../company";
 import { bridge } from "../bridge";
 import { SentPicture } from "./Pictures";
 import { MIcon } from "../components/MIcon";
-import { chatLines, roleCard, samplePortrait } from "../roomAppearance";
+import { roleCard, samplePortrait } from "../roomAppearance";
 type Roster = Record<string, Employee>;
 export function MessageRow({
  intake,
@@ -18,6 +18,7 @@ export function MessageRow({
 	turn,
 	roster,
 	roomCwd,
+ live, latest, read,
 	expanded,
 	onToggleProcess,
 	onRetry,
@@ -30,6 +31,7 @@ export function MessageRow({
 	turn?: Turn;
 	roster: Roster;
 	roomCwd: string | null;
+ live:boolean; latest:boolean; read:()=>void;
 	expanded: boolean;
 	onToggleProcess: () => void;
 	onRetry?: () => void;
@@ -73,12 +75,8 @@ export function MessageRow({
 						</button>
 					)}
 				</div>
-				{(card && !card.intro ? [] : chatLines(card?.intro ?? addressed(message.body,group ? message.address : undefined))).map((line, i) => (
-					<div key={i} className="co-bubble-them max-w-full rounded-[4px_15px_15px_15px] bg-muted px-[14px] py-2 text-body leading-[1.65]">
-						{renderMentions(line)}
-					</div>
-				))}
-				{intake}
+				<ReplyBubbles latest={latest} id={message.id} body={card ? card.intro ?? "" : message.body} address={group ? message.address : undefined} live={live && !card && !message.proposal && !message.leader_card && !turn?.error} read={read} input={message.reply_picture ? {room:message.room_id,message:message.reply_picture}:undefined}/>
+                {intake}
                 {message.leader_card && !group && emp?.id==="builtin-project-leader" && <LeaderProposal key={message.leader_card.revision+message.leader_card.state} card={message.leader_card} room={message.room_id} message={message.id} active={!!canRegister}/> }
                 {card && (
 					<article className="w-80 max-w-full break-words rounded-xl border border-solid border-edge bg-paper p-4 text-control">
@@ -113,6 +111,7 @@ export function MessageRow({
 					</article>
 				)}
 				{(() => {
+					if (/[|`[<]|~~~|data:image/i.test(message.body)) return null;
 					const files = extractDeliverables(message.body).slice(0, 3);
 					if (!files.length) return null;
 					return (
@@ -243,7 +242,7 @@ export function ApprovalCard({
 	);
 }
 
-export function TypingRow({ turn, employee, streamed }: { turn: Turn; employee?: Employee; streamed?: string }) {
+export function TypingRow({ turn, employee }: { turn: Turn; employee?: Employee }) {
 	return (
 		<div className="co-turn gap-[10px]">
 			<div style={{ paddingTop: 1 }}>
@@ -254,20 +253,7 @@ export function TypingRow({ turn, employee, streamed }: { turn: Turn; employee?:
 					<span className="co-turn-name">{employee?.name ?? "员工"}</span>
 					<span className="co-turn-model">{ct(turn.status === "queued" ? "排队中" : "工作中")}</span>
 				</div>
-				{streamed && streamed.trim() ? (
-					<div className="co-bubble-them rounded-[4px_15px_15px_15px] bg-muted text-body leading-[1.65]" style={{ opacity: 0.92 }}>
-						{streamed}
-					</div>
-				) : (
-					<div className="co-typing">
-						<i />
-						<i />
-						<i />
-					</div>
-				)}
-				<div className="co-typing-note">
-					{turn.status === "queued" ? "等前面的人说完" : turn.depth > 0 ? `第 ${turn.depth} 跳接力 · 正在处理` : "正在处理"}
-				</div>
+				{turn.status === "running" && <div className="co-typing" aria-hidden="true"><i /><i /><i /></div>}
 			</div>
 		</div>
 	);

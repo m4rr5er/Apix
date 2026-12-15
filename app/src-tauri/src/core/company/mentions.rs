@@ -153,6 +153,14 @@ pub fn parse_mentions(text: &str, members: &[(String, String)]) -> Vec<Mention> 
     found
 }
 
+// A table, link, diagram or code example in a reply is not a request to a colleague.
+pub(super) fn reply_mentions(text: &str, members: &[(String, String)]) -> Vec<Mention> {
+    if text.contains(['|', '[', ']', '<', '`']) || text.contains("~~~") || text.lines().any(|line|line.starts_with("    ") || line.starts_with('\t')) {
+        return Vec::new();
+    }
+    parse_mentions(text, members)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +220,13 @@ mod tests {
         assert!(m.is_empty(), "{m:?}");
     }
 
+    #[test]
+    fn display_blocks_cannot_trigger_employee_relays() {
+        for body in ["| Owner |\n|--|\n| @协议工程师 |", "![x @协议工程师 ](a)", "~~~mermaid\n@协议工程师\n~~~", "    @协议工程师"] {
+            assert!(reply_mentions(body, &members()).is_empty());
+        }
+        assert_eq!(reply_mentions("@协议工程师 请看下", &members()).len(), 1);
+    }
     #[test]
     fn dedupes() {
         let m = parse_mentions("@协议工程师 @协议工程师 两次", &members());

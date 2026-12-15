@@ -825,7 +825,6 @@ impl CompanyService {
 
         let facts=super::recall::rank(&trigger.body,facts,1800,18);
         let managed=trigger.author_kind==AuthorKind::System;
-        let restricted=managed && self.lock().has_knowledge(&turn.chain_id).unwrap_or(true);
         let mut visible_room=room.clone();
         if managed {visible_room.digest=None;}
         let mut ctx = compose_turn_context(&ContextInput {
@@ -1079,17 +1078,8 @@ impl CompanyService {
                         }
                     }
                 }
-                "message_update" => {
-                    // message_update 携带的是「到目前为止的完整 assistant message」，
-                    // 不是增量（已核对 pi SDK）。所以推快照，UI 直接替换，不做拼接。
-                    if payload.get("message").and_then(|m| m.get("role")).and_then(|r| r.as_str()) == Some("assistant") {
-                        if let Some(text) = extract_text(&payload) {
-                            if !restricted && !text.trim().is_empty() {
-                                self.emit(json!({ "kind": "turn-text", "roomId": turn.room_id, "turnId": turn.id, "text": text }));
-                            }
-                        }
-                    }
-                }
+                // Keep intermediate progress in the work ledger, never broadcast it as chat.
+                "message_update" => {}
                 "message_end" => {
                     if payload.get("message").and_then(|m| m.get("role")).and_then(|r| r.as_str()) == Some("assistant") {
                         if let Some(t) = extract_text(&payload) {
@@ -1247,7 +1237,7 @@ impl CompanyService {
                 })
                 .unwrap_or_default();
 
-            let handoffs = parse_mentions(text, &members);
+            let handoffs = super::mentions::reply_mentions(text, &members);
             let msg = {
                 let store = self.lock();
                 let Ok(seq)=store.next_seq(&turn.room_id) else{return};

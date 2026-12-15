@@ -259,6 +259,8 @@ pub struct Message {
     pub mentions: Vec<Mention>,
     #[serde(default)]
     pub image_reader: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub reply_picture: Option<String>,
     pub turn_id: Option<String>,
     pub created_at: u64,
 }
@@ -277,6 +279,7 @@ impl Message {
             body: body.to_string(),
             mentions: Vec::new(),
             image_reader: None,
+            reply_picture: None,
             turn_id: None,
             created_at: now_ms(),
         }
