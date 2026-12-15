@@ -5,11 +5,13 @@ export function workHandoff(id, enabled) {
 	let phase = "available",
 		request,
 		sdkCompacted = false,
-		identity;
+		identity,
+		leaf;
 	function idle(session) {
 		if (session.isIdle !== true || session.isCompacting || session.isRetrying || session.pendingMessageCount > 0)
 			throw Error("Attempt still busy");
-		return [session.sessionId, session.model?.provider, session.model?.id].join("\0");
+		if (!session.sessionId || !session.model?.provider || !session.model?.id) throw Error("Missing runtime identity");
+		return [session.sessionId, session.model.provider, session.model.id].join("\0");
 	}
 	const factory = (pi) => {
 		pi.registerTool({
@@ -61,8 +63,15 @@ export function workHandoff(id, enabled) {
 	return {
 		factory,
 		observe(event) {
+			if (["settled", "compacting", "ready"].includes(phase) &&
+				(["agent_settled", "agent_start", "turn_start", "message_start", "tool_execution_start", "auto_retry_start"].includes(event.type) || event.willRetry)) {
+				phase = "invalid";
+			}
 			if (phase === "requested") {
-				if (event.type === "compaction_end" && event.result && !event.aborted && !event.willRetry) sdkCompacted = true;
+				if (event.type === "compaction_end") {
+					if (event.result?.summary?.trim() && !event.aborted && !event.willRetry) sdkCompacted = true;
+					else phase = "invalid";
+				}
 				if (
 					event.type === "tool_execution_start" ||
 					event.type === "auto_retry_start" ||
@@ -74,7 +83,7 @@ export function workHandoff(id, enabled) {
 			}
 			if (event.type === "agent_settled" && request) {
 				const workRequest = phase === "requested" && event.aborted === false ? request : { invalid: true };
-				phase = "settled";
+				phase = workRequest === request ? "settled" : "invalid";
 				return { ...event, workRequest };
 			}
 			return event;
@@ -93,11 +102,13 @@ export function workHandoff(id, enabled) {
 				if (!result?.summary?.trim()) throw Error("No compaction result");
 			}
 			if (phase !== "compacting" || identity !== idle(session)) throw Error("Handoff cancelled or changed");
+			leaf = session.sessionManager?.getLeafId?.();
+			if (!leaf) throw Error("Missing compaction branch");
 			phase = "ready";
 			return { call, ready: true };
 		},
 		consume(session, call) {
-			if (phase !== "ready" || request?.call !== call || identity !== idle(session)) throw Error("Stale handoff");
+			if (phase !== "ready" || request?.call !== call || identity !== idle(session) || leaf !== session.sessionManager?.getLeafId?.()) throw Error("Stale handoff");
 			request = null;
 			phase = "consumed";
 		},

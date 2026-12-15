@@ -1,5 +1,6 @@
 //! A manager is not an execution member. Never expand an existing chat audience,
 //! project grant or queued draft just because the management binding changed.
+mod brief;
 use super::{service::CreateRoomInput, store::now_ms, types::*, CompanyService, CompanyStore};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -161,7 +162,8 @@ impl CompanyStore {
             || active > 0
             || self.scene_pending(&r.id)?
             || (team.pending != 0 && queued > 0);
-        let summary = json!({"plans":plans,"active":active,"queued":queued,"holds":holds,"unsettled":unsettled,"accepted":accepted,"blocked":blocked});
+        let brief=self.brief_preview(r,&candidate,team.generation+1,&plans)?;
+        let summary = json!({"canShare":brief.is_some(),"plans":plans,"active":active,"queued":queued,"holds":holds,"unsettled":unsettled,"accepted":accepted,"blocked":blocked});
         let key = json!([
             r.id,
             r.project_id,
@@ -180,6 +182,7 @@ impl CompanyStore {
             next,
             candidate.updated_at,
             candidate.model_chain,
+            brief,
             self.next_seq(&r.id)?,
             summary
         ]);
@@ -208,10 +211,18 @@ impl CompanyStore {
                 }
             }
             TeamAction::Preview { next } => return self.transfer_snapshot(&r, &next),
-            TeamAction::Transfer { next, scope } => {
+            TeamAction::Transfer { next, scope, share } => {
                 let check = self.transfer_snapshot(&r, &next)?;
                 if check["scope"] != scope || check["summary"]["blocked"] != false {
                     return Err("交接状态已改变，请重新核对".into());
+                }
+                tx.execute("DELETE FROM team_briefs WHERE room=?1",[room]).map_err(db)?;
+                if share {
+                    let candidate=self.manager(&next)?;
+                    let plans=check["summary"]["plans"].as_array().ok_or("Missing transfer plans")?;
+                    let brief=self.brief_preview(&r,&candidate,t.generation+1,plans)?.ok_or("交接摘要已失效，请重新核对")?;
+                    tx.execute("INSERT INTO team_briefs(room,generation,scope,grants) VALUES(?1,?2,?3,?4)",
+                        params![room,t.generation+1,brief["scope"].as_str(),brief["grants"].to_string()]).map_err(db)?;
                 }
                 tx.execute("INSERT INTO team_transfers(room,generation,previous,leader,summary,recorded) VALUES(?1,?2,?3,?4,?5,?6)",
                     params![room,t.generation+1,t.leader,next,check["summary"].to_string(),now_ms() as i64]).map_err(db)?;
@@ -231,7 +242,7 @@ impl CompanyStore {
 pub enum TeamAction {
     Address { revision: i64, value: String },
     Preview { next: String },
-    Transfer { next: String, scope: String },
+    Transfer { next: String, scope: String, #[serde(default)] share:bool },
 }
 impl CompanyService {
     pub fn team_action(&self, room: &str, action: TeamAction) -> Result<Value, String> {

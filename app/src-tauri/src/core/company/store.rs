@@ -185,6 +185,13 @@ CREATE TABLE IF NOT EXISTS usage_receipts(scope TEXT NOT NULL,seq INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS usage_alert_limits(room TEXT PRIMARY KEY,tokens INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_alerts(turn_id TEXT NOT NULL,kind TEXT NOT NULL,recorded INTEGER NOT NULL,PRIMARY KEY(turn_id,kind));
 CREATE TABLE IF NOT EXISTS work_acceptances(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,reviewer TEXT NOT NULL,evidence TEXT NOT NULL,accepted INTEGER NOT NULL,PRIMARY KEY(plan_id,rev),FOREIGN KEY(plan_id,rev) REFERENCES work_revisions(plan_id,rev));
+CREATE TABLE IF NOT EXISTS employee_context_epochs(employee TEXT PRIMARY KEY,epoch INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS employee_context_changed AFTER UPDATE OF name,role,purpose,system_prompt,skills,model_chain ON employees
+ WHEN OLD.name IS NOT NEW.name OR OLD.role IS NOT NEW.role OR OLD.purpose IS NOT NEW.purpose
+ OR OLD.system_prompt IS NOT NEW.system_prompt OR OLD.skills IS NOT NEW.skills OR OLD.model_chain IS NOT NEW.model_chain BEGIN
+ INSERT INTO employee_context_epochs VALUES(NEW.id,1) ON CONFLICT(employee) DO UPDATE SET epoch=epoch+1;
+END;
+CREATE TABLE IF NOT EXISTS team_briefs(room TEXT PRIMARY KEY,generation INTEGER NOT NULL,scope TEXT NOT NULL,grants TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_epochs(room TEXT PRIMARY KEY,epoch INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_blocked(project TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS knowledge_versions(
@@ -431,6 +438,10 @@ impl CompanyStore {
 
     // ---------------- employees ----------------
 
+    pub(super) fn context_epoch(&self, employee: &str) -> Result<i64, String> {
+        self.conn.query_row("SELECT COALESCE((SELECT epoch FROM employee_context_epochs WHERE employee=?1),0)",
+            [employee], |row| row.get(0)).map_err(|e| e.to_string())
+    }
     pub fn upsert_employee(&self, e: &Employee) -> Result<(), String> {
         self.conn
             .execute(

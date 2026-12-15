@@ -8,7 +8,7 @@ function setup() {
 	gate.factory({ registerTool: (t) => tools.set(t.name, t) });
 	const request = (percent = 81, signal) => tools.get("work_handoff").execute("call", { progress: "first draft", next: "verify" }, signal, null, { getContextUsage: () => ({ percent }) });
 	const settle = () => gate.observe({ type: "agent_settled", aborted: false });
-	const session = { sessionId: "s", isIdle: true, model: { provider: "local", id: "a" }, pendingMessageCount: 0, compact: async () => ({ summary: "compressed" }) };
+	const session = { sessionId: "s", sessionManager: { getLeafId: () => "compact" }, isIdle: true, model: { provider: "local", id: "a" }, pendingMessageCount: 0, compact: async () => ({ summary: "compressed" }) };
 	return { gate, request, settle, session };
 }
 
@@ -68,6 +68,24 @@ test("failed compaction, cancellation and runtime changes do not release the nex
 		};
 		await assert.rejects(gate.compact(session, "call"));
 		assert.throws(() => gate.consume(session, "call"));
+		await assert.rejects(gate.compact(session, "call"));
+	}
+});
+
+test("duplicate settlements and branch changes cannot reopen a checkpoint", async () => {
+	for (const kind of ["duplicate", "branch", "retry", "tool", "message"]) {
+		const { gate, request, settle, session } = setup();
+		let leaf = "compact-1";
+		session.sessionManager = { getLeafId: () => leaf };
+		await request();
+		settle();
+		await gate.compact(session, "call");
+		if (kind === "duplicate") settle();
+		if (kind === "branch") leaf = "unrelated";
+		if (kind === "retry") gate.observe({ type: "auto_retry_start" });
+		if (kind === "tool") gate.observe({ type: "tool_execution_start" });
+		if (kind === "message") gate.observe({ type: "message_start" });
+		assert.throws(() => gate.consume(session, "call"), undefined, kind);
 		await assert.rejects(gate.compact(session, "call"));
 	}
 });

@@ -20,6 +20,12 @@ The GitHub card under External connections separates public commit profiles from
 
 The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
 
+## Continuation and manager handover
+
+- Native dispatch snapshots seal the plan, route, directory and state transition counter. work/continuation.rs verifies the dispatch, current assignment, parent evidence and last work_handoff receipt before compression and before consuming the ticket. The resume usage scope is reserved in the consumption transaction. work-handoff.mjs checks the compacted session leaf, model identity and idle state before the single follow-up prompt.
+- The runtime cache keys reuse on the directory and authorization fingerprint. employee_context_epochs records profile changes independently of work status. Old checkpoints remain readable. Recovery without a matching scope requires manual review.
+- team/brief.rs stores optional grants in team_briefs when the owner confirms a transfer. work/intake.rs rechecks each original task version and reconstructs only bounded excerpts and counts. Legacy transfers do not grant access. Tests cover the native pump in work_tests/continuity_tests.rs and host behavior in tests/WorkHandoff.test.mjs.
+
 ## Room usage accounting
 
 - company-usage.mjs observes SDK final events and isolated company completions in host.mjs. The existing stdio reader routes bounded company_usage receipts to a weak native sink before processing the following reply. No second provider client, session replay, or cache-warmer loop. The older session composition estimator and JSONL usage scan are separate views, not additional charges.

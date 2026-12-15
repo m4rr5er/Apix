@@ -68,6 +68,7 @@ impl CompanyStore {
                 r.employee_ids,
                 team.generation,
                 leader.id,
+                self.context_epoch(&leader.id)?,
                 leader.role,
                 leader.purpose,
                 leader.system_prompt,

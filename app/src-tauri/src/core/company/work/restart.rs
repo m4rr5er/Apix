@@ -30,8 +30,25 @@ struct Answer {
 }
 
 impl CompanyStore {
+    /// Session ids are allocated later. Reuse only across equivalent audiences,
+    /// grants and employee profiles, even after a remove/add cycle.
+    pub(in crate::core::company) fn runtime_scope(&self,t:&Turn,room:&Room,employee:&Employee)->Result<String,String>{
+        let current=self.get_room(&t.room_id)?.ok_or("Room unavailable")?;
+        let owner=self.get_employee(&t.employee_id)?.ok_or("Employee unavailable")?;
+        current.check_team_ready()?;
+        if current.archived || current.audience()!=room.audience() || current.cwd!=room.cwd
+            || owner.id!=employee.id || owner.name!=employee.name || owner.role!=employee.role
+            || owner.staff_kind!=employee.staff_kind || owner.purpose!=employee.purpose
+            || owner.system_prompt!=employee.system_prompt || owner.model_chain!=employee.model_chain
+            || owner.skills!=employee.skills || owner.status==EmployeeStatus::Paused {
+            return Err("Employee context changed".into());
+        }
+        let mut identity=t.clone();
+        identity.session_id=None;
+        self.recovery_scope(&identity)
+    }
     /// Do not include mutable status, display names of other members or raw persona in the manifest.
-    pub(super) fn recovery_scope(&self, t: &Turn) -> Result<String, String> {
+    pub(in crate::core::company) fn recovery_scope(&self, t: &Turn) -> Result<String, String> {
         let r = self.get_room(&t.room_id)?.ok_or("Missing room")?;
         let e = self.get_employee(&t.employee_id)?.ok_or("Missing employee")?;
         let epoch: i64 = self
@@ -50,18 +67,24 @@ impl CompanyStore {
                 |r| r.get(0),
             )
             .map_err(db)?;
+        let project_active = r.project_id.as_deref().map(|id|self.project_enabled(id)).transpose()?;
         Ok(fingerprint(
             &json!([
+                project_active,
                 r.id,
                 r.kind,
                 r.archived,
                 r.project_id,
                 r.cwd,
                 r.employee_ids,
+                r.team.as_ref().map(|team| (&team.leader,team.generation,team.pending)),
                 epoch,
                 tree,
                 e.id,
                 e.builtin,
+                e.staff_kind,
+                self.context_epoch(&e.id)?,
+                e.name,
                 e.role,
                 e.purpose,
                 e.system_prompt,

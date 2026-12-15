@@ -106,7 +106,7 @@ fn recovery_rejects_corrupt_receipts_before_preview() {
 }
 #[test]
 fn recovery_rejects_late_answers_after_interrupt_or_authorization_change() {
-    for mode in ["cancel", "restart", "instruction", "roster", "damaged", "ticket", "reopen"] {
+    for mode in ["cancel", "restart", "instruction", "roster", "manager", "damaged", "ticket", "reopen"] {
         let (s, t, dir) = interrupted();
         let job = recover(&s, &t);
         match mode {
@@ -119,6 +119,10 @@ fn recovery_rejects_late_answers_after_interrupt_or_authorization_change() {
                 let mut r = s.get_room("r").unwrap().unwrap();
                 r.employee_ids.push("lin".into());
                 s.update_room(&r).unwrap();
+            }
+            "manager" => {
+                s.ensure_leader().unwrap();
+                s.conn.execute("INSERT INTO room_teams(room,leader,generation) VALUES('r',?1,2)",[LEADER_ID]).unwrap();
             }
             "damaged" => {
                 s.conn

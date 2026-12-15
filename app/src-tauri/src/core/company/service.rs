@@ -86,7 +86,7 @@ pub struct CompanyService {
     running: Mutex<HashMap<String, RunningTurn>>,
     /// 已经 spawn 过、仍存活的 pi 会话（host 对重复 spawn 直接报错，
     /// 所以第二回合起只 prompt 不再 spawn——顺带保住上下文缓存）
-    sessions: Mutex<HashMap<String,PathBuf>>,
+    sessions: Mutex<HashMap<String,(PathBuf,String)>>,
     /// Last use is tracked separately from the durable attempt record.
     session_used: Mutex<HashMap<String, std::time::Instant>>,
 }
@@ -813,7 +813,7 @@ impl CompanyService {
             return;
         }
         // 上下文快照（锁内取数据，锁外拼串）
-        let (trigger, recent, members, facts) = {
+        let (trigger, recent, members, facts, scope) = {
             let store = self.lock();
             let recent = store.recent_messages(&turn.room_id, RECENT_LIMIT).unwrap_or_default();
             let Ok(trig)=store.trigger(&turn.room_id,&turn.trigger_message_id) else {
@@ -825,7 +825,7 @@ impl CompanyService {
                 .iter()
                 .filter_map(|id| employees.iter().find(|e| &e.id == id).map(|e| (e.id.clone(), e.name.clone())))
                 .collect();
-            (trig, recent, members, self.memory.read_core(&employee.id))
+            (trig, recent, members, self.memory.read_core(&employee.id),store.runtime_scope(&turn,&room,&employee))
         };
 
         // 系统提示只放稳定的人格/身份（spawn 一次），上下文每回合随 prompt 送进去——
@@ -915,8 +915,12 @@ impl CompanyService {
         self.emit(json!({ "kind": "turns", "roomId": turn.room_id, "turnId": turn.id }));
 
         // 起会话（同一 (房间, 员工) 只 spawn 一次，之后直接 prompt 复用上下文）
+        let scope=match scope {
+            Ok(value)=>value,
+            Err(reason)=>{self.finish_turn(&mut turn,&employee.id,&employee.name,Err(reason),0,vec![]).await;return;}
+        };
         let previous = self.sessions.lock().ok().and_then(|s|s.get(&session_id).cloned());
-        let already = previous.as_ref()==Some(&directory);
+        let already = previous.as_ref().is_some_and(|(path,prior)|path==&directory && prior==&scope);
         if previous.is_some() && !already {
             let _ = host.destroy_session(&session_id).await;
             if let Ok(mut sessions)=self.sessions.lock(){sessions.remove(&session_id);}
@@ -941,7 +945,7 @@ impl CompanyService {
                 self.finish_turn(&mut turn, &employee.id, &employee.name, Err(format!("spawn 失败：{e}")), 0, vec![]).await;
                 return;
             }
-            self.sessions.lock().map(|mut s| s.insert(session_id.clone(),directory.clone())).ok();
+            self.sessions.lock().map(|mut s| s.insert(session_id.clone(),(directory.clone(),scope.clone()))).ok();
         }
 
         if !matches!(self.lock().get_turn(&turn.id),Ok(Some(t)) if t.status==TurnStatus::Running){return}
@@ -976,7 +980,12 @@ impl CompanyService {
                 self.finish_turn(&mut turn,&employee.id,&employee.name,Err(reason),0,vec![]).await;return;
             }
         }
-        let prepared=self.lock().prepare_dispatch(&turn,managed);
+        let prepared={
+            let store=self.lock();
+            if store.runtime_scope(&turn,&room,&employee).as_ref()!=Ok(&scope) {
+                Err("Employee context changed before dispatch".into())
+            } else {store.prepare_dispatch(&turn,managed)}
+        };
         if let Err(e)=prepared {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
             return;

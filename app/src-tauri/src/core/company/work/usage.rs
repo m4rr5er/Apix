@@ -21,7 +21,7 @@ struct Receipt {
 }
 
 impl CompanyStore {
-    fn usage_scope(
+    pub(super) fn usage_scope(
         &self,
         room: &str,
         turn: Option<&Turn>,
@@ -73,7 +73,7 @@ impl CompanyStore {
         self.conn.execute(
             "INSERT INTO usage_receipts(scope,seq,kind,failed,input,reads,writes,output,usd,miss,gap,changed,recorded)
              SELECT id,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13 FROM usage_scopes
-             WHERE id=?1 AND (category IN ('work','image','chat') OR (?3='model' AND ?2=1))
+             WHERE id=?1 AND (category IN ('work','resume','image','chat') OR (?3='model' AND ?2=1))
              ON CONFLICT(scope,seq) DO NOTHING",
             params![r.scope,r.seq,r.kind,r.failed,input,read,write,output,r.usd,r.miss,r.gap,r.changed,now_ms()],
         ).map(|n| n==1).map_err(db)

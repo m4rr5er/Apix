@@ -156,6 +156,48 @@ fn missing_model_and_stale_proposals_are_not_work() {
         .is_err());
     assert!(s.plans("r").unwrap().is_empty());
 }
+#[test]
+fn incoming_manager_receives_only_the_approved_current_goal_excerpt() {
+    use crate::core::company::team::TeamAction;
+    for change in ["approved","declined","membership","revision","profile","roundtrip","project","address"] {
+        let s=fixture();
+        let mut specialist=s.manager(LEADER_ID).unwrap();
+        specialist.id="other-manager".into();
+        specialist.staff_kind=StaffKind::ProjectLeader;
+        specialist.builtin=false;
+        specialist.name="Incoming".into();
+        s.upsert_employee(&specialist).unwrap();
+        s.conn.execute("INSERT INTO leader_cards VALUES('m','source','dm','v','{}','created','other-manager')",[]).unwrap();
+        s.conn.execute("UPDATE room_teams SET leader='other-manager'",[]).unwrap();
+        let goal=format!("Offline report {}hidden-tail","r".repeat(160));
+        let p:Plan=serde_json::from_value(json!({"id":"report","kind":"main","goal":goal,"criteria":"hidden-criteria","nodes":[{"owner":"chen","title":"hidden-step","after":[]}]})).unwrap();
+        s.create_plan("r",p).unwrap();
+        s.control_plan("r","report",1,"pause").unwrap();
+        let preview=s.team_action("r",TeamAction::Preview{next:LEADER_ID.into()}).unwrap();
+        assert_eq!(preview["summary"]["canShare"],true);
+        s.team_action("r",TeamAction::Transfer{next:LEADER_ID.into(),scope:preview["scope"].as_str().unwrap().into(),share:change!="declined"}).unwrap();
+        assert!(s.dispatchable("r").unwrap().is_empty());
+        match change {
+            "membership"=>s.conn.execute_batch(r#"UPDATE rooms SET employee_ids='["chen","lin"]';UPDATE rooms SET employee_ids='["chen","xu"]';"#).unwrap(),
+            "revision"=>{s.conn.execute("UPDATE work_plans SET rev=2",[]).unwrap();},
+            "profile"=>{let mut e=s.manager(LEADER_ID).unwrap();e.model_chain=vec!["fixture/second".into()];s.upsert_employee(&e).unwrap();},
+            "roundtrip"=>{let e=s.manager(LEADER_ID).unwrap();let mut changed=e.clone();changed.model_chain=vec!["fixture/second".into()];s.upsert_employee(&changed).unwrap();s.upsert_employee(&e).unwrap();},
+            "project"=>{s.project_access("p",false).unwrap();s.project_access("p",true).unwrap();},
+            "address"=>{s.team_action("r",TeamAction::Address{revision:1,value:"Sam".into()}).unwrap();},
+            _=>{}
+        }
+        let t=request(&s,"What did we agree on?");
+        let (_,_,input)=s.intake_context(&t).unwrap();
+        assert_eq!(input.contains("Offline report"),matches!(change,"approved"|"address"),"{change}");
+        assert!(!input.contains("hidden-") && !input.contains("other-manager"));
+        if change=="approved" {
+            let v:Value=serde_json::from_str(&input).unwrap();
+            assert_eq!(v["active"][0]["handover"]["truncated"],true);
+            s.conn.execute("DELETE FROM team_briefs",[]).unwrap();
+            assert!(s.publish_decision(&t,&input,&plan("quick").to_string()).is_err());
+        }
+    }
+}
 fn request(s: &CompanyStore, text: &str) -> Turn {
     let room = s.get_room("r").unwrap().unwrap();
     let msg = Message::new("r", s.next_seq("r").unwrap(), AuthorKind::Owner, None, text);

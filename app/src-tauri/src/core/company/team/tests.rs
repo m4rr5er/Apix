@@ -99,6 +99,7 @@ fn transfer_requires_current_snapshot_and_does_not_dispatch() {
         s.team_action(
             "r",
             TeamAction::Transfer {
+                share:false,
                 next: "lead".into(),
                 scope: v["scope"].as_str().unwrap().into(),
             },

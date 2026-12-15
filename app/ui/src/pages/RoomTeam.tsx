@@ -53,6 +53,7 @@ export function TeamSettings({ room, people, close, reload }: { room: Room; peop
 	const [initial] = useState(room.team);
 	const [leader, setLeader] = useState(initial?.leader ?? ""),
 		[address, call] = useState(initial?.address ?? "");
+	const [share, setShare] = useState(false);
 	const [receipt, preview] = useState<TransferPreview>(),
 		[error, fail] = useState(""),
 		[busy, wait] = useState(false);
@@ -65,6 +66,7 @@ export function TeamSettings({ room, people, close, reload }: { room: Room; peop
 	const summary = receipt?.summary;
 	const ready = !room.archived && !busy && !stale && validAddress(address) && (renamed ? leader === initial.leader : changed && !!next && !!receipt && !summary?.blocked);
 	async function review() {
+		setShare(false);
 		wait(true);
 		fail("");
 		preview(undefined);
@@ -87,7 +89,7 @@ export function TeamSettings({ room, people, close, reload }: { room: Room; peop
 					if (!ready) return;
 					try {
 						if (renamed) await companyApi.address(room.id, initial.revision, address);
-						else if (receipt) await companyApi.transfer(room.id, leader, receipt.scope);
+						else if (receipt) await companyApi.transfer(room.id, leader, receipt.scope, share && receipt.summary.canShare);
 						await reload();
 					} catch (e) {
 						preview(undefined);
@@ -147,6 +149,12 @@ export function TeamSettings({ room, people, close, reload }: { room: Room; peop
 											{ct("已回复")} {p.delivered} · {ct("复核通过")} {p.reviews} · {ct("阻塞节点")} {p.blocked}
 										</p>
 									))}
+									{summary.canShare && !summary.blocked && (
+										<label className="block my-2">
+											<input type="checkbox" checked={share} disabled={busy} onChange={e => setShare(e.target.checked)} /> {ct("向新负责人分享任务摘要")}
+											<small className="block">{ct("后续受理需求时，允许将上方目标节选、回复数和阻塞数发给新负责人的模型。仅限当前任务版本，不含原文报告。")}</small>
+										</label>
+									)}
 									<small>{ct(summary.blocked ? "请先处理在途、排队或待核对事项，再重新核对。" : "只移交管理职责，旧规划建议失效。不会重派、签收或复制私人记忆。")}</small>
 								</div>
 							)}

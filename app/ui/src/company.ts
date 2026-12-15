@@ -40,7 +40,7 @@ export type RoomKind = "group" | "dm";
 export type ReplyMode = "mentions" | "all" | "duty";
 
 export type RoomTeam = {leader:string;generation:number;address:string|null;revision:number;legacy:number;pending:number};
-export type TransferPreview = {scope:string;summary:{active:number;queued:number;holds:number;unsettled:number;accepted:number;blocked:boolean;plans:{id:string;version:number;goal:string;state:string;owners:string|null;reviews:number;blocked:number;delivered:number}[]}};
+export type TransferPreview = {scope:string;summary:{canShare:boolean;active:number;queued:number;holds:number;unsettled:number;accepted:number;blocked:boolean;plans:{id:string;version:number;goal:string;state:string;owners:string|null;reviews:number;blocked:number;delivered:number}[]}};
 export type Room = {
  team?:RoomTeam|null;
 	id: string;
@@ -140,7 +140,7 @@ export const companyApi = {
 	pickGroupFolder:()=>invoke<GroupFolder|null>('company_pick_group_folder'),
  address:(roomId:string,revision:number,value:string)=>invoke<void>('company_room_team',{roomId,action:{kind:'address',revision,value}}),
  previewTransfer:(roomId:string,next:string)=>invoke<TransferPreview>('company_room_team',{roomId,action:{kind:'preview',next}}),
- transfer:(roomId:string,next:string,scope:string)=>invoke<void>('company_room_team',{roomId,action:{kind:'transfer',next,scope}}),
+ transfer:(roomId:string,next:string,scope:string,share=false)=>invoke<void>('company_room_team',{roomId,action:{kind:'transfer',next,scope,share}}),
  createRoom: (input: { leaderId?:string; address?:string; kind: RoomKind; title: string; employeeIds: string[]; projectId?: string | null; worktreeHead?: string | null; folder?:{ticket:string;author:GitAuthor|null;github?:GitHubProfile}|null }) =>
 		invoke<Room>("company_create_room", { input }),
 	updateRoom: (roomId: string, patch: Record<string, unknown>) => invoke<Room>("company_update_room", { roomId, patch }),

@@ -125,8 +125,7 @@ impl CompanyStore {
         if current != scope {
             return Err("负责人或需求已变化，请重新发送".into());
         }
-        // A newly appointed manager does not inherit historic task text. Give
-        // routing only the references needed to identify an unambiguous change.
+        // Historical text is excluded unless the owner explicitly shared an excerpt.
         let mut stmt = self
             .conn
             .prepare(
@@ -134,7 +133,7 @@ impl CompanyStore {
              WHERE room_id=?1 AND state IN ('active','paused') ORDER BY created DESC,id LIMIT 32",
             )
             .map_err(db)?;
-        let active = stmt
+        let mut active = stmt
             .query_map([room], |row| {
                 Ok(json!({
                     "id":row.get::<_,String>(0)?, "version":row.get::<_,i64>(1)?,
@@ -145,7 +144,14 @@ impl CompanyStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         let question:Option<String>=self.conn.query_row("SELECT m.body FROM group_intake i JOIN messages m ON m.id=i.reply JOIN messages source ON source.room_id=m.room_id AND source.seq=m.seq+1 WHERE source.id=?1 AND i.room=?2 AND i.generation=?3 AND json_extract(i.card,'$.kind')='ask'",params![t.trigger_message_id,room,team.generation],|row|row.get(0)).optional().map_err(db)?;
-        let text=json!({"request":goal,"previousQuestion":question,"manager":{"role":lead.role,"scope":lead.purpose,"style":lead.system_prompt.chars().take(1200).collect::<String>()},"people":people,"active":active}).to_string();
+        self.add_transfer_brief(&r,&lead,&mut active)?;
+        let render=|active:&[Value]| json!({"request":goal,"previousQuestion":question,"manager":{"role":lead.role,"scope":lead.purpose,"style":lead.system_prompt.chars().take(1200).collect::<String>()},"people":people,"active":active}).to_string();
+        let mut text=render(&active);
+        if text.len()>24576 {
+            // Optional context must never crowd out current instructions.
+            for item in &mut active {if let Some(obj)=item.as_object_mut(){obj.remove("handover");}}
+            text=render(&active);
+        }
         if text.len() > 24576 {
             return Err("需求过长，请缩小范围".into());
         }

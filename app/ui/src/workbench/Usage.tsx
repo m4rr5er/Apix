@@ -17,6 +17,7 @@ const kinds: Record<string, string> = {
 	peer: "同事答疑",
 	review: "独立文本复核",
 	rebuild: "文字重建",
+	resume: "压缩后续作",
 	compact: "上下文压缩",
 	warm: "缓存保温",
 	retry: "模型重试",

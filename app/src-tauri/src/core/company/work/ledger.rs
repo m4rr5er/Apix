@@ -86,7 +86,8 @@ impl CompanyStore {
         self.check_knowledge_input(t, &input.body)?;
         let scope = self.recovery_scope(t)?;
         let workspace = self.scene_receipt(t)?;
-        let body = json!({"version":2,"scope":scope,"workspace":workspace,"receipts":self.receipt_hash(&t.id)?,"room":t.room_id,"employee":t.employee_id,"plan":t.chain_id,"rev":rev,"ordinal":ordinal,"turn":t.id,
+        let grant = if phase == "dispatch" { Some(self.dispatch_grant(t)?) } else { None };
+        let body = json!({"version":2,"grant":grant,"scope":scope,"workspace":workspace,"receipts":self.receipt_hash(&t.id)?,"room":t.room_id,"employee":t.employee_id,"plan":t.chain_id,"rev":rev,"ordinal":ordinal,"turn":t.id,
             "input":t.trigger_message_id,"inputDigest":fingerprint(&input.body),"outputDigest":fingerprint(progress),
             "seq":seq,"phase":phase,"progress":summary,"events":events})
         .to_string();

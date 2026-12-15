@@ -173,7 +173,7 @@ impl CompanyStore {
         Ok(stopped)
     }
     /// No implicit subscriptions. Verify the whole required set before returning any text.
-    pub(super) fn knowledge_input(&self, room: &str, p: &Plan) -> Result<String, String> {
+    pub(in crate::core::company) fn knowledge_input(&self, room: &str, p: &Plan) -> Result<String, String> {
         if p.knowledge.is_empty() {
             return Ok(String::new());
         }
