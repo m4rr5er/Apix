@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS execution_charges(plan_id TEXT NOT NULL,turn_id TEXT 
 CREATE INDEX IF NOT EXISTS execution_charges_plan ON execution_charges(plan_id);
 CREATE TABLE IF NOT EXISTS execution_device_leases(device TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS execution_reworks(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,turn_id TEXT NOT NULL UNIQUE,PRIMARY KEY(plan_id,rev));
+CREATE TABLE IF NOT EXISTS work_help(plan_id TEXT PRIMARY KEY, room TEXT NOT NULL, scope TEXT NOT NULL, phase TEXT NOT NULL, ordinal INTEGER, turn_id TEXT UNIQUE, call_ref TEXT, request_id TEXT UNIQUE, question TEXT, peer TEXT, model TEXT, reason TEXT, expires INTEGER);
 CREATE TABLE IF NOT EXISTS work_consults(plan_id TEXT NOT NULL, room TEXT NOT NULL, rev INTEGER NOT NULL, source TEXT NOT NULL, peer TEXT NOT NULL, scope TEXT NOT NULL,
  turn_id TEXT UNIQUE, trigger_id TEXT, call_ref TEXT, request_id TEXT UNIQUE, answer_id TEXT UNIQUE, phase TEXT NOT NULL, recorded INTEGER,
  ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 11),PRIMARY KEY(plan_id,ordinal));

@@ -32,7 +32,7 @@ pub(in crate::core::company) struct Question {
     pub event: String,
     call_ref: String,
 }
-fn public_line(s: &str) -> bool {
+pub(super) fn public_line(s: &str) -> bool {
     short(s,640) && s.chars().count()<=160 && !s.chars().any(|c|c.is_control() || matches!(c,'@'|'<'|'>'|'`'|'['|']'|'|'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) && !s.contains("://")
 }
 impl CompanyStore {
@@ -47,6 +47,15 @@ impl CompanyStore {
             .grants()
             .find(|c| c.node == ordinal)
             .ok_or("No consultation grant")?;
+        self.scope_for_consult(r, p, ordinal, c)
+    }
+    pub(super) fn scope_for_consult(
+        &self,
+        r: &Room,
+        p: &Plan,
+        ordinal: usize,
+        c: &Consult,
+    ) -> Result<(String, Employee, Employee), String> {
         let owner = &p.nodes.get(ordinal).ok_or("Missing step")?.owner;
         r.check_team_ready()?;
         let team = r.team.as_ref().ok_or("Not a managed group")?;
@@ -150,7 +159,12 @@ impl CompanyStore {
             return Err("Stale consultation".into());
         }
         let room = self.get_room(&t.room_id)?.ok_or("Room missing")?;
-        let (scope, sender, peer) = self.consult_scope(&room, &p.plan, ordinal)?;
+        let (scope, sender, peer) = if p.plan.execution.grants().any(|g| g.node == ordinal) {
+            self.consult_scope(&room, &p.plan, ordinal)?
+        } else {
+            let approved = self.dynamic_grant(t, ordinal, phase)?;
+            self.scope_for_consult(&room, &p.plan, ordinal, &approved)?
+        };
         let valid:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM work_consults WHERE plan_id=?1 AND room=?2 AND source=?3 AND peer=?4 AND scope=?5 AND phase=?6 AND rev=1 AND ordinal=?8)
             AND NOT EXISTS(SELECT 1 FROM messages WHERE room_id=?2 AND author_kind='owner' AND seq>(SELECT seq FROM messages WHERE id=?7))",params![t.chain_id,t.room_id,t.employee_id,peer.id,scope,phase,t.trigger_message_id,ordinal],|row|row.get(0)).map_err(db)?;
         if !valid || peer.status != EmployeeStatus::Idle || current.session_id != t.session_id {
@@ -161,7 +175,7 @@ impl CompanyStore {
     pub(in crate::core::company) fn consult_target(&self, t: &Turn) -> Option<Employee> {
         self.consult_context(t, "ready").ok().map(|(_, e, _)| e)
     }
-    fn post_peer(
+    pub(super) fn post_peer(
         &self,
         t: &Turn,
         from: &Employee,
@@ -200,12 +214,17 @@ impl CompanyStore {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let (sender, peer, ordinal) = self.consult_context(t, "ready")?;
         let call_ref = fingerprint(call);
-        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_action_names a JOIN work_dispatches d ON a.turn_id=d.turn_id WHERE a.turn_id=?1 AND a.ref=?2 AND a.name='consult_peer') AND NOT EXISTS(SELECT 1 FROM work_events WHERE turn_id=?1 AND ref=?2 AND kind!='start') AND NOT EXISTS(SELECT 1 FROM work_settlements WHERE turn_id=?1)",params![t.id,call_ref],|r|r.get(0)).map_err(db)?;
+        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_action_names a JOIN work_dispatches d ON a.turn_id=d.turn_id WHERE a.turn_id=?1 AND a.ref=?2 AND ( (a.name='consult_peer' AND NOT EXISTS(SELECT 1 FROM work_help WHERE turn_id=a.turn_id)) OR (a.name='request_help' AND EXISTS(SELECT 1 FROM work_help WHERE turn_id=a.turn_id AND call_ref=a.ref AND question=?3 AND phase='approved')))) AND NOT EXISTS(SELECT 1 FROM work_events WHERE turn_id=?1 AND ref=?2 AND kind!='start') AND NOT EXISTS(SELECT 1 FROM work_settlements WHERE turn_id=?1)",params![t.id,call_ref,text],|r|r.get(0)).map_err(db)?;
         if !valid {
             return Err("Missing live consultation call".into());
         }
         self.verify_execution_device(t)?;
         self.charge_dispatch(t, "consult", 1)?;
+        tx.execute(
+            "UPDATE work_help SET phase='consulting' WHERE turn_id=?1 AND phase='approved'",
+            [&t.id],
+        )
+        .map_err(db)?;
         let event = self.post_peer(t, &sender, &peer, text)?;
         if tx.execute("UPDATE work_consults SET phase='asking',turn_id=?1,trigger_id=?2,call_ref=?3,request_id=?4,recorded=?5 WHERE plan_id=?6 AND ordinal=?7 AND phase='ready'",params![t.id,t.trigger_message_id,call_ref,event,now_ms(),t.chain_id,ordinal]).map_err(db)?!=1{return Err("Duplicate consultation".into())}
         let input = json!({"role":peer.role,"name":peer.name,"question":text}).to_string();
@@ -250,8 +269,10 @@ impl CompanyStore {
         event: &str,
         received: bool,
     ) -> Result<(), String> {
-        self.conn.execute("UPDATE work_consults SET phase=CASE WHEN phase='asking' THEN 'interrupted' WHEN ?3 THEN 'received' ELSE 'unknown' END WHERE turn_id=?1 AND request_id=?2 AND phase IN ('asking','answered')",params![t.id,event,received]).map_err(db)?;
-        Ok(())
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        tx.execute("UPDATE work_consults SET phase=CASE WHEN phase='asking' THEN 'interrupted' WHEN ?3 THEN 'received' ELSE 'unknown' END WHERE turn_id=?1 AND request_id=?2 AND phase IN ('asking','answered')",params![t.id,event,received]).map_err(db)?;
+        tx.execute("UPDATE work_help SET phase=(SELECT phase FROM work_consults WHERE turn_id=?1 AND request_id=?2) WHERE turn_id=?1 AND phase='consulting' AND EXISTS(SELECT 1 FROM work_consults WHERE turn_id=?1 AND request_id=?2)",params![t.id,event]).map_err(db)?;
+        tx.commit().map_err(db)
     }
     /// Called only after verification, in the same transaction as the queued receiver.
     pub(super) fn record_transfers(

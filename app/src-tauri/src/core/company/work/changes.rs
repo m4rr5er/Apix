@@ -88,6 +88,7 @@ impl CompanyStore {
         )
         .map_err(db)?;
         if next != "active" {
+            self.interrupt_help(id)?;
             tx.execute("UPDATE work_consults SET phase='interrupted' WHERE plan_id=?1 AND phase='asking'",[id]).map_err(db)?;
             tx.execute("DELETE FROM work_consults WHERE plan_id=?1 AND phase='ready'",[id]).map_err(db)?;
         }
@@ -125,7 +126,7 @@ impl CompanyStore {
             || old.plan.independent_review != next.independent_review
             || old.plan.allow_continuation != next.allow_continuation
             || old.plan.workspace_version != next.workspace_version
-            || next.execution.grants().next().is_some()
+            || next.execution.help.is_some() || next.execution.grants().next().is_some()
             || old.plan.execution.device != next.execution.device
             || old.plan.execution.rework_limit != next.execution.rework_limit
             || (old.plan.execution.dispatch_limit != next.execution.dispatch_limit && !matches!((old.plan.execution.dispatch_limit, next.execution.dispatch_limit),(Some(a),Some(b)) if b>a))
@@ -282,6 +283,7 @@ impl CompanyStore {
         if p.plan.delivery_owner.as_deref()==Some(&previous) && !p.plan.nodes.iter().any(|n|n.owner==previous){p.plan.delivery_owner=Some(owner.to_owned());}
         p.plan.execution.consult=None;
         p.plan.execution.consults.clear();
+        p.plan.execution.help=None;
         p.plan.validate_review()?;
         let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
         if tx

@@ -497,6 +497,7 @@ fn project_notes_require_an_exact_project_and_a_member() {
 }
 
 mod collaboration_tests;
+mod help_tests;
 mod directory_tests;
 mod knowledge_tests;
 

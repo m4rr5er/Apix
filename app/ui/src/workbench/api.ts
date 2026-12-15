@@ -87,7 +87,8 @@ export const workApi = {
 	previewFile: (roomId: string, id: string) => invoke<RestorePreview>("company_file_version", { roomId, request: { action: "preview", id } }),
 	restoreFile: (roomId: string, id: string, digest: string, parts: number[] | null) =>
 		invoke<{ id: string; before: string }>("company_file_version", { roomId, request: { action: "restore", id, digest, parts } }),
-	discardProposal: (roomId:string,scope:string)=>invoke<void>("company_proposal_discard",{roomId,scope}),
+	decideHelp:(roomId:string,request:string,approve:boolean)=>invoke<void>("company_help_decide",{roomId,request,approve}),
+ discardProposal: (roomId:string,scope:string)=>invoke<void>("company_proposal_discard",{roomId,scope}),
  lead: (roomId: string, goal: string, model: string) => invoke<LeadBrief>("company_lead_preview", { roomId, goal, model }),
 	preview: (roomId: string, plan: Plan, planner: string) => invoke<Plan>("company_plan_preview", { roomId, plan, planner }),
 	evidence: (roomId: string, turnId: string) => invoke<Evidence>("company_attempt_evidence", { roomId, turnId }),

@@ -1,4 +1,5 @@
 import type { Employee } from "../company";
+import { helpLabel } from "./HelpRequest";
 import { ct } from "../companyCopy";
 import type { BoardPlan } from "./policy";
 
@@ -13,11 +14,16 @@ export function waitReason(item: BoardPlan, index: number) {
 }
 export function Cooperation({ item, members }: { item: BoardPlan; members: Employee[] }) {
 	const rows = item.exchanges;
-	if (!rows?.length) return null;
+	if (!rows?.length && !item.help) return null;
 	const name = (id: string) => members.find((e) => e.id === id)?.name ?? ct("成员已离开");
 	return (
 		<div className="my-2 flex max-h-36 flex-col gap-1 overflow-y-auto rounded-lg bg-muted p-2 text-caption" aria-label={ct("协作记录")}>
-			{rows.map((x) => (
+			{item.help && (
+				<div className="break-words">
+					{item.help.node + 1} · {helpLabel(item.help)} · {item.help.question}
+				</div>
+			)}
+			{rows?.map((x) => (
 				<div className="flex items-baseline gap-2" key={`${x.kind}-${x.source}-${x.receiver}`}>
 					<time className="text-dim">{new Date(x.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
 					<span className="min-w-0 flex-1 break-words">

@@ -60,7 +60,7 @@ export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId
 	);
 }
 
-export function ExecutionEditor({ people, plan, previous, revising, change }: { plan: Plan; people: Employee[]; previous?: ExecutionPolicy; revising: boolean; change: (value: ExecutionPolicy) => void }) {
+export function ExecutionEditor({ leader, people, plan, previous, revising, change }: { leader?: Employee; plan: Plan; people: Employee[]; previous?: ExecutionPolicy; revising: boolean; change: (value: ExecutionPolicy) => void }) {
 	const limits = plan.execution ?? {};
 	const grants = consultations(plan);
 	const reworkEnabled = !!plan.workspace_version && !!plan.quality_checks?.length && !limits.device;
@@ -70,14 +70,14 @@ export function ExecutionEditor({ people, plan, previous, revising, change }: { 
 				{ct("执行限制")}
 				{people.length > 0 && !revising && " · " + ct("工作中请教")}
 			</summary>
-			{!!people.length && !revising && <ConsultationEditor plan={plan} people={people} change={change} />}
+			{!!people.length && !revising && <ConsultationEditor leader={leader} plan={plan} people={people} change={change} />}
 			<div className="mt-2 flex flex-col gap-2">
 				<label>
 					{ct("任务派工额度")}
 					<Input
 						className="field"
 						type="number"
-						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length + grants.length}
+						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length + grants.length + (limits.help ? 2 : 0)}
 						max={96}
 						placeholder={ct("不限")}
 						disabled={revising && previous?.dispatch_limit == null}

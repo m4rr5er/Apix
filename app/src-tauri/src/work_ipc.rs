@@ -197,6 +197,11 @@ pub async fn company_plans(state: State<'_, Arc<AppState>>, room_id: String) -> 
     state.company.work_plans(&room_id)
 }
 #[tauri::command]
+pub async fn company_help_decide(state:State<'_,Arc<AppState>>,room_id:String,request:String,approve:bool)->Result<(),String>{
+    let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    state.company.decide_help(&room_id,&request,approve)
+}
+#[tauri::command]
 pub async fn company_proposal_discard(state:State<'_,Arc<AppState>>,room_id:String,scope:String)->Result<(),String>{
     let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
     state.company.discard_proposal(&room_id,&scope)

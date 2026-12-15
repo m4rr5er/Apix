@@ -7,6 +7,21 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+ "允许执行中向负责人求助一次":"Allow one request for lead coordination",
+ "未配置模型":"No model configured",
+ "负责人会查看公开问题和团队资料，推荐人选后由你确认。最多额外消耗两次派工额度，可能产生费用。":"The lead sees the public question and team profiles. You approve any suggested peer separately. Up to two additional dispatches; fees may apply.",
+ "负责人正在协调":"Lead is reviewing",
+ "协助待确认":"Approve a consultation",
+ "正在核对协助人":"Checking availability",
+ "正在请教":"Consultation in progress",
+ "已拒绝请教":"Consultation declined",
+ "求助已超时":"Request expired",
+ "协调已中断":"Coordination interrupted",
+ "负责人未推荐人选":"No peer recommended",
+ "协助人或执行位不可用":"Peer or execution slot unavailable",
+ "向对方模型发送问题及其姓名、岗位，问答在本群公开。另计一次派工，可能产生费用。超时不发起请教。":"The question above will be sent with the peer’s name and role. Replies are public in this group. One extra dispatch; fees may apply. No call on timeout.",
+ "暂不请教":"Decline",
+ "确认请教":"Ask this teammate",
  "每步最多请教一次，整项任务最多四次。问答在本群公开，每次请教会调用对方模型、消耗一个派工额度，可能产生费用。暂停或修订后授权失效。":"One question per step, up to four per task. Exchanges are public in this group. Each uses the peer’s model and one dispatch, and may incur costs. Pausing or revising revokes permission.",
  "负责人建议 · 按需请教":"Lead suggestions · Optional consultations",
  "未勾选不调用。每项最多一次，问答在本群公开，调用对方模型会占用派工额度，可能产生费用。":"Unchecked suggestions make no calls. Each approved step may ask once in this group. This uses one dispatch and the peer’s model, and may incur costs.",

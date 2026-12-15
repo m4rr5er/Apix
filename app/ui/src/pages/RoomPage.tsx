@@ -1,5 +1,6 @@
 // Room-level conversation, controls and the shared workbench.
 import { createPortal } from "react-dom";
+import { HelpRequest } from "../workbench/HelpRequest";
 import { IntakeCard } from "../workbench/IntakeCard";
 import { Input } from "../components/ui-shadcn/input";
 import { bindAudience } from "../components/draftJournal";
@@ -307,7 +308,7 @@ function RoomView() {
 		<div className="co-room workbench-scope">
    {leadGoal!==null&&<ProjectLead leader={leader} room={room} members={members} initial={leadGoal} close={()=>brief(null)} review={value=>{brief(null);openPlan(value)}}/>}
 			{newPlan && (
-				<PlanEditor
+				<PlanEditor leader={leader}
 					room={room}
 					members={members}
 					initial={newPlan}
@@ -537,7 +538,8 @@ function RoomView() {
 										</div>
 									);
 								})}
-								{pendingTurns.map((t) => (
+								{group && board.ready && !board.error && board.plans.map(p=>p.help && p.state==='active' && ['reviewing','pending','approved','consulting'].includes(p.help.phase) && <HelpRequest key={p.help.request+':'+p.help.phase} room={room} plan={p} help={p.help} roster={roster} reload={()=>board.refresh(n=>n+1)}/>)}
+                                {pendingTurns.map((t) => (
 									<div key={t.id}>
 										<TypingRow turn={t} employee={roster[t.employee_id]} />
 										<div style={{ paddingLeft: 38, marginTop: 2 }}>

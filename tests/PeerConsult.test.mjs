@@ -17,6 +17,34 @@ test("node grants are distinct, bounded, and budgeted per question", () => {
 	assert.ok(!check([{ ...a, node: 2 }], 5, { independent_review: true }));
 	assert.ok(!check([a], 5, { knowledge: [{}] }));
 });
+test("dynamic requests are not ordinary preapproved calls and require two spare units", async () => {
+	const p = { nodes: [{ owner: "chen" }], execution: { help: { leader: "lead", model: "test/lead" }, dispatch_limit: 2 } };
+	assert.equal(validExecution(p), false);
+	p.execution.dispatch_limit = 3;
+	assert.ok(validExecution(p));
+	assert.ok(!validExecution({ ...p, knowledge: [{}] }));
+	let tool, request;
+	const peer = peerConsult(id, "request", (v) => {
+		request = v;
+	});
+	peer.factory({
+		registerTool: (t) => {
+			tool = t;
+		},
+	});
+	assert.equal(tool.name, "request_help");
+	const result = tool.execute("one", { question: "Width?" });
+	assert.equal(request.type, "help_request");
+	assert.throws(() => peer.claim("one", request.nonce, false));
+	peer.claim("one", request.nonce, true);
+	assert.throws(() => peer.claim("one", request.nonce, true));
+	peer.claim("one", request.nonce, false);
+	assert.throws(() => peer.claim("one", request.nonce, false));
+	peer.resolve("one", request.nonce, null);
+	assert.throws(() => peer.claim("one", request.nonce, true));
+	await assert.rejects(result);
+	await assert.rejects(tool.execute("two", { question: "Again?" }));
+});
 function fixture() {
 	const events = [];
 	let tool;

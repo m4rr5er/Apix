@@ -210,6 +210,7 @@ impl CompanyStore {
         let mut plan = self.plan_row(room, id)?.plan;
         plan.execution.consult=None;
         plan.execution.consults.clear();
+        plan.execution.help=None;
         if !short(title, 1024) {
             return Err("Describe the correction before reworking".into());
         }

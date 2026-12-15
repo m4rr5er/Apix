@@ -7,6 +7,8 @@ use std::cmp::Reverse;
 #[serde(default, deny_unknown_fields)]
 pub struct ExecutionPolicy {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<super::help::HelpGrant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub consult: Option<Consult>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub consults: Vec<Consult>,
@@ -24,7 +26,11 @@ impl ExecutionPolicy {
     pub(super) fn validate(&self, p: &Plan) -> Result<(), String> {
         let count = self.grants().count();
         let mut steps = std::collections::HashSet::new();
-        if count > 4
+        let dynamic = self.help.is_some();
+        if count + usize::from(dynamic) > 4
+            || (dynamic
+                && (!p.knowledge.is_empty()
+                    || count + usize::from(p.independent_review) >= p.nodes.len()))
             || (self.consult.is_some()
                 && (!self.consults.is_empty()
                     || self.consult.as_ref().is_some_and(|c| c.node != 0)))
@@ -33,9 +39,9 @@ impl ExecutionPolicy {
                     || g.node >= p.nodes.len()
                     || p.is_reviewer(&p.nodes[g.node].owner)
             })
-            || self
-                .dispatch_limit
-                .is_some_and(|n| n < p.nodes.len() as u32 + count as u32 || n > 96)
+            || self.dispatch_limit.is_some_and(|n| {
+                n < p.nodes.len() as u32 + count as u32 + 2 * u32::from(dynamic) || n > 96
+            })
             || self.rework_limit > 3
             || (self.rework_limit > 0
                 && (p.workspace_version.is_none()

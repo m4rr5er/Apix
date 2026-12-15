@@ -953,7 +953,7 @@ pub async fn company_hr_ensure(state: State<'_, Arc<AppState>>) -> Result<Value,
     let boundary = state.settings.lock().await.settings.boundary_constraint;
     let persona = hr_persona(&state.company.skill_catalog());
     match host
-        .spawn_session_ex(HR_SESSION_ID, &cwd.to_string_lossy(), None, Some(&persona), None, None, None, boundary, true, false, false)
+        .spawn_session_ex(HR_SESSION_ID, &cwd.to_string_lossy(), None, Some(&persona), None, None, None, boundary, true, false, None)
         .await
     {
         Ok(_) => Ok(json!({ "sessionId": HR_SESSION_ID, "hrTool": true })),

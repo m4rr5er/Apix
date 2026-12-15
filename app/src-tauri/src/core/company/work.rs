@@ -8,6 +8,8 @@ pub mod knowledge;
 mod knowledge_guard;
 mod ledger;
 mod collaboration;
+mod help;
+pub(super) use help::ReviewJob;
 pub use collaboration::{Consult, Exchange};
 pub(super) use collaboration::Question;
 mod planning;
@@ -183,6 +185,7 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub help: Option<help::HelpStatus>,
     pub exchanges: Vec<Exchange>,
     pub waits: Vec<Option<String>>,
     pub dispatches: u32,
@@ -249,7 +252,7 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
-            exchanges:vec![], waits:vec![],
+            help:None, exchanges:vec![], waits:vec![],
             dispatches: 0,
             reworks: 0,
             device_waiting: false,
@@ -283,6 +286,7 @@ impl CompanyStore {
                 x.quality = self.quality_report(room, &x)?;
                 self.execution_summary(room,&mut x)?;
                 x.exchanges=self.exchanges(room,&x)?;
+                x.help=self.help_status(room,&x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
                         if x.plan.is_reviewer(&t.employee_id) {
@@ -364,6 +368,7 @@ impl CompanyStore {
             return Err("Active task limit or duplicate chain".into());
         }
         self.allow_consult(&r,&p)?;
+        self.allow_help(&r,&p)?;
         if proposal.is_none(){
             self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::Owner, None, &p.goal))?;
         }

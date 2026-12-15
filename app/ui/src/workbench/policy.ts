@@ -29,7 +29,7 @@ export type QualityResult = {
 };
 export type HelpSuggestion = {node:number; employee:string; reason:string};
 export type Consultation = {node:number;employee:string;model:string};
-export type ExecutionPolicy = { consult?: { employee:string; model:string }; consults?:Consultation[]; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
+export type ExecutionPolicy = { help?:{leader:string;model:string}; consult?: { employee:string; model:string }; consults?:Consultation[]; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
 export type Plan = {
 	execution?: ExecutionPolicy;
 	quality_checks?: QualityCheck[];
@@ -45,7 +45,9 @@ export type Plan = {
  kind: "main" | "quick";
 	nodes: PlanNode[];
 };
+export type HelpStatus = {request:string; node:number; question:string; peer:string|null; model:string|null; reason:string|null; expires:number|null;phase:'reviewing'|'pending'|'approved'|'consulting'|'rejected'|'expired'|'interrupted'|'declined'|'received'|'unknown'|'unavailable'};
 export type BoardPlan = {
+ help?:HelpStatus|null;
  waits?: ("budget"|"device"|"employee"|"hold"|"slots"|"directory"|"review"|null)[];
  exchanges?: {kind:"consult"|"transfer";source:number;target:string;receiver:number|null;phase:"asking"|"answered"|"received"|"unknown"|"interrupted"|"queued";at:number}[];
 	dispatches?: number;
@@ -175,13 +177,14 @@ export function consultations(plan:Plan):Consultation[]{
  return limits?.consult ? [{...limits.consult,node:0}] : limits?.consults??[];
 }
 export function validExecution(plan: Plan) {
-    const {consult,consults,dispatch_limit:cap,rework_limit:rework=0,device}=plan.execution??{};
+    const {help,consult,consults,dispatch_limit:cap,rework_limit:rework=0,device}=plan.execution??{};
     const grants=consultations(plan);
     const reviewer=plan.independent_review?plan.nodes.at(-1)?.owner:undefined;
     return (
-        !(consult&&consults?.length) && grants.length<=4 && new Set(grants.map(c=>c.node)).size===grants.length &&
+        (!help || (!!help.leader && /^[^/]+\/.+/.test(help.model) && !plan.knowledge?.length && grants.length+Number(!!plan.independent_review)<plan.nodes.length)) &&
+        !(consult&&consults?.length) && grants.length+Number(!!help)<=4 && new Set(grants.map(c=>c.node)).size===grants.length &&
         grants.every(g=>Number.isInteger(g.node) && !!plan.nodes[g.node] && !plan.knowledge?.length && !!g.employee && g.employee!==plan.nodes[g.node].owner && g.employee!==reviewer && plan.nodes[g.node].owner!==reviewer && /^[^/]+\/.+/.test(g.model)) &&
-        (cap==null || (Number.isInteger(cap) && cap>=plan.nodes.length+grants.length && cap<=96)) &&
+        (cap==null || (Number.isInteger(cap) && cap>=plan.nodes.length+grants.length+(help?2:0) && cap<=96)) &&
 		Number.isInteger(rework) &&
 		rework >= 0 &&
 		rework <= 3 &&

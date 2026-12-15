@@ -360,6 +360,7 @@ pub fn run() {
             work_ipc::company_plans,
             work_ipc::company_plan_start,
             work_ipc::company_proposal_discard,
+            work_ipc::company_help_decide,
             work_ipc::company_plan_revise,
             work_ipc::company_plan_control,
             work_ipc::company_plan_reassign,

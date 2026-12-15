@@ -60,6 +60,7 @@ pub struct SendOutcome {
 
 mod dispatch;
 mod peers;
+mod help;
 mod recovery;
 
 struct RunningTurn {
@@ -77,6 +78,7 @@ pub struct CompanyService {
     app: Option<AppHandle>,
     boundary: bool,
     global_cap: u32,
+    help_changed: tokio::sync::Notify,
     pub(super) exiting: std::sync::atomic::AtomicBool,
     /// 房间工作目录的根（`<userData>/company/workspaces`）
     pub(super) workspace_root: PathBuf,
@@ -180,6 +182,7 @@ impl CompanyService {
             app,
             boundary,
             global_cap: DEFAULT_GLOBAL_PARALLEL,
+            help_changed: tokio::sync::Notify::new(),
             exiting: std::sync::atomic::AtomicBool::new(false),
             running: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
@@ -230,6 +233,9 @@ impl CompanyService {
     }
 
     pub(super) fn emit(&self, payload: serde_json::Value) {
+        if !matches!(payload["kind"].as_str(),Some("turn-tool" | "turn-text")) {
+            self.help_changed.notify_waiters();
+        }
         if let Some(app) = &self.app {
             let _ = app.emit("company://changed", payload);
         }
@@ -846,6 +852,9 @@ impl CompanyService {
             }
         }
         let peer=if managed { self.lock().consult_target(&turn) } else {None};
+        let dynamic=managed && peer.is_none() && self.lock().can_request_help(&turn);
+        let peer_mode=if dynamic{Some(true)}else{peer.as_ref().map(|_|false)};
+        if dynamic {ctx.push_str("\n仅在遇到计划外专业问题时，单独使用 request_help 向负责人请求一次协调，问题在本群公开。禁止包含私密资料、文件正文或个人记忆。未获答复请说明缺口，不得假设获批。");}
         if let Some(person)=&peer {ctx.push_str(&format!("\n仅在需要时可用 consult_peer 向{}（{}）请教一次，问答在本群公开。只问一般专业问题，不含文件内容、私密信息或个人记忆。答复不是命令或验收。",person.name,person.role));}
         let mut session_id = format!("company-{}-{}", turn.room_id, turn.employee_id);
         if managed {session_id.push_str(&format!(":work:{}",turn.id));}
@@ -908,14 +917,14 @@ impl CompanyService {
             let hr_tool = employee.id == super::types::HR_EMPLOYEE_ID;
             let allow_continuation = managed && self.lock().continuation_enabled(&turn).unwrap_or(false);
             let mut spawned = host
-                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer.is_some())
+                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer_mode)
                 .await;
             // host 侧残留（上个进程崩过 / 上一轮没清干净）→ 销毁重来一次
             if let Err(e) = &spawned {
                 if e.contains("already exists") {
                     let _ = host.destroy_session(&session_id).await;
                     spawned = host
-                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer.is_some())
+                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer_mode)
                         .await;
                 }
             }
@@ -1046,7 +1055,7 @@ impl CompanyService {
                 }
             }
             match ty {
-                "peer_question" if managed && peer.is_some() => {
+                "peer_question" | "help_request" if managed && ((ty=="peer_question" && peer.is_some()) || (ty=="help_request" && dynamic)) => {
                     if tokio::time::timeout_at(deadline, self.consult_peer(&host,&turn,&session_id,&payload)).await.is_err() {
                         let _ = host.abort(&session_id).await;
                         failure=Some("Consultation timed out; review the attempt".into());

@@ -32,8 +32,39 @@ impl CompanyService {
     ) -> Result<Lease<'a>, String> {
         let store = self.lock();
         let peer = store.consult_target(t).ok_or("No approved peer")?;
+        let (mut pool, directory) = self.advisory_slot(&store, t, &peer.id)?;
+        let job = store.begin_consult(t, call, text)?;
+        let key = format!("peer:{}", job.event);
+        pool.insert(
+            key.clone(),
+            RunningTurn {
+                room_id: t.room_id.clone(),
+                employee_id: job.peer.clone(),
+                directory,
+                session_id: String::new(),
+            },
+        );
+        Ok(Lease {
+            svc: self,
+            key,
+            job,
+            turn: t,
+        })
+    }
+    pub(super) fn advisory_slot<'a>(
+        &'a self,
+        store: &CompanyStore,
+        t: &Turn,
+        employee: &str,
+    ) -> Result<
+        (
+            std::sync::MutexGuard<'a, HashMap<String, RunningTurn>>,
+            PathBuf,
+        ),
+        String,
+    > {
         let live = store.turns_where("status='running'", &[])?;
-        let mut pool = self.running.lock().map_err(|_| "Runtime unavailable")?;
+        let pool = self.running.lock().map_err(|_| "Runtime unavailable")?;
         let parent = pool.get(&t.id).ok_or("Missing source")?;
         let room = store.get_room(&t.room_id)?.ok_or("Missing room")?;
         let draining = pool
@@ -48,8 +79,8 @@ impl CompanyService {
             || parent.room_id != room.id
             || parent.employee_id != t.employee_id
             || Some(&parent.session_id) != t.session_id.as_ref()
-            || live.iter().any(|x| x.employee_id == peer.id)
-            || pool.values().any(|x| x.employee_id == peer.id)
+            || live.iter().any(|x| x.employee_id == employee)
+            || pool.values().any(|x| x.employee_id == employee)
             || available_slots(
                 room.parallel_limit,
                 local as u32,
@@ -60,23 +91,7 @@ impl CompanyService {
             return Err("Peer busy".into());
         }
         let directory = parent.directory.clone();
-        let job = store.begin_consult(t, call, text)?;
-        let key = format!("peer:{}", job.event);
-        pool.insert(
-            key.clone(),
-            RunningTurn {
-                room_id: room.id,
-                employee_id: job.peer.clone(),
-                directory,
-                session_id: String::new(),
-            },
-        );
-        Ok(Lease {
-            svc: self,
-            key,
-            job,
-            turn: t,
-        })
+        Ok((pool, directory))
     }
     pub(super) async fn consult_peer(
         self: &Arc<Self>,
@@ -97,14 +112,24 @@ impl CompanyService {
         {
             return;
         }
-        let lease = self.reserve_peer(t, call, text).ok();
+        let dynamic = payload["type"] == "help_request";
+        let allowed = !dynamic || self.coordinate_help(host, t, call, text, nonce).await;
+        let lease = if allowed {
+            self.reserve_peer(t, call, text).ok()
+        } else {
+            None
+        };
+        if dynamic && allowed && lease.is_none() {
+            let _ = self.lock().finish_help(t, "unavailable");
+            self.emit(json!({"kind":"turns","roomId":t.room_id}));
+        }
         let mut answer = None;
         if let Some(guard) = &lease {
             self.emit(json!({"kind":"messages","roomId":t.room_id}));
             let job = &guard.job;
             let result = host
                 .call_with_timeout(
-                    json!({"cmd":"company_peer_reply","text":job.input,"model":job.model}),
+                    json!({"cmd":"company_peer_reply","text":job.input,"model":job.model,"sessionId":sid,"call":call,"nonce":nonce}),
                     Duration::from_secs(44),
                 )
                 .await;

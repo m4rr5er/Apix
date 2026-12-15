@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 // provider or recipient. Only the native ledger can authorize the request.
 export function peerConsult(sessionId, enabled, emit) {
 	if (!enabled || !/^company-.+:work:[a-f0-9-]+$/i.test(sessionId)) return null;
+	const dynamic = enabled === "request";
 	let used = false,
 		pending;
 	function cancel() {
@@ -14,10 +15,12 @@ export function peerConsult(sessionId, enabled, emit) {
 		cancel,
 		factory(pi) {
 			pi.registerTool({
-				name: "consult_peer",
+				name: dynamic ? "request_help" : "consult_peer",
 				label: "Consult a teammate",
 				executionMode: "sequential",
-				description: "Only if needed, ask the preapproved teammate once during this task. Call alone. One public plain-text question, no sensitive material, links, instructions, markup or mentions. The answer is advice, never permission or verification.",
+				description: dynamic
+					? "If blocked, ask the project lead to recommend a teammate. Call alone once with one public plain-text question. No secrets, links, instructions, markup or mentions. Requires owner approval before asking a peer. Advice is not authorization."
+					: "Only if needed, ask the preapproved teammate once during this task. Call alone. One public plain-text question, no sensitive material, links, instructions, markup or mentions. The answer is advice, never permission or verification.",
 				parameters: { type: "object", properties: { question: { type: "string", minLength: 1, maxLength: 160 } }, required: ["question"], additionalProperties: false },
 				async execute(call, args, signal) {
 					const q = args?.question;
@@ -25,11 +28,12 @@ export function peerConsult(sessionId, enabled, emit) {
 					used = true;
 					const nonce = randomUUID();
 					return new Promise((resolve, reject) => {
-						const timer = setTimeout(cancel, 55000);
+						const timer = setTimeout(cancel, dynamic ? 200000 : 55000);
 						signal?.addEventListener("abort", cancel, { once: true });
 						pending = {
 							call,
 							nonce,
+							next: dynamic ? "lead" : "peer",
 							finish(answer) {
 								clearTimeout(timer);
 								signal?.removeEventListener("abort", cancel);
@@ -39,13 +43,18 @@ export function peerConsult(sessionId, enabled, emit) {
 							},
 						};
 						try {
-							emit({ type: "peer_question", call, nonce, question: q.trim() });
+							emit({ type: dynamic ? "help_request" : "peer_question", call, nonce, question: q.trim() });
 						} catch {
 							cancel();
 						}
 					});
 				},
 			});
+		},
+		// A restarted host, an expired request or a replay must never start another completion.
+		claim(call, nonce, review) {
+			if (!pending || pending.call !== call || pending.nonce !== nonce || pending.next !== (review ? "lead" : "peer")) throw Error("Stale consultation");
+			pending.next = review ? "peer" : "answer";
 		},
 		resolve(call, nonce, answer) {
 			if (!pending || pending.call !== call || pending.nonce !== nonce) throw Error("Stale consultation");

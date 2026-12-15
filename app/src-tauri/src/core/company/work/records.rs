@@ -7,6 +7,7 @@ impl CompanyStore {
     pub fn quarantine_interrupted(&self) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         self.recover_directories()?;
+        tx.execute("UPDATE work_help SET phase='interrupted' WHERE phase IN ('ready','reviewing','pending','approved','consulting')",[]).map_err(db)?;
         tx.execute("DELETE FROM work_consults WHERE phase='ready'",[]).map_err(db)?;
         tx.execute("UPDATE work_consults SET phase=CASE WHEN phase='asking' THEN 'interrupted' ELSE 'unknown' END WHERE phase IN ('asking','answered')",[]).map_err(db)?;
         tx.execute("UPDATE work_plans SET state='paused' WHERE state='active' AND id IN (SELECT chain_id FROM turns WHERE status IN ('running','queued'))",[]).map_err(db)?;

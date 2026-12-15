@@ -22,6 +22,7 @@ export type NewPlan = { kind: Plan["kind"]; goal: string; previous?: BoardPlan; 
 
 /** Only an explicitly approved plan sends work. The initial text is a draft, not an instruction to broadcast. */
 export function PlanEditor({
+    leader,
 	room,
 	members,
 	initial,
@@ -31,6 +32,7 @@ export function PlanEditor({
 	room: Room;
 	members: Employee[];
 	initial: NewPlan;
+ leader?:Employee;
 	close: () => void;
 	started: () => void;
 }) {
@@ -39,7 +41,7 @@ export function PlanEditor({
 	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
-			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,consult:undefined,consults:undefined}}) ??
+			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,help:undefined,consult:undefined,consults:undefined}}) ??
             initial.lead?.plan ?? {
 				kind: initial.kind,
 				goal: initial.goal,
@@ -58,6 +60,7 @@ export function PlanEditor({
 				wide
 				off={
 					stale ||
+                    (!!plan.execution?.help && (plan.execution.help.leader!==leader?.id || plan.execution.help.model!==leader.model_chain[0] || leader.status==='paused')) ||
                     consultations(plan).some(c=>!people.some(e=>e.id===c.employee && e.model_chain?.[0]===c.model && e.status!=="paused")) ||
 					!readyToStart(
 						plan,
@@ -132,8 +135,8 @@ export function PlanEditor({
 					)}
 					{plan.delivery_owner && <label className="flex flex-wrap items-center gap-2">{ct("交付负责人")}<select aria-label={ct("交付负责人")} value={plan.delivery_owner} onChange={(e)=>set({...plan,delivery_owner:e.target.value})}><option disabled value={plan.delivery_owner} hidden>{people.find(p=>p.id===plan.delivery_owner)?.name??ct("待指派")}</option>{people.filter(p=>plan.nodes.some((n,i)=>n.owner===p.id&&(!plan.independent_review||i!==plan.nodes.length-1))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     {plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
-					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge, execution:knowledge.length?{...p.execution,consults:undefined,consult:undefined}:p.execution }))} />
-					<ExecutionEditor people={room.team?people:[]}
+					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge, execution:knowledge.length?{...p.execution,help:undefined,consults:undefined,consult:undefined}:p.execution }))} />
+					<ExecutionEditor leader={leader} people={room.team?people:[]}
 						plan={plan}
 						previous={initial.previous?.plan.execution}
 						revising={!!initial.previous}
