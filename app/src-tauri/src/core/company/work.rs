@@ -301,7 +301,7 @@ impl CompanyStore {
                     .any(|(k, &parent)| parent >= i || n.after[..k].contains(&parent))
                 || n.owner == HR_EMPLOYEE_ID
                 || !r.employee_ids.contains(&n.owner)
-                || self.get_employee(&n.owner)?.is_none()
+                || self.get_employee(&n.owner)?.is_none_or(|e| !e.executor())
             {
                 return Err("Invalid dependency or assignee".into());
             }
@@ -355,7 +355,7 @@ impl CompanyStore {
             if !self.quality_dependencies_ready(p, &n.after) {
                 continue;
             }
-            if !r.employee_ids.contains(&n.owner) || self.get_employee(&n.owner)?.is_none() {
+            if !r.employee_ids.contains(&n.owner) || self.get_employee(&n.owner)?.is_none_or(|e| !e.executor()) {
                 return Err("Assignee is no longer a member".into());
             }
             let mut body = format!(
@@ -441,7 +441,7 @@ impl CompanyStore {
         if !matches!(p.state.as_str(), "active" | "paused") || !p.turns.iter().flatten().any(|x| x.id == t.id) {
             return Ok(false);
         }
-        if p.knowledge_stale || !r.employee_ids.contains(&t.employee_id) || self.get_employee(&t.employee_id)?.is_none() {
+        if p.knowledge_stale || !r.employee_ids.contains(&t.employee_id) || self.get_employee(&t.employee_id)?.is_none_or(|e| !e.executor()) {
             let mut blocked = current;
             blocked.status = TurnStatus::Blocked;
             blocked.ended_at = Some(now_ms());

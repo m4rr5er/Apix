@@ -26,9 +26,10 @@ impl CompanyStore {
                 continue;
             }
             let Some(e) = self.get_employee(id)? else { continue };
+            if !e.executor(){continue;}
             people.push(json!({"owner":id,"name":e.name,"role":e.role,"skills":e.skills.iter().take(12).collect::<Vec<_>>()}));
         }
-        let owner = self.get_employee(planner)?.ok_or("Planner unavailable")?;
+        let owner = self.get_employee(planner)?.filter(|e|e.executor()).ok_or("Planner unavailable")?;
         let input = json!({"goal":goal,"criteria":criteria,"people":people}).to_string();
         if input.len() > 24576 {
             return Err("Planning input too large".into());

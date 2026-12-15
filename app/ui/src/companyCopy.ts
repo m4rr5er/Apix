@@ -7,6 +7,22 @@
  * 因为 t() 是整串精确查找，插值串需要参数化模板，属于下一步的事。
  */
 export const companyEn: Record<string, string> = {
+ "专用项目 Leader":"Dedicated project lead",
+ "通用项目 Leader":"General project lead",
+ "请选择规划模型":"Choose a planning model",
+ "请先在员工名册为项目负责人配置模型链":"Set a model chain for the lead in the roster first.",
+ "负责人使用首个模型，仅规划与沟通。":"The lead uses the first model for planning and conversation only.",
+ "负责人私聊仅支持文字":"Project lead conversations are text only.",
+ "告诉我项目目标，或让我帮你拟定一位专用负责人。":"Tell me your project goal or ask me to propose a dedicated lead.",
+ "说说项目目标和验收要求。":"Tell me the goal and acceptance criteria.",
+ "调整配置":"Edit proposal",
+ "确认创建":"Confirm creation",
+ "已由 HR 建档":"Registered by HR",
+ "仅负责规划和协调，不执行工作。确认后由 HR 建档，不自动加入群聊。":"Planning and coordination only. HR will register the lead after approval, without joining any groups.",
+ "独立记忆，仅在授权范围内使用":"Independent memory, limited to authorized contexts",
+ "模型链（每行一个 provider/model）":"Model chain (one provider/model per line)",
+ "请核对岗位和模型，或刷新会话后重试。":"Review the profile and models or refresh the conversation and try again.",
+ "此岗位卡已失效":"This proposal is no longer current",
 	"项目负责人": "Project lead",
 	"需求理解": "Brief",
 	"分工与依赖": "Assignments and dependencies",

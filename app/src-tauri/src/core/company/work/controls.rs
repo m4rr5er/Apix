@@ -144,7 +144,7 @@ impl CompanyStore {
             }
             let Some(e) = self
                 .get_employee(&id)?
-                .filter(|e| !e.builtin && e.status != EmployeeStatus::Paused)
+                .filter(|e| e.executor() && e.status != EmployeeStatus::Paused)
             else {
                 continue;
             };

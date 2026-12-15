@@ -8,11 +8,12 @@ import { Avatar } from "../components/RoomPortrait";
 import { Input } from "../components/ui-shadcn/input";
 import { WorkspaceChoice } from "../workbench/WorkspaceChoice";
 import { B, Search, Sheet } from "./StaffControls";
+import { isLeader } from "./staffPolicy";
 import { validGroupTitle, validAuthor } from "./groupPolicy";
 
 export function GroupSetup({ people, initial, close, enter }: { people: Employee[]; initial?: Employee; close: () => void; enter: (r: Room) => void }) {
 	const projects = useAtomValue(projectsAtom).filter((p) => !p.archived && p.id !== "builtin-chat");
-	const [ids, pick] = useState(initial ? [initial.id] : []),
+	const [ids, pick] = useState(initial && !isLeader(initial) ? [initial.id] : []),
 		[q, search] = useState(""),
 		[title, rename] = useState("");
 	const [folder, choose] = useState<GroupFolder>(),
@@ -242,7 +243,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 					<Search value={q} change={search} />
 					<small>{ct("至少选择两位员工")}</small>
 					{people
-						.filter((p) => [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
+						.filter((p) => !isLeader(p) && [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
 						.map((p) => (
 							<B
 								c="area"

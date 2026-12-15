@@ -18,6 +18,7 @@ pub mod context;
 pub mod cover;
 pub mod hr_endpoint;
 pub mod memory;
+pub mod organization;
 pub mod mentions;
 pub mod recipients;
 mod recall;
@@ -32,6 +33,8 @@ pub mod group_folder;
 pub mod versions;
 #[cfg(test)]
 mod work_tests;
+#[cfg(test)]
+mod organization_tests;
 
 /// 员工记忆的根目录：`<home>/.pi/agent/experience`（与既有经验库同处）。
 pub fn experience_root() -> std::path::PathBuf {

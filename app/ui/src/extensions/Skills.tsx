@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isLeader } from "../pages/staffPolicy";
 import { useSetAtom } from "jotai";
 import {
 	ArrowUpFromLine,
@@ -259,7 +260,7 @@ function SkillDetails({ s, tab, edit, remove, close }: { s: Skill; tab: number; 
 					? async () => {
 							await ext.assign(
 								s.dirName,
-								people.filter((e) => !e.builtin && ids.includes(e.id)).map((p) => p.id),
+								people.filter((e) => !e.builtin && !isLeader(e) && ids.includes(e.id)).map((p) => p.id),
 							);
 							reload();
 							notify(t("分配已更新"));
@@ -328,7 +329,7 @@ function SkillDetails({ s, tab, edit, remove, close }: { s: Skill; tab: number; 
 						{people
 							.filter((p) => includes([p.name, p.role], q))
 							.map((p) => (
-								<CheckRow key={p.id} label={p.name} on={ids.includes(p.id)} disabled={p.builtin} change={() => pick(toggle(ids, p.id))}>
+								<CheckRow key={p.id} label={p.name} on={ids.includes(p.id)} disabled={p.builtin || isLeader(p)} change={() => pick(toggle(ids, p.id))}>
 									<small className={small}>{p.builtin ? t("内置") : p.role}</small>
 									<Avatar avatar={p.avatar} name={p.name} size="s28" />
 								</CheckRow>

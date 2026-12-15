@@ -8,6 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { isLeader } from "./staffPolicy";
 import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
@@ -182,8 +183,9 @@ export function SessionDetailPage() {
     }
     if (openMenu === "plus") bridge.arsenalScan().then((r) => setArsenalSkills(r.skills.filter(s => s.enabled))).catch(() => {});
     if (openMenu === "plus" || openMenu === "identity") {
-      // 数字员工是身份的唯一数据源：取公司库，顺手灌进缓存供 spawn 拼人格
-      companyApi.listEmployees().then((list) => {
+      // Management identities must never enter a tool-enabled session.
+      companyApi.listEmployees().then((rows) => {
+        const list=rows.filter(e=>!isLeader(e));
         refreshEmployeeCache(list);
         pruneEmployeeBindings(list.map((e) => e.id));
         setEmployeeList(list);
@@ -1391,8 +1393,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   useEffect(() => {
     let live = true;
     companyApi.listEmployees()
-      .then((list) => {
+      .then((rows) => {
         if (!live) return;
+        const list=rows.filter(e=>!isLeader(e));
         // 全量重建：员工被删/改名后，缓存里不会留下过期人格
         refreshEmployeeCache(list);
         // 绑定指向已删除员工的会话，身份直接作废（UI 不该显示查无此人的身份）
@@ -1411,7 +1414,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // 身份选择 —— + 菜单与工具行身份 pill 共用。人格不进 localStorage：
   // 绑定只记 employeeId，spawn 时从员工缓存现取，员工改了人格立即生效。
   const pickEmployee = (emp: Employee | null) => {
-    if (!session) return;
+    if (!session || (emp && isLeader(emp))) return;
     if (emp) {
       cacheEmployee(emp);
       bindSessionEmployee(session.id, { employeeId: emp.id, name: emp.name });

@@ -41,7 +41,7 @@ impl CompanyStore {
         let mut versions = Vec::new();
         for id in &r.employee_ids {
             let e = self.get_employee(id)?.ok_or("Member unavailable")?;
-            if e.builtin || e.status == EmployeeStatus::Paused {
+            if !e.executor() || e.status == EmployeeStatus::Paused {
                 continue;
             }
             let (queued,running):(i64,bool)=self.conn.query_row("SELECT count(*) FILTER(WHERE status='queued'), count(*) FILTER(WHERE status='running')>0 FROM turns WHERE employee_id=?1 AND status IN ('running','queued')",[id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(db)?;
@@ -70,7 +70,7 @@ impl CompanyStore {
             let r = self.get_room(room)?.ok_or("Group unavailable")?;
             for id in r.employee_ids {
                 if self.get_employee(&id)?.is_some_and(|e| {
-                    !e.builtin
+                    e.executor()
                         && e.status != EmployeeStatus::Paused
                         && e.model_chain.iter().any(|m| m == model)
                 }) {

@@ -3,6 +3,7 @@ import { teamSnapshot } from "./leaderPolicy";
 import { useSetAtom } from "jotai";
 import { toastAtom } from "../atoms";
 import type { Employee, Room } from "../company";
+import { isLeader } from "../pages/staffPolicy";
 import { ct } from "../companyCopy";
 import { Avatar } from "../components/RoomPortrait";
 import { MIcon } from "../components/MIcon";
@@ -33,7 +34,7 @@ export function PlanEditor({
 	started: () => void;
 }) {
 	const stale = !!initial.lead && initial.lead.snapshot !== teamSnapshot(room, members);
-	const people = members.filter((e) => e.id !== "builtin-hr" && (!initial.lead || (!e.builtin && e.status !== "paused")));
+	const people = members.filter((e) => !isLeader(e) && e.id !== "builtin-hr" && (!initial.lead || (!e.builtin && e.status !== "paused")));
 	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people.find((e) => e.id === room.duty_employee_id) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
@@ -272,7 +273,7 @@ export function Tasks({
 	const [confirm, ask] = useState<{ item: BoardPlan; action: "accept" | "cancel" | "reconcile"; evidence?: string } | null>(null);
 	const toast = useSetAtom(toastAtom);
 	const [busy, setBusy] = useState(false);
-	const canStart = !room.archived && members.some((e) => e.id !== "builtin-hr");
+	const canStart = !room.archived && members.some((e) => !isLeader(e) && e.id !== "builtin-hr");
 	async function act(item: BoardPlan, action: PlanAction) {
 		if (busy) return;
 		setBusy(true);

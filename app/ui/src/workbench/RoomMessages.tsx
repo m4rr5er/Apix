@@ -1,3 +1,4 @@
+import { LeaderProposal } from "./LeaderProposal";
 import { useState } from "react";
 import { ct } from "../companyCopy";
 import { Avatar } from "../components/RoomPortrait";
@@ -8,6 +9,7 @@ import { MIcon } from "../components/MIcon";
 import { chatLines, roleCard, samplePortrait } from "../roomAppearance";
 type Roster = Record<string, Employee>;
 export function MessageRow({
+ canRegister,
 	hrDraft,
 	group,
 	message,
@@ -18,7 +20,8 @@ export function MessageRow({
 	onToggleProcess,
 	onRetry,
 }: {
-	hrDraft?: (draft: string) => void;
+	canRegister?: boolean;
+ hrDraft?: (draft: string) => void;
 	group: boolean;
 	message: Message;
 	turn?: Turn;
@@ -72,7 +75,8 @@ export function MessageRow({
 						{renderMentions(line)}
 					</div>
 				))}
-				{card && (
+				{message.leader_card && !group && emp?.id==="builtin-project-leader" && <LeaderProposal key={message.leader_card.revision+message.leader_card.state} card={message.leader_card} room={message.room_id} message={message.id} active={!!canRegister}/> }
+                {card && (
 					<article className="w-80 max-w-full break-words rounded-xl border border-solid border-edge bg-paper p-4 text-control">
 						<div className="flex items-center gap-2">
 							<Avatar avatar={{ ...samplePortrait("personas"), seed: card.name }} name={card.name} size="s36" />

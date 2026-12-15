@@ -5,7 +5,7 @@ import { bridge, type ArsenalSkill } from "../bridge";
 import { ct } from "../companyCopy";
 import { companyApi, type Employee } from "../company";
 import { MIcon } from "../components/MIcon";
-import { configuredModels, reorder, skillOptions } from "./staffPolicy";
+import { configuredModels, isLeader, reorder, skillOptions } from "./staffPolicy";
 import "./staff.css";
 
 export function B({ i, t, c = "", children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { i?: string; t?: string; c?: string }) {
@@ -100,16 +100,16 @@ export function Sheet({
 		</dialog>
 	);
 }
-export function ModelRows({ items, set, open }: { items: string[]; set?: (a: string[]) => void; open?: Close }) {
+export function ModelRows({ items, set, open, leader }: { leader?:boolean; items: string[]; set?: (a: string[]) => void; open?: Close }) {
 	const [target, mark] = useState<number | null>(null);
 	return (
 		<div className="chain">
 			{!items.length &&
 				(set ? (
-					<small>{ct("跟随默认模型")}</small>
+					<small>{ct(leader?"请选择规划模型":"跟随默认模型")}</small>
 				) : (
 					<B c="surface" onClick={open}>
-						{ct("跟随默认模型")}
+						{ct(leader?"请选择规划模型":"跟随默认模型")}
 					</B>
 				))}
 			{items.map((key, i) => {
@@ -192,7 +192,7 @@ export function ChainConfig({ p, close }: { p: Employee; close: Close }) {
 		await companyApi.patchProfile(p.id, { model_chain: items });
 		let count = 0;
 		// Only a concrete model reference can be sent to an already-running pi session.
-		if (items[0] && items[0] !== p.model_chain[0]) {
+		if (!isLeader(p) && items[0] && items[0] !== p.model_chain[0]) {
 			const rooms = await companyApi.listRooms(true).catch(() => []);
 			const results = await Promise.allSettled(
 				rooms.filter((r) => r.employee_ids.includes(p.id)).map((r) => bridge.piSetModel(`company-${r.id}-${p.id}`, items[0])),
@@ -202,12 +202,12 @@ export function ChainConfig({ p, close }: { p: Employee; close: Close }) {
 		toast(count ? `${ct("模型链已保存并热更新")} · ${count}` : items.length ? ct("模型链已保存") : ct("新会话将跟随默认模型"));
 	}
 	return (
-		<Sheet name={p.name + " · " + ct("模型链")} wide close={close} save={save} yes={ct("保存并热更新")}>
+		<Sheet name={p.name + " · " + ct("模型链")} wide close={close} save={save} off={isLeader(p) && !items.length} yes={ct(isLeader(p)?"保存":"保存并热更新")}>
 			<div className="columns">
 				<div>
 					<h3>{ct("调用顺序")}</h3>
-					<p>{ct("拖动调整顺序，清空后新会话跟随默认模型。")}</p>
-					<ModelRows items={items} set={set} />
+					<p>{ct(isLeader(p)?"负责人使用首个模型，仅规划与沟通。":"拖动调整顺序，清空后新会话跟随默认模型。")}</p>
+					<ModelRows leader={isLeader(p)} items={items} set={set} />
 				</div>
 				<div>
 					<h3>{ct("添加模型")}</h3>
@@ -293,12 +293,12 @@ export function Details({ p, close, edit = false }: { p: Employee; close: Close;
 			name={edit ? ct("编辑员工") : ct("员工详情")}
 			close={close}
 			off={!draft.name.trim()}
-			save={edit ? () => companyApi.patchProfile(p.id, draft) : undefined}
+			save={edit ? () => companyApi.patchProfile(p.id,p.builtin && isLeader(p) ? {system_prompt:draft.system_prompt}:draft) : undefined}
 		>
 			{(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
 				<label className="field" key={k}>
 					<b>{fields[k]}</b>
-					{!edit ? (
+					{!edit || (p.builtin && k!=="system_prompt") ? (
 						<p>{p[k] || "—"}</p>
 					) : k === "name" || k === "role" ? (
 						<input maxLength={k === "name" ? 80 : 160} value={draft[k]} onChange={(e) => set({ ...draft, [k]: e.target.value })} />
@@ -317,7 +317,7 @@ export function Details({ p, close, edit = false }: { p: Employee; close: Close;
 					<b>Skills</b>
 					<p>{p.skills.join(" · ") || "—"}</p>
 					<b>{ct("模型链")}</b>
-					<p>{p.model_chain.join("\n") || ct("跟随默认模型")}</p>
+					<p>{p.model_chain.join("\n") || ct(isLeader(p)?"请选择规划模型":"跟随默认模型")}</p>
 				</>
 			)}
 		</Sheet>

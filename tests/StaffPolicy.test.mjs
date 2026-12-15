@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
-const { configuredModels, reorder, skillOptions } = loadTsCommonJs("app/ui/src/pages/staffPolicy.ts");
+const { isLeader, configuredModels, reorder, skillOptions } = loadTsCommonJs("app/ui/src/pages/staffPolicy.ts");
 const rows = (value) => JSON.parse(JSON.stringify(value));
+
+test("leaders are recognized by protected identity, not a title or a generic builtin flag", () => {
+	assert.equal(isLeader({ id: "builtin-hr", builtin: true }), false);
+	assert.equal(isLeader({ id: "staff", role: "Leader", name: "项目经理" }), false);
+	assert.equal(isLeader({ id: "builtin-project-leader" }), true);
+	assert.equal(isLeader({ id: "custom", staff_kind: "project-leader" }), true);
+});
 
 test("staff model picker respects hidden models, provider identity and configured Qoder", () => {
 	const snap = { qoder: { configured: true, models: [{ id: "shared" }] }, providers: [{ name: "local", models: [{ id: "shared" }, { id: "shared" }, { id: "family/model" }] }] };

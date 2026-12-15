@@ -224,7 +224,7 @@ impl CompanyStore {
                 .map_err(db)?
             || owner == HR_EMPLOYEE_ID
             || !r.employee_ids.iter().any(|x| x == owner)
-            || self.get_employee(owner)?.is_none()
+            || self.get_employee(owner)?.is_none_or(|e|!e.executor())
         {
             return Err("Invalid assignee or task version".into());
         }

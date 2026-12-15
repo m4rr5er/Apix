@@ -161,10 +161,8 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
     company.sync_project_access(&projects)?;
     // 记忆索引补齐 + 空闲会话回收（都是「开机一次、后台常驻」的维护任务）
-    // 内置 HR 必须在册（幂等）：它是「招人 / 改员工」的唯一入口
-    if let Err(err) = company.ensure_hr() {
-        eprintln!("[company] HR seed failed: {err}");
-    }
+    // Registration and management have separate protected identities.
+    company.ensure_core_staff()?;
     company.backfill_memory_index();
     company.backfill_room_cwd();
     company.start_idle_reaper();
@@ -724,6 +722,12 @@ pub async fn debug_append_ui_log(state: State<'_, Arc<AppState>>, session_id: St
 pub async fn company_list_employees(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
     let list = state.company.list_employees()?;
     serde_json::to_value(list).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn company_leader_card(state: State<'_, Arc<AppState>>, room_id:String, message_id:String, revision:String, action:crate::core::company::organization::CardAction)->Result<crate::core::company::organization::LeaderCard,String>{
+    let _admission=state.work_admission.try_read().map_err(|_|"Exit in progress")?;
+    state.company.leader_card(&room_id,&message_id,&revision,action)
 }
 
 #[tauri::command]

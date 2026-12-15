@@ -304,6 +304,11 @@ impl CompanyStore {
     fn map_employee(r: &rusqlite::Row<'_>) -> rusqlite::Result<Employee> {
         let avatar: Option<String> = r.get(5)?;
         Ok(Employee {
+            staff_kind: match r.get::<_,String>(13)?.as_str() {
+                "employee" => StaffKind::Employee, "hr" => StaffKind::Hr,
+                "general-leader" => StaffKind::GeneralLeader, "project-leader" => StaffKind::ProjectLeader,
+                _ => return Err(rusqlite::Error::InvalidQuery),
+            },
             id: r.get(0)?,
             name: r.get(1)?,
             role: r.get(2)?,
@@ -344,7 +349,7 @@ impl CompanyStore {
         })
     }
 
-    const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at";
+    const EMP_COLS: &'static str = "id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at,staff_kind";
     const ROOM_COLS: &'static str = "id,kind,title,project_id,cwd,employee_ids,duty_employee_id,reply_mode,relay_depth_limit,parallel_limit,digest,digest_upto_seq,last_message_at,last_preview,archived,unread,created_at,updated_at,(SELECT version FROM room_covers WHERE room_id=rooms.id)";
     const TURN_COLS: &'static str = "id,room_id,chain_id,trigger_message_id,employee_id,reason,depth,status,session_id,output,error,tool_count,tools,duration_ms,started_at,ended_at,created_at";
 
@@ -353,6 +358,7 @@ impl CompanyStore {
             let _ = std::fs::create_dir_all(dir);
         }
         let conn = Connection::open(path).map_err(|e| format!("company.db open: {e}"))?;
+        super::organization::version(&conn)?;
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         Self::init(conn)
     }
@@ -364,6 +370,7 @@ impl CompanyStore {
             let _ = std::fs::create_dir_all(dir);
         }
         let conn = Connection::open(path).map_err(|e| format!("company.db open: {e}"))?;
+        super::organization::version(&conn)?;
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         Self::init(conn)
@@ -375,8 +382,7 @@ impl CompanyStore {
     }
 
     fn init(conn: Connection) -> Result<Self, String> {
-        conn.execute_batch(SCHEMA).map_err(|e| format!("company schema: {e}"))?;
-        if conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map_err(|e|e.to_string())? == 0 { conn.pragma_update(None,"user_version",1).map_err(|e|e.to_string())?; }
+        super::organization::migrate(&conn, SCHEMA)?;
         // 轻量迁移：老库补 turns.tools；去掉死字段 rooms.pending_approvals
         let _ = conn.execute("ALTER TABLE turns ADD COLUMN tools TEXT NOT NULL DEFAULT '[]'", []);
         let has_dead: bool = conn
@@ -400,8 +406,8 @@ impl CompanyStore {
     pub fn upsert_employee(&self, e: &Employee) -> Result<(), String> {
         self.conn
             .execute(
-                "INSERT INTO employees (id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                "INSERT INTO employees (id,name,role,purpose,model_chain,avatar,status,task,system_prompt,skills,builtin,created_at,updated_at,staff_kind)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
                  ON CONFLICT(id) DO UPDATE SET
                    name=?2, role=?3, purpose=?4, model_chain=?5, avatar=?6, status=?7, task=?8,
                    system_prompt=?9, skills=?10, updated_at=?13",
@@ -419,6 +425,7 @@ impl CompanyStore {
                     e.builtin as i64,
                     e.created_at as i64,
                     e.updated_at as i64,
+                    match e.staff_kind {StaffKind::Employee=>"employee",StaffKind::Hr=>"hr", StaffKind::GeneralLeader=>"general-leader", StaffKind::ProjectLeader=>"project-leader"},
                 ],
             )
             .map(|_| ())
@@ -428,9 +435,9 @@ impl CompanyStore {
     /// One transaction for an assignment across the roster; preserve every other skill and runtime field.
     pub fn assign_skill(&mut self,id:&str,name:&str,selected:&[String])->Result<(),String>{
         let employees=self.list_employees()?;
-        if selected.iter().any(|s|!employees.iter().any(|e|e.id==*s&&!e.builtin)){return Err("Invalid employee selection".into())}
+        if selected.iter().any(|s|!employees.iter().any(|e|e.id==*s&&e.executor())){return Err("Invalid employee selection".into())}
         let tx=self.conn.transaction().map_err(|e|e.to_string())?;
-        for mut emp in employees.into_iter().filter(|e|!e.builtin){
+        for mut emp in employees.into_iter().filter(Employee::executor){
             let has=emp.skills.iter().any(|s|s==id||s==name);
             let want=selected.contains(&emp.id);
             if has==want{continue}
@@ -457,6 +464,7 @@ impl CompanyStore {
     }
 
     pub fn delete_employee(&self, id: &str) -> Result<(), String> {
+        self.check_removal(id)?;
         self.conn
             .execute("DELETE FROM employees WHERE id=?1 AND builtin=0", params![id])
             .map(|_| ())
@@ -667,6 +675,7 @@ impl CompanyStore {
         let rows = stmt
             .query_map(params![room_id, before, limit], |r| {
                 Ok(Message {
+                    leader_card:None,
                     id: r.get(0)?,
                     room_id: r.get(1)?,
                     seq: r.get(2)?,
@@ -930,6 +939,7 @@ mod tests {
             task: String::new(),
             system_prompt: "你是逆向分析师".into(),
             skills: vec!["ghidra".into()],
+            staff_kind: Default::default(),
             builtin: false,
             created_at: 1,
             updated_at: 1,

@@ -87,13 +87,20 @@ pub struct CompanyService {
 }
 
 impl CompanyService {
-    /// 确保内置 HR 在册（幂等）。HR 永远出现在名册里：不能删，只能改模型链。
-    /// 不存在就种一张完整的卡；已存在只补齐 builtin 标记与人格层（用户改过的名字/职责保留）。
-    pub fn ensure_hr(&self) -> Result<(), String> {
-        let store = self.store.lock().map_err(|_| "company store poisoned".to_string())?;
+    /// Seed both protected identities atomically without overwriting user preferences.
+    pub fn ensure_core_staff(&self) -> Result<(), String> {
+        let store = self.lock();
+        let tx = store.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        store.ensure_leader()?;
+        Self::ensure_hr(&store)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn ensure_hr(store: &CompanyStore) -> Result<(), String> {
         match store.get_employee(super::types::HR_EMPLOYEE_ID)? {
             Some(mut existing) => {
-                existing.builtin = true;
+                if existing.staff_kind!=StaffKind::Hr || !existing.builtin {return Err("Reserved HR ID conflict".into())}
+                if !existing.system_prompt.trim().is_empty() && existing.avatar.is_some(){ return Ok(()) }
                 if existing.system_prompt.trim().is_empty() {
                     existing.system_prompt = super::types::HR_SYSTEM_PROMPT.to_string();
                 }
@@ -111,6 +118,7 @@ impl CompanyService {
             None => {
                 let now = super::store::now_ms();
                 let hr = Employee {
+                    staff_kind: StaffKind::Hr,
                     id: super::types::HR_EMPLOYEE_ID.to_string(),
                     name: "HR · 招聘助手".to_string(),
                     role: "招聘 · 岗位拟定".to_string(),
@@ -249,6 +257,11 @@ impl CompanyService {
     }
 
     pub fn upsert_employee(&self, mut e: Employee) -> Result<Employee, String> {
+        let store=self.lock();
+        if !e.executor() || store.get_employee(&e.id)?.is_some_and(|old| !old.executor())
+            || store.conn.query_row("SELECT EXISTS(SELECT 1 FROM leader_cards WHERE employee=?1)",[&e.id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())? {
+            return Err("Protected employee identity".into());
+        }
         if e.id.trim().is_empty() {
             e.id = uuid::Uuid::new_v4().to_string();
         }
@@ -258,7 +271,8 @@ impl CompanyService {
         }
         // 记忆目录就位（空目录即「还没有记忆」）
         let _ = self.memory.snapshot(&e.id);
-        self.lock().upsert_employee(&e)?;
+        store.upsert_employee(&e)?;
+        drop(store);
         self.emit(json!({ "kind": "employees" }));
         Ok(e)
     }
@@ -299,6 +313,8 @@ impl CompanyService {
         self.create_room_with_id(input, uuid::Uuid::new_v4(),false)
     }
     pub(super) fn create_room_with_id(&self,input:CreateRoomInput,uuid:uuid::Uuid,tree:bool)->Result<Room,String>{
+        if input.kind==RoomKind::Group { self.lock().check_members(&input.employee_ids)?; }
+        if input.kind == RoomKind::Dm && (input.employee_ids.len()!=1 || self.lock().get_employee(&input.employee_ids[0])?.is_none()) {return Err("Invalid DM participant".into())}
         if input.employee_ids.is_empty() {
             return Err("至少选择一名员工".into());
         }
@@ -355,6 +371,8 @@ impl CompanyService {
             room.title = super::group_folder::title(&t)?;
         }
         if let Some(ids) = patch.employee_ids {
+            if room.kind==RoomKind::Dm && ids!=room.employee_ids {return Err("Cannot replace DM participant".into())}
+            if room.kind==RoomKind::Group {store.check_members(&ids)?;}
             if !ids.is_empty() {
                 if let Some(duty) = &room.duty_employee_id {
                     if !ids.contains(duty) {
@@ -401,7 +419,12 @@ impl CompanyService {
     }
 
     pub fn list_messages(&self, room_id: &str, before_seq: Option<i64>, limit: i64) -> Result<Vec<Message>, String> {
-        self.lock().list_messages(room_id, before_seq, limit)
+        let store=self.lock();
+        let mut rows=store.list_messages(room_id, before_seq, limit)?;
+        for m in &mut rows {
+            if m.author_id.as_deref()==Some(LEADER_ID){m.leader_card=store.card(room_id,&m.id).ok();}
+        }
+        Ok(rows)
     }
 
     pub fn list_turns_by_employee(&self, employee_id: &str) -> Result<Vec<Turn>, String> {
@@ -538,6 +561,7 @@ impl CompanyService {
         // 主进程重算 @（前端只做展示）
         let picture=match image {
             Some(img)=>{
+                if employees.iter().any(|e|e.id==img.reader && e.leader()){return Err("Leader conversations support text only".into())}
                 let bytes=img.validate(&room)?;
                 if !members.iter().any(|(id,_)|id==&img.reader){return Err("Image recipient unavailable".into())}
                 Some((img.reader,bytes))
@@ -729,6 +753,13 @@ impl CompanyService {
             return;
         };
 
+        if employee.leader() {
+            let result=self.leader_dialogue(&host,&room,&employee,&turn,self.memory.read_core(&employee.id)).await;
+            if let Err(error)=result {
+                self.finish_turn(&mut turn,&employee.id,&employee.name,Err(error),0,vec![]).await;
+            }
+            return;
+        }
         if let Err(e)=self.check_worktree(&room).await {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
             return;

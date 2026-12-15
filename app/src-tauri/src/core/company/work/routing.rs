@@ -34,7 +34,7 @@ fn next_model(chain: &[String], current: &str) -> Option<String> {
 }
 impl CompanyStore {
     pub fn route_allowed(&self, t: &Turn, e: &Employee) -> Result<bool, String> {
-        if e.id != t.employee_id || e.builtin || e.id == HR_EMPLOYEE_ID || t.tool_count != 0 || t.output.is_some() {
+        if e.id != t.employee_id || !e.executor() || e.id == HR_EMPLOYEE_ID || t.tool_count != 0 || t.output.is_some() {
             return Ok(false);
         }
         let p = self.plan_row(&t.room_id, &t.chain_id)?;
@@ -47,7 +47,7 @@ impl CompanyStore {
         }
         if !self
             .get_employee(&e.id)?
-            .is_some_and(|live| live.model_chain == e.model_chain && !live.builtin)
+            .is_some_and(|live| live.model_chain == e.model_chain && live.executor())
             || !self
                 .get_room(&t.room_id)?
                 .is_some_and(|r| !r.archived && r.employee_ids.contains(&e.id))

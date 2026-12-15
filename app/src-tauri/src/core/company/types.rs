@@ -3,6 +3,26 @@
 use serde::{Deserialize, Serialize};
 
 /// 内置员工：HR（招聘助手）。它永远在名册里，不能删，只能改模型链。
+pub const LEADER_ID: &str = "builtin-project-leader";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="kebab-case")]
+pub enum StaffKind {
+    #[default]
+    Employee,
+    Hr,
+    GeneralLeader,
+    ProjectLeader,
+}
+impl Employee {
+    pub fn leader(&self) -> bool {
+        matches!(self.staff_kind,StaffKind::GeneralLeader|StaffKind::ProjectLeader)
+    }
+    pub fn executor(&self) -> bool {
+        self.staff_kind==StaffKind::Employee && !self.builtin && !matches!(self.id.as_str(),HR_EMPLOYEE_ID|LEADER_ID)
+    }
+}
+
 pub const HR_EMPLOYEE_ID: &str = "builtin-hr";
 
 /// HR 的人格层（与 `company_hr_ensure` 用的是同一段口径）。
@@ -62,8 +82,9 @@ pub struct ProfilePatch {
 
 impl ProfilePatch {
     pub fn apply(self, employee: &mut Employee) -> Result<(), String> {
+        if employee.leader() && self.skills.is_some() { return Err("Leaders cannot run skills".into()); }
         if (employee.builtin || employee.id == HR_EMPLOYEE_ID)
-            && (self.name.is_some() || self.role.is_some() || self.purpose.is_some() || self.system_prompt.is_some() || self.skills.is_some()) {
+            && (self.name.is_some() || self.role.is_some() || self.purpose.is_some() || (self.system_prompt.is_some() && !employee.leader()) || self.skills.is_some()) {
             return Err("built-in employee is read-only".into());
         }
         for (field, value, limit, required) in [
@@ -116,6 +137,8 @@ fn inspector_patch_is_partial_and_protects_builtins() {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 
 pub struct Employee {
+    #[serde(default)]
+    pub staff_kind: StaffKind,
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -219,6 +242,8 @@ pub enum Mention {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub leader_card: Option<super::organization::LeaderCard>,
     pub id: String,
     pub room_id: String,
     pub seq: i64,
@@ -236,6 +261,7 @@ impl Message {
     pub fn new(room_id: &str, seq: i64, author_kind: AuthorKind, author_id: Option<&str>, body: &str) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
+            leader_card: None,
             room_id: room_id.to_string(),
             seq,
             author_kind,

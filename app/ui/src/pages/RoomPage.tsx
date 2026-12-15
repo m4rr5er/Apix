@@ -4,6 +4,7 @@ import { Choice } from "../components/ui-shadcn/choice";
 import { Input } from "../components/ui-shadcn/input";
 import { bindAudience } from "../components/draftJournal";
 import { DraftRecovery } from "../components/DraftRecovery";
+import { isLeader } from "./staffPolicy";
 import { MessageRow, ApprovalCard, TypingRow, dayLabel, dayKey } from "../workbench/RoomMessages";
 import { RoomHeader, ChatFilter, ComposerTools, QuickActions } from "../workbench/RoomChrome";
 import { filterChat } from "../roomAppearance";
@@ -69,6 +70,13 @@ function RoomView() {
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [picker, setPicker] = useState<{ open: boolean; index: number; query: string }>({ open: false, index: 0, query: "" });
 	const [drawer, setDrawer] = useState<Panel | null>(() => (window.innerWidth >= 1120 ? "tasks" : null));
+ // A previously docked panel must not cover an in-progress approval on resize.
+ useEffect(()=>{
+  const narrow=window.matchMedia("(max-width: 1100px)");
+  const closeDocked=()=>{if(narrow.matches)setDrawer(null)};
+  narrow.addEventListener("change",closeDocked);
+  return ()=>narrow.removeEventListener("change",closeDocked);
+ },[]);
 	const [roomTitles, setRoomTitles] = useState<Record<string, string>>({});
 	const [inviteOpen, setInviteOpen] = useState(false);
 	const [sender, filter] = useState(""),
@@ -295,7 +303,8 @@ function RoomView() {
 	const hr = room.employee_ids.length === 1 && room.employee_ids[0] === "builtin-hr";
 	const group = room.kind === "group" && !hr;
 	const workingCount = new Set(running.map((t) => t.employee_id)).size;
-	const canPlan = !changed && !room.archived && members.some((m) => !m.builtin);
+	const manager = !group && members[0] && isLeader(members[0]);
+ const canPlan = !changed && !room.archived && members.some((m) => !m.builtin && !isLeader(m));
 
 	const closeTab = (id: string) => {
 		const rest = openRoomIds.filter((x) => x !== id);
@@ -545,7 +554,7 @@ function RoomView() {
 									<>
 										<div style={{ fontSize: 13, fontWeight: 550, color: "var(--fg-70)" }}>{ct("这个房间还没有消息")}</div>
 										<div style={{ fontSize: 12, color: "var(--fg-50)" }}>
-											{ct(hr ? "说说你需要什么样的同事？" : "说点什么，或者 @ 某位员工")}
+											{ct(manager ? !members[0].model_chain.length ? "请先在员工名册为项目负责人配置模型链" : members[0].staff_kind==="general-leader"?"告诉我项目目标，或让我帮你拟定一位专用负责人。":"说说项目目标和验收要求。" : hr ? "说说你需要什么样的同事？" : "说点什么，或者 @ 某位员工")}
 										</div>
 									</>
 								)}
@@ -557,6 +566,7 @@ function RoomView() {
 										<div key={m.id} style={{ display: "contents" }}>
 											{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
 											<MessageRow
+            canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===messages.at(-1)?.id}
 												hrDraft={
 													hr && !occupied && !room.archived && !attachment.sending && !pendingTurns.length && m.id === messages.at(-1)?.id
 														? (s) => {
@@ -708,7 +718,7 @@ function RoomView() {
 										.then(load)
 										.catch((e) => setToast(String(e)))
 								}
-								attach={() => fileInput.current?.click()}
+								attach={() => manager ? setToast(ct("负责人私聊仅支持文字")) : fileInput.current?.click()}
 								mention={() => {
 									onComposerInput(draft + (draft && !/\s$/.test(draft) ? " " : "") + "@");
 									taRef.current?.focus();
@@ -759,7 +769,8 @@ function RoomView() {
 										const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
 										if (file) {
 											e.preventDefault();
-											void attachment.attach(file);
+											if(manager){setToast(ct("负责人私聊仅支持文字"));return;}
+            void attachment.attach(file);
 										}
 									}}
 									rows={1}
@@ -895,7 +906,7 @@ function InviteSheet({
 	onClose: () => void;
 	onDone: () => void | Promise<void>;
 }) {
-	const candidates = employees.filter((e) => !room.employee_ids.includes(e.id));
+	const candidates = employees.filter((e) => !isLeader(e) && !room.employee_ids.includes(e.id));
 	const [picked, setPicked] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 

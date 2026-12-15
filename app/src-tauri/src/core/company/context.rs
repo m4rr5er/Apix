@@ -161,6 +161,7 @@ mod tests {
             task: String::new(),
             system_prompt: "偏好证据优先。".into(),
             skills: vec![],
+            staff_kind: Default::default(),
             builtin: false,
             created_at: 0,
             updated_at: 0,

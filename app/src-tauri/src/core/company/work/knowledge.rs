@@ -70,7 +70,7 @@ impl CompanyStore {
         }
         let mut seen = HashSet::new();
         for id in &r.employee_ids {
-            if id == HR_EMPLOYEE_ID || !seen.insert(id) || self.get_employee(id)?.is_none_or(|e| e.builtin) {
+            if id == HR_EMPLOYEE_ID || !seen.insert(id) || self.get_employee(id)?.is_none_or(|e| !e.executor()) {
                 return Err("Unavailable member".into());
             }
         }

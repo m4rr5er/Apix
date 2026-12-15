@@ -326,6 +326,7 @@ pub fn run() {
             ipc::debug_emit_test,
             ipc::company_list_employees,
             ipc::company_upsert_employee,
+            ipc::company_leader_card,
             ipc::company_delete_employee,
             ipc::company_set_avatar,
             ipc::company_room_cover,

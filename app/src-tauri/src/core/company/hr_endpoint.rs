@@ -168,6 +168,22 @@ async fn serve_one(mut stream: TcpStream, store: &std::sync::Mutex<CompanyStore>
     }
 }
 
+/// Native HR approval path only. Never accept role grants from the HTTP tool.
+/// The caller binds the original DM, revision and receipt in one transaction.
+pub(super) fn register_confirmed_leader(store:&CompanyStore, draft:&super::organization::LeaderDraft, digest:&str)->Result<String,String>{
+    use super::types::{StaffKind,HR_EMPLOYEE_ID};
+    if store.conn.is_autocommit() || !store.get_employee(HR_EMPLOYEE_ID)?.is_some_and(|e|e.builtin && e.staff_kind==StaffKind::Hr){return Err("HR registration unavailable".into())}
+    let id=uuid::Uuid::new_v4().to_string();
+    let now=now_ms();
+    store.upsert_employee(&Employee{
+        id:id.clone(),staff_kind:StaffKind::ProjectLeader,name:draft.name.clone(),role:draft.role.clone(),purpose:draft.purpose.clone(),
+        model_chain:draft.models.clone(),avatar:Some(super::organization::leader_avatar(&draft.name)),status:Default::default(),
+        task:String::new(),system_prompt:draft.persona.clone(),skills:vec![],builtin:false,created_at:now,updated_at:now,
+    })?;
+    store.conn.execute("INSERT INTO hr_receipts(operation_key,fingerprint,employee_id) VALUES(?1,?2,?3)",rusqlite::params![format!("leader-card:{digest}"),digest,id]).map_err(|e|e.to_string())?;
+    Ok(id)
+}
+
 /// 建档：所有字段在这里收口校验，校验不过一律不写库。
 fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
     let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid json: {e}"))?;
@@ -224,6 +240,7 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
         task: String::new(),
         system_prompt: persona,
         skills,
+        staff_kind: Default::default(),
         builtin: false,
         created_at: now,
         updated_at: now,

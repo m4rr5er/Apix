@@ -27,7 +27,7 @@ impl CompanyStore {
             || live.employee_ids != room.employee_ids
             || !live.employee_ids.contains(&e.id)
             || owner.id != e.id
-            || owner.builtin
+            || !owner.executor()
             || owner.system_prompt != e.system_prompt
             || owner.purpose != e.purpose
             || owner.role != e.role

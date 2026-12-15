@@ -13,7 +13,11 @@ export type AgentAvatar = {
 	options: Record<string, unknown>;
 };
 
+export type LeaderDraft = {name:string;role:string;purpose:string;persona:string;models:string[]};
+export type LeaderCard = {revision:string;state:"draft"|"cancelled"|"created";draft:LeaderDraft;employee:string|null};
+export type CardAction = {action:"confirm"|"cancel"}|{action:"revise";draft:LeaderDraft};
 export type Employee = {
+ staff_kind?: "employee" | "hr" | "general-leader" | "project-leader";
 	id: string;
 	name: string;
 	role: string;
@@ -60,6 +64,7 @@ export type Room = {
 export type Mention = { kind: "employee"; id: string; name: string } | { kind: "all" };
 
 export type Message = {
+ leader_card?: LeaderCard;
 	id: string;
 	room_id: string;
 	seq: number;
@@ -114,6 +119,7 @@ export type MemorySnapshot = {
 // ---------------- IPC ----------------
 
 export const companyApi = {
+ leaderCard:(roomId:string,messageId:string,revision:string,action:CardAction)=>invoke<LeaderCard>("company_leader_card",{roomId,messageId,revision,action}),
 	roomCover: (roomId: string, version: string) => invoke<string | null>("company_room_cover", { roomId, version }),
 	setRoomCover: (roomId: string, image: string | null) => invoke<string | null>("company_set_room_cover", { roomId, image }),
 	pendingMemories: () => invoke<PendingMemory[]>("company_pending_memories"),

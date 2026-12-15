@@ -154,7 +154,7 @@ impl CompanyStore {
         }
         let e = self
             .get_employee(&t.employee_id)?
-            .filter(|e| !e.builtin)
+            .filter(Employee::executor)
             .ok_or("Reviewer unavailable")?;
         self.check_quality_dispatch(t)?;
         let (_, body) = self.candidate(&p, t)?;

@@ -21,6 +21,7 @@ import { StaffMemory, Runs } from "./StaffActivity";
 import { StaffInbox } from "./StaffInbox";
 import { B, Search, Sheet, Details, ChainConfig, SkillConfig, ModelRows, type Close } from "./StaffControls";
 
+import { isLeader } from "./staffPolicy";
 const HR = "builtin-hr";
 const statuses = { idle: "空闲", working: "工作中", ask: "待确认", paused: "已暂停" };
 const sorts = ["默认排序", "最近活跃", "姓名排序", "记忆数量"];
@@ -311,19 +312,17 @@ function Directory({
 							<Face p={p} size="s72" />
 							<i><MIcon name="edit" size={14} /></i>
 						</B>
-						<B c="personName" disabled={p.builtin} onClick={() => show("edit", p)}>
+						<B c="personName" disabled={p.builtin && !isLeader(p)} onClick={() => show("edit", p)}>
 							{p.name}
-							{!p.builtin && <MIcon name="edit" />}
+							{(!p.builtin || isLeader(p)) && <MIcon name="edit" />}
 						</B>
-						<small>{p.role}</small>
+						<small>{p.staff_kind==="project-leader" ? ct("专用项目 Leader")+" · "+p.role : ct(p.role)}</small>
 					</div>
 					<div className="row split">
 						<B c="primary" i="forum" onClick={() => dm(p)}>
 							{ct("私聊")}
 						</B>
-						<B c="surface" i="group" onClick={() => show("join", p)}>
-							{ct("拉进群聊")}
-						</B>
+						{isLeader(p) ? <B c="surface" i="tune" onClick={()=>show("chain",p)}>{ct("模型链")}</B> : <B c="surface" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
 					</div>
 					<div className="tabs">
 						{tabs.map((t, i) => (
@@ -352,10 +351,10 @@ function Directory({
 										{ct("配置")}
 									</B>
 								</div>
-								<ModelRows items={p.model_chain} open={() => show("chain", p)} />
+								<ModelRows leader={isLeader(p)} items={p.model_chain} open={() => show("chain", p)} />
 								<div className="between">
 									<b>Skills</b>
-									{!p.builtin && <B i="add" t={ct("配置技能")} onClick={() => show("skills", p)} />}
+									{!p.builtin && !isLeader(p) && <B i="add" t={ct("配置技能")} onClick={() => show("skills", p)} />}
 								</div>
 								<Tags p={p} />
 								<div className="between">
@@ -536,9 +535,7 @@ function StaffPanels({
 					<B c="area" i="forum" onClick={() => dm(p)}>
 						{ct("私聊")}
 					</B>
-					<B c="area" i="group" onClick={() => show("join", p)}>
-						{ct("拉进群聊")}
-					</B>
+					{!isLeader(p) && <B c="area" i="group" onClick={() => show("join", p)}>{ct("拉进群聊")}</B>}
 					<B c="area" i="model" onClick={() => show("chain", p)}>
 						{ct("模型链")}
 					</B>

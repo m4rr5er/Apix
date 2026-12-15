@@ -322,7 +322,7 @@ impl CompanyService {
         {
             let store = self.lock();
             for id in &input.employee_ids {
-                store.get_employee(id)?.ok_or("员工已移除")?;
+                store.get_employee(id)?.filter(|e|e.executor()).ok_or("员工不可用")?;
             }
             if self.directory_busy(&store, root)? {
                 return Err("工作区正在使用，请稍后重试".into());

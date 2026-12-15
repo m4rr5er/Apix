@@ -16,7 +16,13 @@
 
 The GitHub card under External connections separates public commit profiles from inbound message routes. The native github_author_lookup command reads only a validated username at the fixed GitHub users API, without credentials or redirects. A profile preview is not sign-in or proof of ownership. The UI never requests access to private mail, repositories or the webhook URL. Saving consumes the latest matching native preview within five minutes without a second request, checks the public numeric ID, login and display name, derives the ID-based noreply address, and atomically updates a revisioned, bounded github-authors.json under the Apix data directory. Removing a profile does not rewrite Git configuration. See app/src-tauri/src/core/github_authors.rs and app/ui/src/extensions/GitHubAuthors.tsx.
 
+## Staff roles and registration
+
+The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
+
 ## Room planning
+
+**Next design, not yet shipped:** [Team organization and communication](team-collaboration.md) and [rollout and acceptance plan](team-rollout.md). The target replaces the optional planning mode with a persistent project lead, room-specific forms of address and a separate conversation layer. The description below is the current implementation.
 
 The opt-in project lead in app/ui/src/workbench/ProjectLead.tsx is a planning role, not a hired employee. The company_lead_preview command uses an isolated, tool-free request through the existing pi-host stdio command. It does not write chat messages or start work. A reviewed plan uses company_plan_start with an additional scope check. See [workbench contracts](workbench.md).
 

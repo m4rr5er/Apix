@@ -98,7 +98,7 @@ impl CompanyService {
         {
             let store = self.lock();
             for id in &input.employee_ids {
-                store.get_employee(id)?.ok_or("Missing assignee")?;
+                store.get_employee(id)?.filter(|e|e.executor()).ok_or("Missing assignee")?;
             }
         }
         let check = inspect(root).await?;

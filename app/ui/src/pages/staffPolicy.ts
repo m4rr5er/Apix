@@ -1,5 +1,9 @@
 import type { ProvidersSnapshot, ArsenalSkill } from "../bridge";
 
+export function isLeader(p: Pick<import("../company").Employee, "staff_kind" | "id">) {
+ return p.staff_kind === "general-leader" || p.staff_kind === "project-leader" || p.id === "builtin-project-leader";
+}
+
 /** Keep provider identity even when two channels offer the same model id. */
 export function configuredModels(snap: ProvidersSnapshot, hidden: string[]) {
 	const excluded = new Set(hidden);
