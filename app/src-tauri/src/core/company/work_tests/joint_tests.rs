@@ -212,6 +212,55 @@ async fn joint_report_from_clarification_to_rejected_and_revised_delivery() {
     let report = messages.last().unwrap();
     assert_eq!(report.author_id.as_deref(), Some(LEADER_ID));
     assert!(report.body.contains("未验证实际环境"));
+    // A restart between submission and sign-off must not grant or replay approval.
+    let pending = dir.path().join("pending.db");
+    svc.lock()
+        .conn
+        .execute("VACUUM INTO ?1", [pending.to_str().unwrap()])
+        .unwrap();
+    {
+        let store = CompanyStore::open(&pending).unwrap();
+        store.quarantine_interrupted().unwrap();
+        let offline = CompanyService::new(
+            store,
+            dir.path().join("mem"),
+            dir.path().join("ws"),
+            None,
+            None,
+            true,
+        );
+        let before = offline.work_plans("r").unwrap().remove(0);
+        assert_eq!(before.state, "active");
+        assert!(before.acceptance.is_none());
+        let submitted = before.delivery.unwrap();
+        assert_eq!(submitted["phase"], "submitted");
+        assert_eq!(submitted["digest"], digest);
+        let usage = offline.company_usage("r", Some(&id)).unwrap();
+        for (rev, proof, hash) in [(1, "old", digest), (2, "wrong", "stale"), (2, "  ", digest)] {
+            assert!(offline
+                .accept_plan("r", &id, rev, proof, Some(hash))
+                .is_err());
+        }
+        offline.submit_delivery("r", &id, 2, digest).unwrap();
+        assert_eq!(
+            offline.list_messages("r", None, 100).unwrap().len(),
+            messages.len()
+        );
+        assert!(offline.work_plans("r").unwrap()[0].acceptance.is_none());
+        offline
+            .accept_plan("r", &id, 2, "Checked after restart", Some(digest))
+            .unwrap();
+        assert_eq!(offline.company_usage("r", Some(&id)).unwrap(), usage);
+    }
+    let signed = CompanyStore::open(&pending).unwrap();
+    signed.quarantine_interrupted().unwrap();
+    let after = signed.plans("r").unwrap().remove(0);
+    assert_eq!(after.acceptance.unwrap().evidence, "Checked after restart");
+    let signed_packet = after.delivery.unwrap();
+    assert_eq!(signed_packet["phase"], "accepted");
+    assert_eq!(signed_packet["digest"], digest);
+    assert_eq!(signed_packet["rejected"][0], *rejected);
+    assert!(signed.dispatchable("r").unwrap().is_empty());
     assert!(sign(1).is_err());
     sign(2).unwrap();
     assert!(sign(2).is_err());
