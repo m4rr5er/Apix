@@ -101,7 +101,7 @@ export const workApi = {
 	reassign: (roomId: string, item: BoardPlan, turnId: string, owner: string) =>
 		invoke<void>("company_plan_reassign", { roomId, id: item.plan.id, rev: item.rev, turnId, owner }),
 	control: (roomId: string, item: BoardPlan, action: PlanAction, evidence?: string) =>
-		invoke<void>("company_plan_control", { roomId, id: item.plan.id, rev: item.rev, action, evidence: evidence ?? null }),
+		invoke<void>("company_plan_control", { roomId, id: item.plan.id, rev: item.rev, action, evidence: evidence ?? null,digest:item.delivery?.digest??null }),
 	notes: (roomId: string, employeeId: string, projectId: string, edit?: [string, boolean]) =>
 		invoke<string[]>("company_project_notes", { roomId, employeeId, projectId, edit }),
 };

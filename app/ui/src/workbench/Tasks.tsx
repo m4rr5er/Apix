@@ -13,6 +13,7 @@ import { ScenePicker } from "./Scenes";
 import { SharedResources } from "./SharedResources";
 import { Cooperation, waitReason } from "./Cooperation";
 import { AssigneePicker, ExecutionEditor, ExecutionStatus, ReworkButton } from "./Execution";
+import { Delivery } from "./Delivery";
 import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
 import { workApi } from "./api";
@@ -43,7 +44,8 @@ export function PlanEditor({
 	const [plan, set] = useState<Plan>(
 		() =>
 			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,help:undefined,consult:undefined,consults:undefined}}) ??
-            initial.lead?.plan ?? {
+            (initial.lead ? {...initial.lead.plan,delivery_owner:initial.lead.plan.delivery_owner??initial.lead.plan.nodes[0]?.owner} : undefined) ?? {
+                delivery_owner:first?.id,
 				kind: initial.kind,
 				goal: initial.goal,
 				id: crypto.randomUUID(),
@@ -351,6 +353,7 @@ export function Tasks({
 									<ExecutionStatus item={p} members={members}/>
                                     <Cooperation item={p} members={members}/>
 									<QualityResults plan={p} />
+                                    <Delivery roomId={room.id} item={p} members={members} reload={reload}/>
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
 											{ct("验收依据")} · {new Date(p.acceptance.accepted).toLocaleString()}
@@ -464,7 +467,7 @@ export function Tasks({
 						name={ct(confirm.action === "reconcile" ? "核对旧操作" : confirm.action === "accept" ? "人工验收" : "取消任务")}
 						close={() => ask(null)}
 						yes={ct(confirm.action === "reconcile" ? "已核对，恢复派工" : confirm.action === "accept" ? "确认验收" : "确认取消")}
-						off={confirm.action !== "cancel" && !confirm.evidence?.trim()}
+						off={(confirm.action !== "cancel" && !confirm.evidence?.trim()) || (confirm.action==='accept' && !plans.some(p=>p.plan.id===confirm.item.plan.id && p.rev===confirm.item.rev && p.delivery?.digest===confirm.item.delivery?.digest && progress(p).review))}
 						save={async () => {
 							if (confirm.action !== "cancel" && !confirm.evidence?.trim()) throw Error(ct("请填写实际核对的交付证据。"));
 							await workApi.control(room.id, confirm.item, confirm.action, confirm.evidence);
@@ -473,6 +476,7 @@ export function Tasks({
 						}}
 					>
 						<h3>{confirm.item.plan.goal}</h3>
+                        {confirm.action==='accept' && confirm.item.delivery?.digest && <p className="break-all text-caption">{ct('交付包')} · v{confirm.item.rev} · {confirm.item.delivery.digest.slice(0,12)}<br/>{ct('实际环境未验证')}</p>}
 						{confirm.action === "reconcile" &&
 							confirm.item.prior_operations?.map((op) => (
 								<div className="my-2 rounded-lg bg-muted p-3 text-caption" key={op.turn_id}>

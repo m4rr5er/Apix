@@ -27,9 +27,9 @@ export type QualityResult = {
 	candidate: string | null;
 	digest: string | null;
 };
-export type HelpSuggestion = {node:number; employee:string; reason:string};
-export type Consultation = {node:number;employee:string;model:string};
-export type ExecutionPolicy = { help?:{leader:string;model:string}; consult?: { employee:string; model:string }; consults?:Consultation[]; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
+export type HelpSuggestion = { node: number; employee: string; reason: string };
+export type Consultation = { node: number; employee: string; model: string };
+export type ExecutionPolicy = { help?: { leader: string; model: string }; consult?: { employee: string; model: string }; consults?: Consultation[]; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
 export type Plan = {
 	execution?: ExecutionPolicy;
 	quality_checks?: QualityCheck[];
@@ -42,20 +42,33 @@ export type Plan = {
 	goal: string;
 	criteria: string;
 	delivery_owner?: string;
- kind: "main" | "quick";
+	kind: "main" | "quick";
 	nodes: PlanNode[];
 };
-export type HelpStatus = {request:string; node:number; question:string; peer:string|null; model:string|null; reason:string|null; expires:number|null;phase:'reviewing'|'pending'|'approved'|'consulting'|'rejected'|'expired'|'interrupted'|'declined'|'received'|'unknown'|'unavailable'};
+export type HelpStatus = {
+	request: string;
+	node: number;
+	question: string;
+	peer: string | null;
+	model: string | null;
+	reason: string | null;
+	expires: number | null;
+	phase: "reviewing" | "pending" | "approved" | "consulting" | "rejected" | "expired" | "interrupted" | "declined" | "received" | "unknown" | "unavailable";
+};
+export type Delivery = { phase: "ready" | "submitted" | "invalid" | "held" | "accepted"; rev: number; digest?: string; failed?: number; leader?: string | null; at?: number | null; entries?: { turn: string; employee: string; output: string; failed: number; workspace?: { result?: string } | null }[] };
 export type BoardPlan = {
- help?:HelpStatus|null;
- waits?: ("budget"|"device"|"employee"|"hold"|"slots"|"directory"|"review"|null)[];
- exchanges?: {kind:"consult"|"transfer";source:number;target:string;receiver:number|null;phase:"asking"|"answered"|"received"|"unknown"|"interrupted"|"queued";at:number}[];
+	delivery?: Delivery | null;
+	alerts?: { node: number; kind: "quiet" | "repeat"; at: number }[];
+	help?: HelpStatus | null;
+	waits?: ("budget" | "device" | "employee" | "hold" | "slots" | "directory" | "review" | null)[];
+	exchanges?: { kind: "consult" | "transfer"; source: number; target: string; receiver: number | null; phase: "asking" | "answered" | "received" | "unknown" | "interrupted" | "queued"; at: number }[];
 	dispatches?: number;
 	reworks?: number;
 	device_waiting?: boolean;
- device_owner?:string|null;device_held?:boolean;
- device_order?:(number|null)[];
- device_receipts?:{from:string;to:string;at:number;revision:number;device:string}[];
+	device_owner?: string | null;
+	device_held?: boolean;
+	device_order?: (number | null)[];
+	device_receipts?: { from: string; to: string; at: number; revision: number; device: string }[];
 	quality?: { rev: number; results: QualityResult[] } | null;
 	knowledge_stale?: boolean;
 	prior_operations?: { turn_id: string; rev: number; ordinal: number; started: number; pending: number }[];
@@ -66,7 +79,7 @@ export type BoardPlan = {
 	state: "active" | "paused" | "accepted" | "cancelled";
 	turns: (Turn | null)[];
 };
-export type PlanAction = "reconcile" | "accept" | "pause" | "resume" | "cancel";
+export type PlanAction = "submit" | "reconcile" | "accept" | "pause" | "resume" | "cancel";
 /** IDs are opaque and frequently contain hyphens. Match the known room and employee
  * before interpreting a generated attempt suffix. Never infer ownership by splitting UUIDs. */
 export function ownsApproval(sid: string, room: string, employee: string) {
@@ -82,30 +95,20 @@ export function progress(p: BoardPlan) {
 	const complete = p.plan.nodes.length > 0 && delivered === p.plan.nodes.length && p.state === "active";
 	const checks = p.plan.quality_checks ?? [];
 	const report = p.quality;
-	const checked =
-		!checks.length ||
-		(report?.rev === p.rev &&
-			report.results.length === checks.length &&
-			checks.every((c) =>
-				report.results.some(
-					(r) =>
-						r.state === "passed" &&
-						!!r.candidate &&
-						!!r.digest &&
-						r.check.node === c.node &&
-						r.check.file === c.file &&
-						r.check.rule === c.rule,
-				),
-			));
+	const checked = !checks.length || (report?.rev === p.rev && report.results.length === checks.length && checks.every((c) => report.results.some((r) => r.state === "passed" && !!r.candidate && !!r.digest && r.check.node === c.node && r.check.file === c.file && r.check.rule === c.rule)));
 	const failedChecks = !!report && report.rev === p.rev && report.results.some((r) => r.state !== "pending" && r.state !== "passed");
-	const review =
-		complete && checked && !p.knowledge_stale && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
+	const packet = p.delivery;
+	const held = packet?.phase === "held" || packet?.phase === "invalid";
+	const submitted = !p.plan.delivery_owner || (packet?.phase === "submitted" && packet.rev === p.rev && !!packet.digest);
+	const review = !held && submitted && complete && checked && !p.knowledge_stale && !p.prior_operations?.length && (!p.plan.independent_review || p.review_passed === true);
 	return {
 		delivered,
 		review,
 		label:
 			p.state === "accepted"
-				? "已验收"
+				? held || !p.acceptance
+					? "交付依据待核对"
+					: "已验收"
 				: p.state === "cancelled"
 					? "已取消"
 					: p.knowledge_stale
@@ -114,15 +117,23 @@ export function progress(p: BoardPlan) {
 							? "暂停新派工"
 							: failedChecks
 								? "文件检查未通过"
-								: review
-									? "待你验收"
-									: complete
-										? checked
-											? "复核未通过"
-											: "文件检查未通过"
-										: waiting
-											? "需要处理"
-											: "进行中",
+								: held
+									? "交付依据待核对"
+									: complete && p.review_passed === false
+										? "复核未通过"
+										: complete && checked && p.plan.delivery_owner && !submitted
+											? packet?.phase === "ready"
+												? "待提交交付包"
+												: "交付依据待核对"
+											: review
+												? "待你验收"
+												: complete
+													? checked
+														? "复核未通过"
+														: "文件检查未通过"
+													: waiting
+														? "需要处理"
+														: "进行中",
 	};
 }
 
@@ -135,22 +146,23 @@ export function mergeMessages(roomId: string, old: Message[], incoming: Message[
 export function contextPercent(raw: number | null | undefined) {
 	return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : null;
 }
+/** Topologically ordered nodes: only the correction and its successors rerun. */
+export function affectedSteps(nodes: PlanNode[], index: number) {
+	const changed = new Set<number>();
+	nodes.forEach((n, i) => {
+		if (i === index || n.after.some((k) => changed.has(k))) changed.add(i);
+	});
+	return [...changed];
+}
 export function removeNode(nodes: PlanNode[], index: number) {
-	return nodes
-		.filter((_, i) => i !== index)
-		.map((n) => ({ ...n, after: n.after.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)) }));
+	return nodes.filter((_, i) => i !== index).map((n) => ({ ...n, after: n.after.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)) }));
 }
 /** A review cannot be delegated to one of the authors, or skip part of the work. */
 export function validReview(plan: Plan) {
 	if (!plan.independent_review) return true;
 	const last = plan.nodes[plan.nodes.length - 1];
 	const authors = plan.nodes.slice(0, -1);
-	return (
-		!!last &&
-		authors.length > 0 &&
-		last.after.length === authors.length &&
-		authors.every((n, i) => n.owner !== last.owner && last.after.includes(i))
-	);
+	return !!last && authors.length > 0 && last.after.length === authors.length && authors.every((n, i) => n.owner !== last.owner && last.after.includes(i));
 }
 export function removeStepChecks(checks: QualityCheck[], index: number) {
 	return checks.filter((c) => c.node !== index).map((c) => (c.node > index ? { ...c, node: c.node - 1 } : c));
@@ -174,44 +186,39 @@ export function validChecks(plan: Plan) {
 		)
 	);
 }
-export function consultations(plan:Plan):Consultation[]{
- const limits=plan.execution;
- return limits?.consult ? [{...limits.consult,node:0}] : limits?.consults??[];
+export function consultations(plan: Plan): Consultation[] {
+	const limits = plan.execution;
+	return limits?.consult ? [{ ...limits.consult, node: 0 }] : (limits?.consults ?? []);
 }
 export function validExecution(plan: Plan) {
-    const {help,consult,consults,dispatch_limit:cap,rework_limit:rework=0,device}=plan.execution??{};
-    const grants=consultations(plan);
-    const reviewer=plan.independent_review?plan.nodes.at(-1)?.owner:undefined;
-    return (
-        (!help || (!!help.leader && /^[^/]+\/.+/.test(help.model) && !plan.knowledge?.length && grants.length+Number(!!plan.independent_review)<plan.nodes.length)) &&
-        !(consult&&consults?.length) && grants.length+Number(!!help)<=4 && new Set(grants.map(c=>c.node)).size===grants.length &&
-        grants.every(g=>Number.isInteger(g.node) && !!plan.nodes[g.node] && !plan.knowledge?.length && !!g.employee && g.employee!==plan.nodes[g.node].owner && g.employee!==reviewer && plan.nodes[g.node].owner!==reviewer && /^[^/]+\/.+/.test(g.model)) &&
-        (cap==null || (Number.isInteger(cap) && cap>=plan.nodes.length+grants.length+(help?2:0) && cap<=96)) &&
+	const { help, consult, consults, dispatch_limit: cap, rework_limit: rework = 0, device } = plan.execution ?? {};
+	const grants = consultations(plan);
+	const reviewer = plan.independent_review ? plan.nodes.at(-1)?.owner : undefined;
+	return (
+		(!help || (!!help.leader && /^[^/]+\/.+/.test(help.model) && !plan.knowledge?.length && grants.length + Number(!!plan.independent_review) < plan.nodes.length)) &&
+		!(consult && consults?.length) &&
+		grants.length + Number(!!help) <= 4 &&
+		new Set(grants.map((c) => c.node)).size === grants.length &&
+		grants.every((g) => Number.isInteger(g.node) && !!plan.nodes[g.node] && !plan.knowledge?.length && !!g.employee && g.employee !== plan.nodes[g.node].owner && g.employee !== reviewer && plan.nodes[g.node].owner !== reviewer && /^[^/]+\/.+/.test(g.model)) &&
+		(cap == null || (Number.isInteger(cap) && cap >= plan.nodes.length + grants.length + (help ? 2 : 0) && cap <= 96)) &&
 		Number.isInteger(rework) &&
 		rework >= 0 &&
 		rework <= 3 &&
-		(!rework || (!!plan.workspace_version && !!plan.quality_checks?.length && !device)) &&
+		(!rework || ((!!plan.independent_review || (!!plan.workspace_version && !!plan.quality_checks?.length)) && !device)) &&
 		(device == null || /^[a-z0-9_-]{1,64}$/i.test(device))
 	);
 }
 export function readyToStart(plan: Plan, ids: string[]) {
 	return (
-		(!plan.delivery_owner || plan.nodes.some((n,i)=>n.owner===plan.delivery_owner && (!plan.independent_review || i!==plan.nodes.length-1))) &&
-        validReview(plan) &&
+		(!plan.delivery_owner || plan.nodes.some((n, i) => n.owner === plan.delivery_owner && (!plan.independent_review || i !== plan.nodes.length - 1))) &&
+		validReview(plan) &&
 		validExecution(plan) &&
 		validChecks(plan) &&
 		!!plan.goal.trim() &&
 		!!plan.criteria.trim() &&
 		plan.nodes.length > 0 &&
 		plan.nodes.length <= 12 &&
-		plan.nodes.every(
-			(n, i) =>
-				n.title.trim() &&
-				ids.includes(n.owner) &&
-				n.owner !== "builtin-hr" &&
-				n.after.every((a) => Number.isInteger(a) && a >= 0 && a < i) &&
-				new Set(n.after).size === n.after.length,
-		)
+		plan.nodes.every((n, i) => n.title.trim() && ids.includes(n.owner) && n.owner !== "builtin-hr" && n.after.every((a) => Number.isInteger(a) && a >= 0 && a < i) && new Set(n.after).size === n.after.length)
 	);
 }
 export function turnName(t: Turn | null) {

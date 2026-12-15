@@ -216,6 +216,7 @@ pub async fn company_plan_start(state: State<'_, Arc<AppState>>, room_id: String
     if state.pihost.is_none() {
         return Err("pi unavailable".into());
     }
+    if plan.delivery_owner.is_none(){return Err("请选择参与执行的交付负责人".into())}
     if let Some(scope)=lead_scope{return state.company.start_reviewed(&room_id,plan,&scope);}
     state.company.start_plan(&room_id, plan)
 }
@@ -246,6 +247,7 @@ pub async fn company_plan_control(
     rev: i64,
     action: String,
     evidence: Option<String>,
+    digest: Option<String>,
 ) -> Result<(), String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     if action == "reconcile" {
@@ -253,10 +255,13 @@ pub async fn company_plan_control(
             .company
             .review_amendment(&room_id, &id, rev, evidence.as_deref().ok_or("Reconciliation required")?);
     }
+    if action=="submit" && evidence.is_none(){
+        return state.company.submit_delivery(&room_id,&id,rev,digest.as_deref().ok_or("Missing delivery digest")?);
+    }
     if action == "accept" {
         return state
             .company
-            .accept_plan(&room_id, &id, rev, evidence.as_deref().ok_or("Acceptance evidence required")?);
+            .accept_plan(&room_id, &id, rev, evidence.as_deref().ok_or("Acceptance evidence required")?,digest.as_deref());
     }
     if evidence.is_some() {
         return Err("Evidence only applies to acceptance".into());

@@ -60,7 +60,10 @@ impl CompanyStore {
     fn candidate(&self, p: &BoardPlan, t: &Turn) -> Result<(String, String), String> {
         p.plan.validate_review()?;
         if !p.plan.is_reviewer(&t.employee_id)
-            || p.turns.last().and_then(Option::as_ref).is_none_or(|x| x.id != t.id)
+            || p.turns
+                .last()
+                .and_then(Option::as_ref)
+                .is_none_or(|x| x.id != t.id)
             || t.chain_id != p.plan.id
             || t.tool_count != 0
         {
@@ -90,7 +93,9 @@ impl CompanyStore {
         if !p.plan.knowledge.is_empty() {
             payload["sharedReferences"] = json!(self.knowledge_input(&t.room_id, &p.plan)?);
         }
-        let digest = ledger::fingerprint(&json!([p.plan.id, p.rev, t.id, t.employee_id, payload]).to_string());
+        let digest = ledger::fingerprint(
+            &json!([p.plan.id, p.rev, t.id, t.employee_id, payload]).to_string(),
+        );
         payload["candidate"] = json!(digest);
         let raw = payload.to_string();
         if raw.len() > 49152 {
@@ -123,12 +128,31 @@ impl CompanyStore {
             .map(|ok| ok && v.passed)
             .map_err(db)
     }
+    pub(super) fn verify_rejection(&self, p: &BoardPlan) -> Result<(), String> {
+        let t = p
+            .turns
+            .last()
+            .and_then(Option::as_ref)
+            .ok_or("Missing review")?;
+        let v = parse(t.output.as_deref().ok_or("Missing verdict")?)?;
+        if v.passed || self.candidate(p, t)?.0 != v.candidate {
+            return Err("Review candidate changed".into());
+        }
+        self.verify_delivery(p, p.turns.len() - 1, t)?;
+        self.conn.query_row("SELECT 1 FROM work_reviews WHERE turn_id=?1 AND passed=0 AND candidate=?2 AND reason=?3",params![t.id,v.candidate,v.reason],|_|Ok(())).map_err(db)
+    }
     pub(super) fn verify_review(&self, p: &BoardPlan) -> Result<(), String> {
         if !p.plan.independent_review {
             return Ok(());
         }
-        let t = p.turns.last().and_then(Option::as_ref).ok_or("Missing review")?;
-        if p.review_passed != Some(true) || self.candidate(p, t)?.0 != parse(t.output.as_deref().unwrap_or_default())?.candidate {
+        let t = p
+            .turns
+            .last()
+            .and_then(Option::as_ref)
+            .ok_or("Missing review")?;
+        if p.review_passed != Some(true)
+            || self.candidate(p, t)?.0 != parse(t.output.as_deref().unwrap_or_default())?.candidate
+        {
             return Err("Independent text review required".into());
         }
         Ok(())
@@ -142,13 +166,19 @@ impl CompanyStore {
         if !p.plan.is_reviewer(&t.employee_id) {
             return Ok(None);
         }
-        let room = self.get_room(&t.room_id)?.filter(|r| !r.archived).ok_or("Room unavailable")?;
+        let room = self
+            .get_room(&t.room_id)?
+            .filter(|r| !r.archived)
+            .ok_or("Room unavailable")?;
         if p.state != "active"
             || p.turns
                 .last()
                 .and_then(Option::as_ref)
                 .is_none_or(|x| x.status != TurnStatus::Running)
-            || p.plan.nodes.iter().any(|n| !room.employee_ids.contains(&n.owner))
+            || p.plan
+                .nodes
+                .iter()
+                .any(|n| !room.employee_ids.contains(&n.owner))
         {
             return Err("Review no longer authorized".into());
         }
@@ -164,7 +194,12 @@ impl CompanyStore {
 
 impl CompanyService {
     /// The one-shot request never creates an agent session or receives tool access.
-    pub async fn run_review(&self, host: &PiHostManager, t: &Turn, request: (String, Option<String>)) -> Result<String, String> {
+    pub async fn run_review(
+        &self,
+        host: &PiHostManager,
+        t: &Turn,
+        request: (String, Option<String>),
+    ) -> Result<String, String> {
         {
             let store = self.lock();
             let tx = store.conn.unchecked_transaction().map_err(db)?;
@@ -229,11 +264,16 @@ mod tests {
             s.settle_managed(&work).unwrap();
             let mut t = start(&s);
             let raw = s.review_request(&t).unwrap().unwrap().0;
-            let candidate = serde_json::from_str::<serde_json::Value>(&raw).unwrap()["candidate"].clone();
+            let candidate =
+                serde_json::from_str::<serde_json::Value>(&raw).unwrap()["candidate"].clone();
             t.status = TurnStatus::Done;
-            t.output = Some(json!({"candidate":"old","passed":true,"reason":"looks good"}).to_string());
+            t.output =
+                Some(json!({"candidate":"old","passed":true,"reason":"looks good"}).to_string());
             assert!(s.settle_managed(&t).is_err());
-            t.output = Some(json!({"candidate":candidate,"passed":passed,"reason":"compared draft"}).to_string());
+            t.output = Some(
+                json!({"candidate":candidate,"passed":passed,"reason":"compared draft"})
+                    .to_string(),
+            );
             assert!(s.settle_managed(&t).unwrap());
             assert_eq!(s.plans("r").unwrap()[0].review_passed, Some(passed));
             assert_eq!(s.accept_plan("r", "review", 1, "checked").is_ok(), passed);

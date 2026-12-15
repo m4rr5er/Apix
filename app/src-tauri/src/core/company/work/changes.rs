@@ -4,7 +4,9 @@ use super::*;
 impl CompanyStore {
     /// Atomically seal the exact plan revision the operator reviewed. No transient
     /// approval is left behind on disk after a failed write or a stale dialog.
-    pub fn accept_plan(&self, room: &str, id: &str, rev: i64, evidence: &str) -> Result<(), String> {
+    #[cfg(test)]
+    pub fn accept_plan(&self,room:&str,id:&str,rev:i64,evidence:&str)->Result<(),String>{self.accept_packet(room,id,rev,evidence,None)}
+    pub(super) fn accept_packet(&self, room: &str, id: &str, rev: i64, evidence: &str, digest:Option<&str>) -> Result<(), String> {
         let evidence = evidence.trim();
         if !short(evidence, 16000) || evidence.chars().count() > 4000 {
             return Err("Review evidence required".into());
@@ -36,6 +38,7 @@ impl CompanyStore {
         if quality.as_ref().is_some_and(|q| !q.passed()) {
             return Err("Required artifact checks have not passed".into());
         }
+        self.check_packet(room,&p,quality.as_ref(),digest)?;
         if let Some(report) = quality {
             tx.execute("INSERT INTO work_quality_acceptances(plan_id,rev,report) VALUES(?1,?2,?3)", params![id,rev,serde_json::to_string(&report).map_err(|e| e.to_string())?]).map_err(db)?;
         }
@@ -121,6 +124,7 @@ impl CompanyStore {
         let old = self.plan_row(room, &next.id)?;
         if old.rev != rev
             || !matches!(old.state.as_str(), "active" | "paused")
+            || (old.plan.delivery_owner.is_some() && next.delivery_owner.is_none())
             || old.plan.kind != next.kind
             || old.plan.allow_fallback != next.allow_fallback
             || old.plan.independent_review != next.independent_review
@@ -148,7 +152,7 @@ impl CompanyStore {
         let all = old.plan.knowledge != next.knowledge || old.plan.goal != next.goal || old.plan.criteria != next.criteria;
         let mut changed = vec![true; next.nodes.len()];
         for (i, n) in next.nodes.iter().enumerate() {
-            changed[i] = rework.is_some_and(|(node, _)| node == i) || all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
+            changed[i] = (next.independent_review && i+1==next.nodes.len()) || rework.is_some_and(|(node, _)| node == i) || all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
         }
         let now = now_ms();
         tx.execute(

@@ -1002,9 +1002,18 @@ impl CompanyService {
         let mut sdk_owns_retry = false;
         let mut saved_progress=0u32;
         let mut last_saved=Instant::now();
+        let mut watch=super::work::Watch::new();
 
         loop {
-            let recv = tokio::time::timeout_at(deadline, rx.recv()).await;
+            let wake=if managed && !sdk_owns_retry && pending_tools.is_empty(){watch.deadline(deadline)}else{deadline};
+            let recv = tokio::time::timeout_at(wake, rx.recv()).await;
+            if recv.is_err() && wake<deadline {
+                watch.quiet();
+                if self.lock().watch_alert(&turn,false).unwrap_or(false){
+                    self.emit(json!({"kind":"messages","roomId":turn.room_id}));
+                }
+                continue;
+            }
             let ev = match recv {
                 Err(_) => {
                     let _ = host.abort(&session_id).await;
@@ -1044,7 +1053,7 @@ impl CompanyService {
                         // Bound disk traffic on long streams. Never treat a partial reply as delivery.
                         "message_update" | "message_end" if saved_progress<64 && payload["message"]["role"]=="assistant" && (saved_progress==0 || last_saved.elapsed()>=Duration::from_secs(20))=>{
                             if let Some(part)=extract_text(&payload).filter(|s|!s.trim().is_empty()) {
-                                saved_progress+=1; last_saved=Instant::now();
+                                saved_progress+=1; last_saved=Instant::now();watch.activity();
                                 store.checkpoint(&turn,"progress",&part).map(|_|())
                             } else {Ok(())}
                         }
@@ -1066,6 +1075,7 @@ impl CompanyService {
                     }
                 }
                 "tool_execution_start" => {
+                    if managed {watch.start(&payload);}
                     let (name, summary) = tool_brief(&payload);
                     let key = payload
                         .get("toolCallId")
@@ -1099,6 +1109,12 @@ impl CompanyService {
                             tool_trace.remove(0);
                         }
                     }
+                    if managed && watch.end(&payload) {
+                        let alert=self.lock().watch_alert(&turn,true);
+                        if matches!(alert,Ok(true)){self.emit(json!({"kind":"messages","roomId":turn.room_id}));}
+                        // Abort only this disposable attempt. Keep draining receipts until settlement.
+                        if tokio::time::timeout(Duration::from_secs(3),host.abort(&session_id)).await.is_err() {break;}
+                    }
                 }
                 // Keep intermediate progress in the work ledger, never broadcast it as chat.
                 "message_update" => {}
@@ -1126,7 +1142,7 @@ impl CompanyService {
                     if sdk_owns_retry {failure=Some("Missing final retry outcome".into());}
                     // A checkpoint is an intermediate boundary. Only the ledger may
                     // issue a fresh prompt, after pi and every tool have settled.
-                    if managed && payload.get("workRequest").is_some() {
+                    if managed && !watch.stopped && payload.get("workRequest").is_some() {
                         if !settled || failure.is_some() || !pending_tools.is_empty() {
                             failure=Some("Handoff requires reconciliation".into());
                             break;
@@ -1174,6 +1190,7 @@ impl CompanyService {
                 }
             }
         }
+        if watch.stopped {failure=Some("同一操作连续失败三次，请先核对执行记录。".into());}
         if failure.is_none() && !text.trim().is_empty() && variant.is_some(){
             if let Err(reason)=self.seal_node_copy(&room,&turn).await{failure=Some(reason);}
         }

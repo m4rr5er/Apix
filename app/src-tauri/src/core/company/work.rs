@@ -7,6 +7,9 @@ mod continuation;
 pub mod knowledge;
 mod knowledge_guard;
 mod ledger;
+mod delivery;
+mod watch;
+pub(super) use watch::Watch;
 mod collaboration;
 mod help;
 pub(super) use help::ReviewJob;
@@ -135,8 +138,12 @@ impl CompanyService {
         self.lock().turns_where("status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_plans p WHERE p.id=turns.chain_id AND p.state='paused'))", &[])
     }
     /// A signed-off plan and its review evidence are one transaction, never two IPCs.
-    pub fn accept_plan(&self, room: &str, id: &str, rev: i64, evidence: &str) -> Result<(), String> {
-        self.lock().accept_plan(room, id, rev, evidence)?;
+    pub fn accept_plan(&self, room: &str, id: &str, rev: i64, evidence: &str, digest: Option<&str>) -> Result<(), String> {
+        {
+            let store=self.lock();
+            self.ensure_not_draining(&store,room,id)?;
+            store.accept_packet(room,id,rev,evidence,digest)?;
+        }
         self.emit(json!({"kind":"turns","roomId":room}));
         Ok(())
     }
@@ -192,6 +199,8 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub delivery:Option<serde_json::Value>,
+    pub alerts:Vec<serde_json::Value>,
     pub help: Option<help::HelpStatus>,
     pub exchanges: Vec<Exchange>,
     pub waits: Vec<Option<String>>,
@@ -261,6 +270,7 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
+            delivery:None,alerts:vec![],
             help:None, exchanges:vec![], waits:vec![],
             dispatches: 0,
             reworks: 0,
@@ -297,6 +307,8 @@ impl CompanyStore {
                 self.device_receipts(room,&mut x)?;
                 x.exchanges=self.exchanges(room,&x)?;
                 x.help=self.help_status(room,&x)?;
+                x.delivery=self.delivery_view(room,&x)?;
+                x.alerts=self.alerts(&x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
                         if x.plan.is_reviewer(&t.employee_id) {

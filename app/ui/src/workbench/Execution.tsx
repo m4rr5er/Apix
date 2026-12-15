@@ -5,7 +5,7 @@ import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { workApi, type AssigneeSuggestion } from "./api";
 import { ConsultationEditor } from "./ConsultationEditor";
-import { consultations, validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
+import { affectedSteps, consultations, validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
 
 export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId: string; plan: Plan; index: number; people: Employee[]; choose: (id: string) => void }) {
 	const [busy, lock] = useState(false),
@@ -63,7 +63,7 @@ export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId
 export function ExecutionEditor({ leader, people, plan, previous, revising, change }: { leader?: Employee; plan: Plan; people: Employee[]; previous?: ExecutionPolicy; revising: boolean; change: (value: ExecutionPolicy) => void }) {
 	const limits = plan.execution ?? {};
 	const grants = consultations(plan);
-	const reworkEnabled = !!plan.workspace_version && !!plan.quality_checks?.length && !limits.device;
+	const reworkEnabled = (plan.independent_review || (!!plan.workspace_version && !!plan.quality_checks?.length)) && !limits.device;
 	return (
 		<details className="text-caption" open={!validExecution(plan) || undefined}>
 			<summary className="cursor-pointer">
@@ -88,7 +88,7 @@ export function ExecutionEditor({ leader, people, plan, previous, revising, chan
 				<label>
 					{ct("共享设备标识")}
 					<small className="block text-secondary">{ct("已批准的步骤入队后自动申请，使用结束须在原群核对释放。仅协调逻辑标识，不连接实体设备。")}</small>
-                    <Input className="field" placeholder="lab-phone-1" maxLength={64} disabled={revising} value={limits.device ?? ""} onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })} />
+					<Input className="field" placeholder="lab-phone-1" maxLength={64} disabled={revising} value={limits.device ?? ""} onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })} />
 				</label>
 				<label>
 					{ct("产物返工上限")}
@@ -151,6 +151,8 @@ export function ExecutionStatus({ item, members }: { item: BoardPlan; members: E
 export function ReworkButton({ roomId, item, index, turn, reload }: { roomId: string; item: BoardPlan; index: number; turn: Turn; reload: () => void }) {
 	const [title, set] = useState<string | null>(null);
 	const limits = item.plan.execution;
+	const affected = affectedSteps(item.plan.nodes, index);
+	const over = limits?.dispatch_limit != null && (item.dispatches ?? 0) + affected.length > limits.dispatch_limit;
 	if (
 		!limits?.rework_limit ||
 		limits.device ||
@@ -160,8 +162,8 @@ export function ReworkButton({ roomId, item, index, turn, reload }: { roomId: st
 		item.prior_operations?.length ||
 		item.turns.some((t) => t?.status === "running") ||
 		turn.status !== "done" ||
-		item.quality?.rev !== item.rev ||
-		!item.quality?.results.some((r) => r.check.node === index && ["missing", "empty", "invalid_json"].includes(r.state))
+		item.delivery?.phase === "held" ||
+		(!(item.plan.independent_review && item.review_passed === false && index < item.plan.nodes.length - 1) && (item.quality?.rev !== item.rev || !item.quality?.results.some((r) => r.check.node === index && ["missing", "empty", "invalid_json"].includes(r.state))))
 	)
 		return null;
 	return (
@@ -173,7 +175,7 @@ export function ReworkButton({ roomId, item, index, turn, reload }: { roomId: st
 				<Sheet
 					name={ct("返工此步骤")}
 					yes={ct("确认返工")}
-					off={!title.trim()}
+					off={over || !title.trim() || (!!item.plan.independent_review && title.trim() === item.plan.nodes[index].title.trim())}
 					close={() => set(null)}
 					save={async () => {
 						await workApi.qualityRework(roomId, item, index, turn.id, title.trim());
@@ -182,9 +184,21 @@ export function ReworkButton({ roomId, item, index, turn, reload }: { roomId: st
 				>
 					<label>
 						{ct("修正要求")}
+						{item.review_passed === false && <span className="block break-words text-caption text-danger">{item.turns.at(-1)?.output}</span>}
 						<Input className="field" maxLength={256} value={title} onChange={(e) => set(e.target.value)} />
 					</label>
 					<p className="mt-2 text-caption text-secondary">{ct("返工会重新执行此步骤并使依赖它的结果失效。请先核对旧操作。")}</p>
+					<b>{ct("将重新执行的步骤")}</b>
+					{affected.map((k) => (
+						<p key={k} className="break-words text-caption">
+							{k + 1} · {item.plan.nodes[k].title}
+						</p>
+					))}
+					{over && (
+						<p role="alert" className="text-danger">
+							{ct("返工及复核额度不足")}
+						</p>
+					)}
 				</Sheet>
 			)}
 		</div>

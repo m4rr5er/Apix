@@ -44,8 +44,8 @@ impl ExecutionPolicy {
             })
             || self.rework_limit > 3
             || (self.rework_limit > 0
-                && (p.workspace_version.is_none()
-                    || p.quality_checks.is_empty()
+                && ((!p.independent_review
+                    && (p.workspace_version.is_none() || p.quality_checks.is_empty()))
                     || self.device.is_some()))
             || self.device.as_ref().is_some_and(|s| {
                 !short(s, 64)
