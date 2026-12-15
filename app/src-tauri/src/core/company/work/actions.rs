@@ -10,6 +10,27 @@ pub struct ActionReview {
     pub evidence: String,
 }
 
+impl CompanyService {
+    /// Session IDs here come from the host's pending ask, never from the renderer.
+    pub(crate) fn can_approve_tool(&self, session: &str) -> bool {
+        if !session.starts_with("company-") {
+            return true;
+        }
+        let store = self.lock();
+        let Ok(live) = store.turns_where("status='running' AND session_id=?1", &[&session]) else {
+            return false;
+        };
+        let [turn] = live.as_slice() else { return false };
+        match store.managed(&turn.id) {
+            Ok(true) => store.verify_origin(turn).is_ok()
+                && store.plan_row(&turn.room_id, &turn.chain_id)
+                    .is_ok_and(|p| p.state == "active" && !p.knowledge_stale),
+            Ok(false) => true,
+            Err(_) => false,
+        }
+    }
+}
+
 impl CompanyStore {
     /// The HR transaction may have committed before its SDK response was lost.
     pub(in crate::core::company) fn hire_result(&self, t: &Turn) -> Result<Option<String>, String> {

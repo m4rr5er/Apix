@@ -123,13 +123,13 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     projects.load()?;
 
     let pihost = locate_pi().map(|install| {
-        PiHostManager::new(PiHostConfig {
+        PiHostManager::with_policy(PiHostConfig {
             host_script: host_script_path(),
             node_exe: install.node_exe,
             pi_sdk_path: install.sdk_entry,
             idle_timeout: Duration::from_secs(300),
             hr_config_path: Some(crate::core::company::hr_endpoint::HrEndpoint::config_path(&user_data_dir)),
-        })
+        }, Some(user_data_dir.join("security-policy.json")))
     });
 
     // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
@@ -1061,9 +1061,10 @@ pub async fn pi_rekey_session(state: State<'_, Arc<AppState>>, old_id: String, n
 /// Operator decision on a security ask — allow or deny the gated tool call.
 #[tauri::command]
 pub async fn pi_security_answer(state: State<'_, Arc<AppState>>, ask_id: String, allowed: bool) -> Result<Value, String> {
-    let out = state.require_host()?.security_answer(&ask_id, allowed).await;
-    // The approval layer and the decision card are two doors to the same ask.
-    out
+    let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
+    state.require_host()?.security_answer(&ask_id, allowed, |session| {
+        state.company.can_approve_tool(session)
+    }).await
 }
 
 /// Export a live session to a standalone HTML file. Returns the written path.

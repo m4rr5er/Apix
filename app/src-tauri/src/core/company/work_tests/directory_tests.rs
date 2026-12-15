@@ -257,6 +257,66 @@ async fn shared_device_holds_across_rooms_and_restart_until_review() {
     assert_eq!(reopened.list_turns(&b.id).unwrap()[0].status, TurnStatus::Running);
 }
 #[tokio::test(flavor = "current_thread")]
+async fn interrupted_revision_needs_directory_review_before_it_can_be_rearmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = |store| CompanyService::new(store, dir.path().join("mem"), dir.path().join("ws"), None, None, true);
+    let svc = service(fixture());
+    let room = create(&svc, dir.path());
+    let r = &room.id;
+    let mut old = start(&svc, &room, "amended", "chen");
+    let sid = format!("company-{r}-chen:work:{}", old.id);
+    old.session_id = Some(sid.clone());
+    let copy = dir.path().join("interrupted.sqlite");
+    {
+        let store = svc.lock();
+        store.update_turn(&old).unwrap();
+        store.prepare_dispatch(&old, true).unwrap();
+        store.record_tool(&old, "write", false, false).unwrap();
+    }
+    assert!(svc.can_approve_tool(&sid));
+    let mut revised = svc.work_plans(r).unwrap().remove(0).plan;
+    revised.goal = "current report".into();
+    svc.interrupt_and_revise(r, 1, revised).await.unwrap();
+    assert!(!svc.can_approve_tool(&sid));
+    {
+        let store = svc.lock();
+        old.status = TurnStatus::Done;
+        old.output = Some("late output".into());
+        assert!(!store.settle_managed(&old).unwrap());
+        assert!(store.record_tool(&old, "write", true, false).is_err());
+        store.conn.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
+    }
+    let store = CompanyStore::open(&copy).unwrap();
+    store.quarantine_interrupted().unwrap();
+    let recovered = service(store);
+    let reconcile = || recovered.review_amendment(r, "amended", 2, "checked revision");
+    let status = recovered.directory_status(r).unwrap();
+    assert_eq!(status["holds"][0]["unknown"], true);
+    assert_eq!(status["holds"][0]["missing"], 1);
+    assert!(reconcile().is_err(), "revision armed before checking missing receipt");
+    let pending = recovered.work_plans(r).unwrap().remove(0);
+    assert_eq!(pending.state, "paused");
+    assert_eq!(pending.prior_operations[0].pending, 1);
+    assert_eq!(pending.dispatches, 1);
+    assert!(pending.delivery.is_none());
+    let review = ActionReview {
+        reference: status["holds"][0]["actions"][0]["reference"].as_str().unwrap().into(),
+        decision: "applied".into(),
+        evidence: "checked isolated output".into(),
+    };
+    recovered.review_directory(r, &old.id, "verified original workspace", &[review]).unwrap();
+    assert!(recovered.lock().dispatchable(r).unwrap().is_empty());
+    assert_eq!(recovered.work_plans(r).unwrap()[0].prior_operations[0].pending, 1);
+    reconcile().unwrap();
+    assert!(reconcile().is_err());
+    let current = recovered.work_plans(r).unwrap().remove(0);
+    assert_eq!(current.rev, 2);
+    assert_ne!(current.turns[0].as_ref().unwrap().id, old.id);
+    assert!(current.prior_operations.is_empty());
+    assert!(!recovered.list_messages(r, None, 50).unwrap().iter().any(|m| m.body == "late output"));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn adjacent_directories_do_not_interfere() {
     let dir = tempfile::tempdir().unwrap();
     let svc = CompanyService::new(fixture(), dir.path().join("mem"), dir.path().join("ws"), None, None, true);

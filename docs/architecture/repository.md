@@ -26,6 +26,14 @@ Group intake accepts an optional independentReview flag. The final reviewer must
 
 The offline regression in app/src-tauri/src/core/company/work_tests/joint_tests.rs uses a real scheduler and a synthetic stdio peer. Run it from the root with `cargo test --locked --lib --manifest-path app/src-tauri/Cargo.toml joint_report`. See [the acceptance matrix](team-rollout.md#s7-d) for scope and known gaps.
 
+## Tool approvals during revisions
+
+The desktop passes its own security-policy.json path to pi-host. The built-in tool gate reads the policy at the call and checks it again after approval. Missing, unreadable, oversized (over 1 MiB) or unrecognized snapshots block managed built-in calls. Explicitly disabled policies and the off level remain supported. This gate only covers the tools listed in security-gate.mjs in sessions that load the extension.
+
+security-asks.mjs binds each single-use decision to a session object. The existing stdio reader tracks the corresponding session on the current child. ipc.rs routes pi_security_answer through exit admission. Under the host write lock, a positive employee answer requires one running turn for the recorded session. Managed work also rechecks the dispatch checkpoint, current grant, dependencies and task state. Abort, teardown, rekey and settlement expire pending decisions. A late answer cannot launch a new host.
+
+A superseded attempt with a live or held directory blocks revision reconciliation. Review outstanding actions and release the original reservation first. The revision remains paused until a separate confirmation. See tests/SecurityApproval.test.mjs and work_tests/directory_tests.rs.
+
 ## Exit and interruption handling
 
 - Window close, tray quit and preventable Tauri exit events use exit_guard.rs. The final gate compares the approved operation identifiers, approval set and employee stage hashes while excluding new submissions. work/shutdown.rs rechecks the employee snapshot and quarantines outstanding work in one transaction. Host inspection uses an existing process only. See exit-activity.mjs for the SDK activity boundary.

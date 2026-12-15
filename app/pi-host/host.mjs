@@ -14,6 +14,7 @@ import { companyMeter } from "./company-usage.mjs";
 import { execFile } from "node:child_process";
 import os from "node:os";
 import { makeSecurityGateFactory } from "./security-gate.mjs";
+import { createSecurityAsks } from "./security-asks.mjs";
 import { peerConsult } from "./peer-consult.mjs";
 import { includeBudgetExtension, workHandoff } from "./work-handoff.mjs";
 import { makeStatsLedgerFactory } from "./stats-ledger.mjs";
@@ -421,35 +422,10 @@ function sessionEventForwarder(keyBox) {
 // Each ask emits an NDJSON event to the Rust host; the UI's decision returns through
 // the security_answer command, resolving the pending promise. Timeout: 5 minutes —
 // an abandoned ask must not wedge the tool pipeline forever; fail-closed (deny).
-const pendingSecurityAsks = new Map();
-let securityAskSeq = 0;
-
+const approvals = createSecurityAsks(write);
 const SECURITY_SNAPSHOT_PATH =
   process.env.Apix_SECURITY_CONFIG ||
-  join(process.env.APPDATA || join(os.homedir(), "AppData", "Roaming"), "Apix", "security-policy.json");
-
-function askSecurityUser(sessionId, ask) {
-  const askId = "ask-" + Date.now() + "-" + ++securityAskSeq;
-  return new Promise((resolvePromise) => {
-    const timer = setTimeout(() => {
-      if (pendingSecurityAsks.delete(askId)) {
-        write({ event: "security_ask_expired", sessionId, askId });
-        resolvePromise(false);
-      }
-    }, 5 * 60 * 1000);
-    pendingSecurityAsks.set(askId, { resolvePromise, timer, sessionId });
-    write({ event: "security_ask", sessionId, askId, tool: ask.tool, detail: ask.detail, level: ask.level });
-  });
-}
-
-function answerSecurityAsk(askId, allowed) {
-  const pending = pendingSecurityAsks.get(askId);
-  if (!pending) return { answered: false, reason: "unknown or expired askId" };
-  pendingSecurityAsks.delete(askId);
-  clearTimeout(pending.timer);
-  pending.resolvePromise(Boolean(allowed));
-  return { answered: true };
-}
+  join(process.env.APPDATA || join(os.homedir(), "AppData", "Roaming"), "ApixData", "security-policy.json");
 
 async function spawnSession(cmd) {
   const { sessionId, cwd, sessionFile, tools, systemPrompt, noSkills, noExtensions, model } = cmd;
@@ -481,6 +457,7 @@ async function spawnSession(cmd) {
   // other extensions, which is the correct semantic: the gate is a user-extensibility
   // layer, fleet machinery runs trusted by design.
   const keyBox = { key: sessionId };
+  const approvalScope = approvals.bind(keyBox);
   let bindHire;
   const peer = peerConsult(sessionId, !sessionFile && !cmd.hrTool && !noExtensions && (cmd.peerConsult === "request" ? "request" : cmd.peerConsult === true), payload => write({event:"session_event", sessionId, payload}));
   const handoff = workHandoff(sessionId, cmd.workHandoff === true && !sessionFile && !cmd.hrTool && !noExtensions);
@@ -513,7 +490,9 @@ async function spawnSession(cmd) {
           factory: makeSecurityGateFactory({
             snapshotPath: SECURITY_SNAPSHOT_PATH,
             sessionId,
-            askUser: (ask) => askSecurityUser(sessionId, ask),
+            askUser: approvalScope.ask,
+            isCurrent: approvalScope.isCurrent,
+            sessionKey: () => keyBox.key,
             log: (tag, msg) => write({ event: "host_log", level: "gate", message: tag + ": " + msg }),
           }),
         },
@@ -576,11 +555,13 @@ async function spawnSession(cmd) {
   const meter = sessionId.startsWith("company-") ? usageMeter() : null;
   const activity = runActivity((operation, phase) => write({event:'chat_receipt', operation, phase}));
   const unsubscribe = session.subscribe(event => {
+    if (event.type === "agent_settled") approvalScope.expire();
     activity.observe(event);
     try { meter?.observe(event); } catch { /* Observing usage cannot interrupt settlement. */ }
     forward(handoff ? handoff.observe(event) : event);
   });
   sessions.set(sessionId, {
+    approvalScope,
     activity,
     meter,
     session,
@@ -610,6 +591,7 @@ function requireSession(sessionId) {
 
 async function destroySession(sessionId) {
   const entry = requireSession(sessionId);
+  entry.approvalScope.stop();
   entry.activity.interrupt();
   entry.handoff?.cancel();
   entry.peer?.cancel();
@@ -657,6 +639,7 @@ async function loadImporter(source) {
 // throw BEFORE it, and everything after it is turn-level outcome that the
 // event stream already carries.
 function promptWithAck(entry, message, images, operation) {
+  entry.approvalScope.begin();
   entry.activity.begin();
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -745,6 +728,7 @@ async function handle(cmd) {
         const entry = sessions.get(oldId);
         if (!entry) throw new Error("no such session: " + oldId);
         if (sessions.has(newId)) throw new Error("session already exists: " + newId);
+        entry.approvalScope.expire();
         sessions.delete(oldId);
         entry.keyBox.key = newId;
         sessions.set(newId, entry);
@@ -754,7 +738,7 @@ async function handle(cmd) {
       case "work_compact":
       case "work_resume": {
         const entry = requireSession(sessionId);
-        if (!entry.handoff || !cmd.call || [...pendingSecurityAsks.values()].some(a => a.sessionId === sessionId)) throw new Error("No safe handoff");
+        if (!entry.handoff || !cmd.call || [...approvals.pending.values()].some(a => a.sessionId === sessionId)) throw new Error("No safe handoff");
         if (type === "work_compact") {
           reply(id, true, await entry.handoff.compact(entry.session, cmd.call));
         } else {
@@ -831,6 +815,7 @@ async function handle(cmd) {
         const entry = requireSession(sessionId);
         entry.handoff?.cancel();
         entry.peer?.cancel();
+        entry.approvalScope.stop();
         await entry.session.abort();
         reply(id, true, {});
         break;
@@ -957,7 +942,7 @@ async function handle(cmd) {
         break;
       }
       case "security_answer": {
-        reply(id, true, answerSecurityAsk(cmd.askId, cmd.allowed));
+        reply(id, true, approvals.answer(cmd.askId, cmd.allowed, cmd.expired));
         break;
       }
       case "get_stats": {
@@ -1030,7 +1015,7 @@ async function handle(cmd) {
           sessions: sessions.size,
           sessionIds: [...sessions.keys()],
           // turn_end is not settlement: retries, tool loops and compaction can still be in flight.
-          ...exitActivity(sessions, pendingCompletions, pendingSecurityAsks),
+          ...exitActivity(sessions, pendingCompletions, approvals.pending),
           uptimeMs: process.uptime() * 1000,
         });
         break;

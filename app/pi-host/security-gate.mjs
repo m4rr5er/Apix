@@ -7,8 +7,7 @@
  * patterns, path boundaries, sensitive-file protection; only builtin tools managed.
  *
  * Policy snapshot: JSON file written by the Rust host at userData/security-policy.json,
- * hot-reloaded on mtime change (2s throttle). Missing/invalid/disabled → allow all
- * (fail-safe open, same as v1 — security is opt-in by configuration).
+ * checked on each decision. Only an explicit disabled policy opts out.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -24,38 +23,16 @@ const SENSITIVE_PATH_PATTERNS = [
   "(\\.pem|\\.key|\\.p12)$",
 ];
 
-// ── snapshot loading with mtime hot-reload (same doctrine as v1) ──
-
-function makeSnapshotLoader(snapshotPath) {
-  let snapshot = null;
-  let lastLoadedAt = 0;
-  let lastLoadedMtime = 0;
-  const RELOAD_THROTTLE_MS = 2000;
-  return function loadSnapshot() {
-    const now = Date.now();
-    try {
-      if (!snapshotPath || !existsSync(snapshotPath)) {
-        snapshot = null;
-        return null;
-      }
-      const mtime = statSync(snapshotPath).mtimeMs;
-      if (snapshot && mtime === lastLoadedMtime && now - lastLoadedAt < RELOAD_THROTTLE_MS) {
-        return snapshot;
-      }
-      lastLoadedAt = now;
-      lastLoadedMtime = mtime;
-      const parsed = JSON.parse(readFileSync(snapshotPath, "utf8"));
-      if (parsed.schemaVersion !== SCHEMA_VERSION) {
-        snapshot = null;
-        return null;
-      }
-      snapshot = parsed;
-      return snapshot;
-    } catch {
-      snapshot = null;
-      return null;
-    }
-  };
+// Files may be replaced during an approval within the same timestamp tick.
+function loadPolicy(snapshotPath) {
+  try {
+    const file = statSync(snapshotPath);
+    if (!file.isFile() || file.size > 1024 * 1024) return null;
+    const parsed = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    return parsed?.schemaVersion === SCHEMA_VERSION ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 // ── pure rule evaluation (identical semantics to v1 policy.ts) ──
@@ -84,12 +61,9 @@ function matchesSensitivePath(filePath) {
 }
 
 function resolveLevel(config, levelId) {
-  return (
-    config.levels.find((level) => level.id === levelId) ??
-    config.levels.find((level) => level.id === "standard") ??
-    config.levels[0] ??
-    null
-  );
+  if (!Array.isArray(config.levels) || typeof levelId !== "string") return null;
+  const matches = config.levels.filter((level) => level?.id === levelId);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function evaluatePathAction(level, filePath, cwd) {
@@ -177,21 +151,27 @@ function absolutize(p, cwd) {
  * @param {(ask: {tool: string, detail: string, level: string}) => Promise<boolean>} deps.askUser
  *   host-injected approval channel: emits the ask to the UI and resolves with the decision.
  */
-export function makeSecurityGateFactory({ snapshotPath, sessionId, askUser, log }) {
-  const loadSnapshot = makeSnapshotLoader(snapshotPath);
+export function makeSecurityGateFactory({ snapshotPath, sessionId, askUser, isCurrent = () => true, sessionKey = () => sessionId, log }) {
   return function securityGate(pi) {
     log?.("gate-init", "session=" + sessionId + " snapshot=" + snapshotPath + " exists=" + existsSync(snapshotPath));
     pi.on("tool_call", async (event, ctx) => {
-      const config = loadSnapshot();
+      const key = sessionKey();
+      const config = loadPolicy(snapshotPath);
       log?.("gate-toolcall", "tool=" + event.toolName + " enabled=" + config?.enabled);
-      if (!config?.enabled) return undefined;
-
       const tool = event.toolName;
       if (!MANAGED_TOOLS.has(tool)) return undefined;
-
-      const levelId = config.sessionLevels?.[sessionId] ?? config.defaultLevelId;
+      if (!isCurrent()) return { block: true, reason: "Session stopped" };
+      if (config?.enabled === false) return undefined;
+      const unavailable = { block: true, reason: "Security policy unavailable. Check settings before retrying." };
+      if (config?.enabled !== true) return unavailable;
+      const levelId = config.sessionLevels?.[key] ?? config.defaultLevelId;
       const level = resolveLevel(config, levelId);
-      if (!level || level.id === "off") return undefined;
+      if (!level) return unavailable;
+      if (level.id === "off") return undefined;
+      const strings = (list) => Array.isArray(list) && list.every(item => typeof item === "string");
+      if (!strings(level.denyDirs) || !strings(level.customAllowDirs) || !strings(level.denyBashPatterns) ||
+          typeof level.protectSensitivePaths !== "boolean" || !["workspace", "custom", "unrestricted"].includes(level.pathPolicy) ||
+          !level.toolActions || typeof level.toolActions !== "object" || Array.isArray(level.toolActions)) return unavailable;
 
       const input = event.input ?? {};
       let action;
@@ -204,6 +184,7 @@ export function makeSecurityGateFactory({ snapshotPath, sessionId, askUser, log 
       }
 
       if (action === "allow") return undefined;
+      if (action !== "ask" && action !== "deny") return unavailable;
 
       const target =
         tool === "bash"
@@ -226,7 +207,11 @@ export function makeSecurityGateFactory({ snapshotPath, sessionId, askUser, log 
       } catch {
         allowed = false;
       }
-      if (allowed) return undefined;
+      if (allowed === true && isCurrent() && key === sessionKey()) {
+        const current = loadPolicy(snapshotPath);
+        if (current?.enabled === true && (current.sessionLevels?.[key] ?? current.defaultLevelId) === levelId &&
+            JSON.stringify(resolveLevel(current, levelId)) === JSON.stringify(level)) return undefined;
+      }
       return {
         block: true,
         reason: `[安全管理·${level.name}] ${tool} 调用已被用户拒绝${target ? `: ${target.slice(0, 200)}` : ""}`,

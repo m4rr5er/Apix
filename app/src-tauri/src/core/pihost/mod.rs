@@ -52,6 +52,7 @@ struct HostInner {
     child: Child,
     stdin: ChildStdin,
     pending: HashMap<String, oneshot::Sender<Value>>,
+    approvals: HashMap<String, String>,
     last_activity: Instant,
 }
 
@@ -85,19 +86,25 @@ pub struct PiHostManager {
     usage_sink: Arc<std::sync::OnceLock<UsageSink>>,
     chat_sink: Arc<std::sync::OnceLock<UsageSink>>,
     config: PiHostConfig,
+    policy: Option<PathBuf>,
     inner: Arc<Mutex<Option<HostInner>>>,
     event_tx: broadcast::Sender<PiHostEvent>,
     next_id: Arc<Mutex<u64>>,
 }
 
 impl PiHostManager {
+    #[cfg(test)]
     pub fn new(config: PiHostConfig) -> Arc<Self> {
+        Self::with_policy(config, None)
+    }
+    pub fn with_policy(config: PiHostConfig, policy: Option<PathBuf>) -> Arc<Self> {
         // capacity for token-level streaming bursts: qoder streams hundreds of message_update
 // events per second across all sessions on this one bus; 512 was empirically insufficient
 // (leader receivers lagged fatally during long plan generation — 2026-11-29 incident)
 let (event_tx, _) = broadcast::channel(8192);
         Arc::new(Self {
             config,
+            policy,
             usage_sink: Default::default(),
             chat_sink: Default::default(),
             admission: Default::default(),
@@ -147,6 +154,9 @@ let (event_tx, _) = broadcast::channel(8192);
             .arg("--experimental-transform-types")
             .arg(&self.config.host_script)
             .env("Apix_PI_SDK_PATH", &self.config.pi_sdk_path);
+        if let Some(path) = &self.policy {
+            command.env("Apix_SECURITY_CONFIG", path);
+        }
         if let Some(cfg) = &self.config.hr_config_path {
             command.env("APIX_HR_CONFIG", cfg);
         }
@@ -178,6 +188,7 @@ let (event_tx, _) = broadcast::channel(8192);
             child,
             stdin,
             pending: HashMap::new(),
+            approvals: HashMap::new(),
             last_activity: Instant::now(),
         };
         *guard = Some(inner);
@@ -223,6 +234,10 @@ let (event_tx, _) = broadcast::channel(8192);
                         }
                         "security_ask" => {
                             let get = |k: &str| msg.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            // Bind the opaque UI handle to the emitting child and session.
+                            let mut guard = inner_arc.lock().await;
+                            let Some(child) = guard.as_mut().filter(|h| h.generation == generation) else { continue };
+                            child.approvals.insert(get("askId"), get("sessionId"));
                             let _ = event_tx.send(PiHostEvent::SecurityAsk {
                                 session_id: get("sessionId"),
                                 ask_id: get("askId"),
@@ -233,6 +248,9 @@ let (event_tx, _) = broadcast::channel(8192);
                         }
                         "security_ask_expired" => {
                             let get = |k: &str| msg.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let mut guard = inner_arc.lock().await;
+                            let Some(child) = guard.as_mut().filter(|h| h.generation == generation) else { continue };
+                            child.approvals.remove(&get("askId"));
                             let _ = event_tx.send(PiHostEvent::SecurityAskExpired {
                                 session_id: get("sessionId"),
                                 ask_id: get("askId"),
@@ -322,6 +340,17 @@ let (event_tx, _) = broadcast::channel(8192);
 
     // Hold admission through the write only. A long model response must not block inspection.
     async fn exchange(&self,cmd:Value,ceiling:Duration,start:bool)->Result<Value,String>{
+        self.send_checked(ceiling, start, |_| Some(cmd)).await
+    }
+
+    // Form the decision after acquiring the child, so an old ask can never be
+    // carried across a restart or wait behind another write after validation.
+    async fn send_checked(
+        &self,
+        ceiling: Duration,
+        start: bool,
+        prepare: impl FnOnce(&mut HostInner) -> Option<Value>,
+    ) -> Result<Value, String> {
         let permit = if start {
             let permit = self.admission.read().await;
             if self.closed.load(std::sync::atomic::Ordering::Acquire) {return Err("Exit in progress".into());}
@@ -329,13 +358,14 @@ let (event_tx, _) = broadcast::channel(8192);
             Some(permit)
         }else{None};
         let id = Self::alloc_id(&self.next_id);
-        let mut payload = cmd;
-        payload["id"] = json!(id);
-
         let (tx, rx) = oneshot::channel();
         {
             let mut guard = self.inner.lock().await;
             let inner = guard.as_mut().ok_or("host unavailable")?;
+            let Some(mut payload) = prepare(inner) else {
+                return Ok(json!({"answered":false}));
+            };
+            payload["id"] = json!(id);
             inner.last_activity = Instant::now();
             inner.pending.insert(id.clone(), tx);
             let line = serde_json::to_string(&payload).map_err(|e| e.to_string())? + "\n";
@@ -474,8 +504,21 @@ let (event_tx, _) = broadcast::channel(8192);
 
     /// Resolve a pending security ask — the operator's decision returns to the
     /// gate extension's awaiting promise inside the host.
-    pub async fn security_answer(&self, ask_id: &str, allowed: bool) -> Result<Value, String> {
-        self.call(json!({"cmd": "security_answer", "askId": ask_id, "allowed": allowed})).await
+    pub async fn security_answer(
+        &self,
+        ask_id: &str,
+        allowed: bool,
+        current: impl FnOnce(&str) -> bool,
+    ) -> Result<Value, String> {
+        // A stale click can only deny the old call. Never start a host to answer it.
+        if self.inner.lock().await.is_none() {
+            return Ok(json!({"answered":false}));
+        }
+        self.send_checked(Duration::from_secs(3), false, |child| {
+            let session = child.approvals.remove(ask_id)?;
+            let expired = allowed && !current(&session);
+            Some(json!({"cmd":"security_answer", "askId":ask_id, "allowed":allowed && !expired, "expired":expired}))
+        }).await
     }
 
     /// Session statistics: token usage, cost, message counts, context usage.

@@ -55,6 +55,17 @@ impl CompanyStore {
         {
             return Err("Wait for outstanding work and recheck this revision".into());
         }
+        // A directory review can wake eligible work. Never arm a revision before
+        // the operator has reconciled its original writes and missing receipts.
+        let unresolved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_amendments a
+             JOIN work_directories d ON d.turn_id=a.turn_id
+             WHERE a.plan_id=?1 AND a.reviewed_rev IS NULL AND d.phase IN ('live','held'))",
+            [id], |row| row.get(0),
+        ).map_err(db)?;
+        if unresolved {
+            return Err("Review the original workspace and outstanding actions first".into());
+        }
         let n=tx.execute("UPDATE work_amendments SET reviewed_rev=?1,evidence=?2,reviewed_at=?3 WHERE plan_id=?4 AND reviewed_rev IS NULL AND rev<?1",params![rev,evidence,now_ms(),id]).map_err(db)?;
         if n != p.prior_operations.len()
             || tx

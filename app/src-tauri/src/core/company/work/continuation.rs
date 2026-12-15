@@ -33,7 +33,7 @@ impl CompanyStore {
             .map_err(db)?;
         Ok(ledger::fingerprint(&contract))
     }
-    fn verify_origin(&self, t: &Turn) -> Result<(), String> {
+    pub(super) fn verify_origin(&self, t: &Turn) -> Result<(), String> {
         let (body, hash): (String, String) = self
             .conn
             .query_row(
