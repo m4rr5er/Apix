@@ -87,6 +87,10 @@ impl CompanyStore {
             params![next, id, rev],
         )
         .map_err(db)?;
+        if next != "active" {
+            tx.execute("UPDATE work_consults SET phase='interrupted' WHERE plan_id=?1 AND phase='asking'",[id]).map_err(db)?;
+            tx.execute("DELETE FROM work_consults WHERE plan_id=?1 AND phase='ready'",[id]).map_err(db)?;
+        }
         if next == "cancelled" {
             tx.execute(
                 "UPDATE turns SET status='aborted',ended_at=?1 WHERE chain_id=?2 AND room_id=?3 AND status='queued'",
@@ -121,6 +125,7 @@ impl CompanyStore {
             || old.plan.independent_review != next.independent_review
             || old.plan.allow_continuation != next.allow_continuation
             || old.plan.workspace_version != next.workspace_version
+            || next.execution.consult.is_some()
             || old.plan.execution.device != next.execution.device
             || old.plan.execution.rework_limit != next.execution.rework_limit
             || (old.plan.execution.dispatch_limit != next.execution.dispatch_limit && !matches!((old.plan.execution.dispatch_limit, next.execution.dispatch_limit),(Some(a),Some(b)) if b>a))
@@ -275,6 +280,7 @@ impl CompanyStore {
         t.created_at = now_ms();
         let previous=std::mem::replace(&mut p.plan.nodes[idx].owner,owner.to_owned());
         if p.plan.delivery_owner.as_deref()==Some(&previous) && !p.plan.nodes.iter().any(|n|n.owner==previous){p.plan.delivery_owner=Some(owner.to_owned());}
+        p.plan.execution.consult=None;
         p.plan.validate_review()?;
         let data = serde_json::to_string(&p.plan).map_err(|e| e.to_string())?;
         if tx

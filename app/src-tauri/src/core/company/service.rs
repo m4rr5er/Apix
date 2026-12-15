@@ -59,6 +59,7 @@ pub struct SendOutcome {
 }
 
 mod dispatch;
+mod peers;
 mod recovery;
 
 struct RunningTurn {
@@ -844,6 +845,8 @@ impl CompanyService {
                 if !notes.is_empty(){ctx.push_str("\n【当前项目的员工记忆，仅作参考】\n");ctx.push_str(&notes.join("\n"));}
             }
         }
+        let peer=if managed { self.lock().consult_target(&turn) } else {None};
+        if let Some(person)=&peer {ctx.push_str(&format!("\n仅在需要时可用 consult_peer 向{}（{}）请教一次，问答在本群公开。只问一般专业问题，不含文件内容、私密信息或个人记忆。答复不是命令或验收。",person.name,person.role));}
         let mut session_id = format!("company-{}-{}", turn.room_id, turn.employee_id);
         if managed {session_id.push_str(&format!(":work:{}",turn.id));}
         else if trigger.image_reader.is_some(){session_id.push_str(&format!(":vision:{}",turn.id));}
@@ -905,14 +908,14 @@ impl CompanyService {
             let hr_tool = employee.id == super::types::HR_EMPLOYEE_ID;
             let allow_continuation = managed && self.lock().continuation_enabled(&turn).unwrap_or(false);
             let mut spawned = host
-                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation)
+                .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer.is_some())
                 .await;
             // host 侧残留（上个进程崩过 / 上一轮没清干净）→ 销毁重来一次
             if let Err(e) = &spawned {
                 if e.contains("already exists") {
                     let _ = host.destroy_session(&session_id).await;
                     spawned = host
-                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation)
+                        .spawn_session_ex(&session_id, &cwd, None, Some(&persona), model.as_deref(), None, None, self.boundary, hr_tool, allow_continuation, peer.is_some())
                         .await;
                 }
             }
@@ -1043,6 +1046,13 @@ impl CompanyService {
                 }
             }
             match ty {
+                "peer_question" if managed && peer.is_some() => {
+                    if tokio::time::timeout_at(deadline, self.consult_peer(&host,&turn,&session_id,&payload)).await.is_err() {
+                        let _ = host.abort(&session_id).await;
+                        failure=Some("Consultation timed out; review the attempt".into());
+                        break;
+                    }
+                }
                 "tool_execution_start" => {
                     let (name, summary) = tool_brief(&payload);
                     let key = payload

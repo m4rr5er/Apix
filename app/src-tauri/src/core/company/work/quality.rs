@@ -208,6 +208,7 @@ impl CompanyStore {
         title: &str,
     ) -> Result<(), String> {
         let mut plan = self.plan_row(room, id)?.plan;
+        plan.execution.consult=None;
         if !short(title, 1024) {
             return Err("Describe the correction before reworking".into());
         }

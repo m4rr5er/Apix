@@ -6,26 +6,12 @@ import { Sheet } from "../pages/StaffControls";
 import { workApi, type AssigneeSuggestion } from "./api";
 import { validExecution, type BoardPlan, type ExecutionPolicy, type Plan } from "./policy";
 
-export function AssigneePicker({
-	roomId,
-	plan,
-	index,
-	people,
-	choose,
-}: {
-	roomId: string;
-	plan: Plan;
-	index: number;
-	people: Employee[];
-	choose: (id: string) => void;
-}) {
+export function AssigneePicker({ roomId, plan, index, people, choose }: { roomId: string; plan: Plan; index: number; people: Employee[]; choose: (id: string) => void }) {
 	const [busy, lock] = useState(false),
 		[error, fail] = useState(false);
 	const [result, set] = useState<{ key: string; items: AssigneeSuggestion[] }>();
 	const query = plan.nodes[index]?.title.trim();
-	const exclude = plan.independent_review
-		? [...new Set((index === plan.nodes.length - 1 ? plan.nodes.slice(0, -1) : plan.nodes.slice(-1)).map((n) => n.owner).filter(Boolean))]
-		: [];
+	const exclude = plan.independent_review ? [...new Set((index === plan.nodes.length - 1 ? plan.nodes.slice(0, -1) : plan.nodes.slice(-1)).map((n) => n.owner).filter(Boolean))] : [];
 	const key = JSON.stringify([roomId, query, exclude, people.map((e) => [e.id, e.role, e.skills, e.status])]);
 	async function suggest() {
 		if (!query || busy) return;
@@ -64,8 +50,7 @@ export function AssigneePicker({
 								set(undefined);
 							}}
 						>
-							{people.find((p) => p.id === r.employee)?.name} · {ct("匹配词项")} {r.matched} · {ct(r.running ? "工作中" : "排队中")}{" "}
-							{r.queued}
+							{people.find((p) => p.id === r.employee)?.name} · {ct("匹配词项")} {r.matched} · {ct(r.running ? "工作中" : "排队中")} {r.queued}
 						</button>
 					))}
 				</div>
@@ -74,29 +59,52 @@ export function AssigneePicker({
 	);
 }
 
-export function ExecutionEditor({
-	plan,
-	previous,
-	revising,
-	change,
-}: {
-	plan: Plan;
-	previous?: ExecutionPolicy;
-	revising: boolean;
-	change: (value: ExecutionPolicy) => void;
-}) {
+export function ExecutionEditor({ people, plan, previous, revising, change }: { plan: Plan; people: Employee[]; previous?: ExecutionPolicy; revising: boolean; change: (value: ExecutionPolicy) => void }) {
 	const limits = plan.execution ?? {};
+	const peers = people.filter((e) => e.id !== plan.nodes[0]?.owner && !e.builtin && e.status !== "paused" && (!plan.independent_review || e.id !== plan.nodes.at(-1)?.owner) && e.model_chain?.[0]?.includes("/"));
 	const reworkEnabled = !!plan.workspace_version && !!plan.quality_checks?.length && !limits.device;
 	return (
 		<details className="text-caption" open={!validExecution(plan) || undefined}>
-			<summary className="cursor-pointer">{ct("执行限制")}</summary>
+			<summary className="cursor-pointer">
+				{ct("执行限制")}
+				{people.length > 0 && !revising && " · " + ct("工作中请教")}
+			</summary>
+			{!!people.length && !revising && (
+				<label className="mt-2 flex flex-col gap-1">
+					{ct("首个节点可请教")}
+					<select
+						className="field"
+						aria-label={ct("首个节点可请教")}
+						value={limits.consult?.employee ?? ""}
+						onChange={(ev) => {
+							const e = peers.find((x) => x.id === ev.target.value);
+							change({ ...limits, consult: e ? { employee: e.id, model: e.model_chain[0] } : undefined });
+						}}
+					>
+						<option value="">{ct("不额外调用模型")}</option>
+						{limits.consult && (!!plan.knowledge?.length || !peers.some((e) => e.id === limits.consult?.employee && e.model_chain[0] === limits.consult?.model)) && (
+							<option disabled value={limits.consult.employee}>
+								{ct("等待授权核对")}
+							</option>
+						)}
+						{!plan.knowledge?.length &&
+							peers.map((e) => (
+								<option key={e.id} value={e.id}>
+									{e.name} · {e.role} · {e.model_chain[0]}
+								</option>
+							))}
+					</select>
+					<span className="text-secondary">{ct("仅限一次，问答在本群公开。问题会发给对方模型，消耗一次派工额度，可能产生费用。暂停或修订后授权失效。")}</span>
+					{(!peers.length || !!plan.knowledge?.length) && <span>{ct("请使用无共享资料的任务，选择已配置模型的其他执行员工，独立复核人除外。")}</span>}
+				</label>
+			)}
 			<div className="mt-2 flex flex-col gap-2">
 				<label>
 					{ct("任务派工额度")}
 					<Input
 						className="field"
 						type="number"
-						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length}
+						min={revising ? (previous?.dispatch_limit ?? plan.nodes.length) : plan.nodes.length + (limits.consult ? 1 : 0)}
 						max={96}
 						placeholder={ct("不限")}
 						disabled={revising && previous?.dispatch_limit == null}
@@ -106,26 +114,11 @@ export function ExecutionEditor({
 				</label>
 				<label>
 					{ct("共享设备标识")}
-					<Input
-						className="field"
-						placeholder="lab-phone-1"
-						maxLength={64}
-						disabled={revising}
-						value={limits.device ?? ""}
-						onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })}
-					/>
+					<Input className="field" placeholder="lab-phone-1" maxLength={64} disabled={revising} value={limits.device ?? ""} onChange={(e) => change({ ...limits, device: e.target.value || null, rework_limit: e.target.value ? 0 : limits.rework_limit })} />
 				</label>
 				<label>
 					{ct("产物返工上限")}
-					<Input
-						className="field"
-						type="number"
-						min={0}
-						max={3}
-						disabled={revising || !reworkEnabled}
-						value={limits.rework_limit ?? 0}
-						onChange={(e) => change({ ...limits, rework_limit: Number(e.target.value) })}
-					/>
+					<Input className="field" type="number" min={0} max={3} disabled={revising || !reworkEnabled} value={limits.rework_limit ?? 0} onChange={(e) => change({ ...limits, rework_limit: Number(e.target.value) })} />
 				</label>
 				{!validExecution(plan) && (
 					<p role="alert" className="text-danger">
@@ -168,19 +161,7 @@ export function ExecutionStatus({ item }: { item: BoardPlan }) {
 	);
 }
 
-export function ReworkButton({
-	roomId,
-	item,
-	index,
-	turn,
-	reload,
-}: {
-	roomId: string;
-	item: BoardPlan;
-	index: number;
-	turn: Turn;
-	reload: () => void;
-}) {
+export function ReworkButton({ roomId, item, index, turn, reload }: { roomId: string; item: BoardPlan; index: number; turn: Turn; reload: () => void }) {
 	const [title, set] = useState<string | null>(null);
 	const limits = item.plan.execution;
 	if (

@@ -7,6 +7,9 @@ mod continuation;
 pub mod knowledge;
 mod knowledge_guard;
 mod ledger;
+mod collaboration;
+pub use collaboration::{Consult, Exchange};
+pub(super) use collaboration::Question;
 mod planning;
 mod lead;
 mod intake;
@@ -71,7 +74,10 @@ impl CompanyService {
         Ok(())
     }
     pub fn work_plans(&self, room: &str) -> Result<Vec<BoardPlan>, String> {
-        self.lock().plans(room)
+        let store=self.lock();
+        let mut plans=store.plans(room)?;
+        self.describe_waits(&store,room,&mut plans)?;
+        Ok(plans)
     }
     pub fn start_plan(self: &Arc<Self>, room: &str, plan: Plan) -> Result<(), String> {
         self.lock().create_plan(room, plan)?;
@@ -177,6 +183,8 @@ pub struct Acceptance {
 }
 #[derive(Serialize)]
 pub struct BoardPlan {
+    pub exchanges: Vec<Exchange>,
+    pub waits: Vec<Option<String>>,
     pub dispatches: u32,
     pub reworks: u32,
     pub device_waiting: bool,
@@ -239,6 +247,7 @@ impl CompanyStore {
             None
         };
         Ok(BoardPlan {
+            exchanges:vec![], waits:vec![],
             dispatches: 0,
             reworks: 0,
             device_waiting: false,
@@ -270,6 +279,7 @@ impl CompanyStore {
                 let mut x = self.plan_row(room, id)?;
                 x.quality = self.quality_report(room, &x)?;
                 self.execution_summary(&mut x)?;
+                x.exchanges=self.exchanges(room,&x)?;
                 for t in x.turns.iter_mut().flatten() {
                     if let Some(out) = t.output.as_mut() {
                         if x.plan.is_reviewer(&t.employee_id) {
@@ -350,6 +360,7 @@ impl CompanyStore {
         if current > 32 || !self.list_chain(&p.id)?.is_empty() {
             return Err("Active task limit or duplicate chain".into());
         }
+        self.allow_consult(&r,&p)?;
         if proposal.is_none(){
             self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::Owner, None, &p.goal))?;
         }
@@ -428,6 +439,7 @@ impl CompanyStore {
             };
             self.insert_message(&m)?;
             self.insert_turn(&t)?;
+            self.record_transfers(p,i,&t)?;
             self.conn
                 .execute(
                     "INSERT INTO work_nodes(plan_id,ordinal,turn_id) VALUES(?1,?2,?3)",

@@ -10,6 +10,7 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { Sheet } from "../pages/StaffControls";
 import { ScenePicker } from "./Scenes";
+import { Cooperation, waitReason } from "./Cooperation";
 import { AssigneePicker, ExecutionEditor, ExecutionStatus, ReworkButton } from "./Execution";
 import { QualityEditor, QualityResults } from "./Quality";
 import { ReferencePicker } from "./Knowledge";
@@ -38,8 +39,8 @@ export function PlanEditor({
 	const first = people.find((e) => initial.goal.includes("@" + e.name)) ?? people[0];
 	const [plan, set] = useState<Plan>(
 		() =>
-			initial.lead?.plan ??
-			initial.previous?.plan ?? {
+			(initial.previous && {...(initial.lead?.plan ?? initial.previous.plan),execution:{...initial.previous.plan.execution,consult:undefined}}) ??
+            initial.lead?.plan ?? {
 				kind: initial.kind,
 				goal: initial.goal,
 				id: crypto.randomUUID(),
@@ -57,6 +58,7 @@ export function PlanEditor({
 				wide
 				off={
 					stale ||
+                    (!!plan.execution?.consult && !people.some(e=>e.id===plan.execution?.consult?.employee && e.model_chain?.[0]===plan.execution?.consult?.model && e.status!=="paused")) ||
 					!readyToStart(
 						plan,
 						people.map((p) => p.id),
@@ -131,7 +133,7 @@ export function PlanEditor({
 					{plan.delivery_owner && <label className="flex flex-wrap items-center gap-2">{ct("交付负责人")}<select aria-label={ct("交付负责人")} value={plan.delivery_owner} onChange={(e)=>set({...plan,delivery_owner:e.target.value})}><option disabled value={plan.delivery_owner} hidden>{people.find(p=>p.id===plan.delivery_owner)?.name??ct("待指派")}</option>{people.filter(p=>plan.nodes.some((n,i)=>n.owner===p.id&&(!plan.independent_review||i!==plan.nodes.length-1))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     {plan.workspace_version && <QualityEditor plan={plan} change={(quality_checks) => set((p) => ({ ...p, quality_checks }))} />}
 					<ReferencePicker key={room.id} room={room} selected={plan.knowledge ?? []} change={(knowledge) => set((p) => ({ ...p, knowledge }))} />
-					<ExecutionEditor
+					<ExecutionEditor people={room.team?people:[]}
 						plan={plan}
 						previous={initial.previous?.plan.execution}
 						revising={!!initial.previous}
@@ -342,6 +344,7 @@ export function Tasks({
 										</div>
 									)}
 									<ExecutionStatus item={p} />
+                                    <Cooperation item={p} members={members}/>
 									<QualityResults plan={p} />
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
@@ -369,7 +372,7 @@ export function Tasks({
 														</small>
 														{n.title}
 													</span>
-													<span className="shrink-0 text-caption text-secondary">{p.state === "cancelled" && !t ? ct("已取消") : ct(turnName(t))}</span>
+													<span className="shrink-0 text-caption text-secondary">{ct(waitReason(p,i) ?? (p.state === "cancelled" && !t ? "已取消" : turnName(t)))}</span>
 													<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
 												</summary>
 												<div className="text-caption text-secondary">

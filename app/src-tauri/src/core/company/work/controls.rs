@@ -6,6 +6,8 @@ use std::cmp::Reverse;
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExecutionPolicy {
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub consult: Option<Consult>,
     pub dispatch_limit: Option<u32>,
     pub rework_limit: u8,
     pub device: Option<String>,
@@ -15,7 +17,7 @@ impl ExecutionPolicy {
         *self == Self::default()
     }
     pub(super) fn validate(&self, p: &Plan) -> Result<(), String> {
-        if self.dispatch_limit.is_some_and(|n| n < p.nodes.len() as u32 || n > 96)
+        if self.dispatch_limit.is_some_and(|n| n < p.nodes.len() as u32 + u32::from(self.consult.is_some()) || n > 96)
             || self.rework_limit > 3
             || (self.rework_limit > 0 && (p.workspace_version.is_none() || p.quality_checks.is_empty() || self.device.is_some()))
             || self

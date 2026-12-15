@@ -27,7 +27,7 @@ export type QualityResult = {
 	candidate: string | null;
 	digest: string | null;
 };
-export type ExecutionPolicy = { dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
+export type ExecutionPolicy = { consult?: { employee:string; model:string }; dispatch_limit?: number | null; rework_limit?: number; device?: string | null };
 export type Plan = {
 	execution?: ExecutionPolicy;
 	quality_checks?: QualityCheck[];
@@ -44,6 +44,8 @@ export type Plan = {
 	nodes: PlanNode[];
 };
 export type BoardPlan = {
+ waits?: ("budget"|"device"|"employee"|"hold"|"slots"|"directory"|"review"|null)[];
+ exchanges?: {kind:"consult"|"transfer";source:number;target:string;receiver:number|null;phase:"asking"|"answered"|"received"|"unknown"|"interrupted"|"queued";at:number}[];
 	dispatches?: number;
 	reworks?: number;
 	device_waiting?: boolean;
@@ -166,9 +168,10 @@ export function validChecks(plan: Plan) {
 	);
 }
 export function validExecution(plan: Plan) {
-	const { dispatch_limit: cap, rework_limit: rework = 0, device } = plan.execution ?? {};
+	const { consult, dispatch_limit: cap, rework_limit: rework = 0, device } = plan.execution ?? {};
 	return (
-		(cap == null || (Number.isInteger(cap) && cap >= plan.nodes.length && cap <= 96)) &&
+		(!consult || (!plan.knowledge?.length && !!consult.employee && consult.employee !== plan.nodes[0]?.owner && (!plan.independent_review || consult.employee!==plan.nodes.at(-1)?.owner) && /^[^/]+\/.+/.test(consult.model))) &&
+		(cap == null || (Number.isInteger(cap) && cap >= plan.nodes.length + (consult?1:0) && cap <= 96)) &&
 		Number.isInteger(rework) &&
 		rework >= 0 &&
 		rework <= 3 &&
