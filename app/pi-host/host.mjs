@@ -9,6 +9,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import crypto from "node:crypto";
+import { exitActivity, runActivity } from "./exit-activity.mjs";
 import { companyMeter } from "./company-usage.mjs";
 import { execFile } from "node:child_process";
 import os from "node:os";
@@ -572,11 +573,14 @@ async function spawnSession(cmd) {
   }
   const forward = sessionEventForwarder(keyBox);
   const meter = sessionId.startsWith("company-") ? usageMeter() : null;
+  const activity = runActivity((operation, phase) => write({event:'chat_receipt', operation, phase}));
   const unsubscribe = session.subscribe(event => {
+    activity.observe(event);
     try { meter?.observe(event); } catch { /* Observing usage cannot interrupt settlement. */ }
     forward(handoff ? handoff.observe(event) : event);
   });
   sessions.set(sessionId, {
+    activity,
     meter,
     session,
     cwd,
@@ -605,6 +609,7 @@ function requireSession(sessionId) {
 
 async function destroySession(sessionId) {
   const entry = requireSession(sessionId);
+  entry.activity.interrupt();
   entry.handoff?.cancel();
   entry.peer?.cancel();
   try {
@@ -650,7 +655,8 @@ async function loadImporter(source) {
 // run is accepted ("started"/"queued"/"handled"), validation/auth errors
 // throw BEFORE it, and everything after it is turn-level outcome that the
 // event stream already carries.
-function promptWithAck(entry, message, images) {
+function promptWithAck(entry, message, images, operation) {
+  entry.activity.begin();
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (fn, val) => {
@@ -674,7 +680,10 @@ function promptWithAck(entry, message, images) {
       // documented as ignored when the agent is idle, so the common path is
       // bit-identical.
       streamingBehavior: "followUp",
-      preflightResult: (status) => finish(resolve, { accepted: true, status }),
+      preflightResult: (status) => {
+        entry.activity.accept(operation, status);
+        finish(resolve, { accepted: true, status });
+      },
     }).then(
       () => finish(resolve, { accepted: true, status: "completed" }),
       (err) => {
@@ -787,7 +796,7 @@ async function handle(cmd) {
         if (receipts.has(cmd.operation)) throw new Error("Duplicate prompt operation");
         if (receipts.size >= 64) receipts.delete(receipts.keys().next().value);
         receipts.set(cmd.operation, { accepted: false });
-        const ack = await promptWithAck(entry, cmd.message, images);
+        const ack = await promptWithAck(entry, cmd.message, images, cmd.operation);
         const receipt = { ...ack, operation: cmd.operation };
         receipts.set(cmd.operation, receipt);
         reply(id, true, receipt);
@@ -807,10 +816,12 @@ async function handle(cmd) {
         const entry = requireSession(sessionId);
         const images = Array.isArray(cmd.images) && cmd.images.length > 0 ? cmd.images : undefined;
         if (!entry.session.isStreaming) {
-          const ack = await promptWithAck(entry, cmd.message, images);
+          const ack = await promptWithAck(entry, cmd.message, images, cmd.operation);
           reply(id, true, { ...ack, steered: false });
         } else {
+          entry.activity.begin();
           const status = await entry.session.steer(cmd.message, images);
+          entry.activity.accept(cmd.operation, status);
           reply(id, true, { steered: true, status: typeof status === "string" ? status : "queued" });
         }
         break;
@@ -1018,9 +1029,7 @@ async function handle(cmd) {
           sessions: sessions.size,
           sessionIds: [...sessions.keys()],
           // turn_end is not settlement: retries, tool loops and compaction can still be in flight.
-          busySessionIds: [...sessions].filter(([, { session }]) =>
-            session.isIdle !== true || session.isStreaming || session.isCompacting || session.isRetrying || session.pendingMessageCount > 0
-          ).map(([key]) => key).concat([...pendingCompletions].map(key => "completion:" + key)),
+          ...exitActivity(sessions, pendingCompletions, pendingSecurityAsks),
           uptimeMs: process.uptime() * 1000,
         });
         break;

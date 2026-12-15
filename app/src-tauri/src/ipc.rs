@@ -21,6 +21,7 @@ use crate::core::settings::SettingsStore;
 use crate::core::terminal::TerminalManager;
 
 pub struct AppState {
+    pub exit_permit: std::sync::atomic::AtomicBool,
     pub work_admission: tokio::sync::RwLock<()>,
     pub _work_lock: std::fs::File,
     pub user_data_dir: PathBuf,
@@ -140,6 +141,22 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     work_lock.try_lock().map_err(|e|format!("Company workspace is in use: {e}"))?;
     let company_store = crate::core::company::CompanyStore::open(&company_db)?;
     company_store.quarantine_interrupted()?;
+    crate::outbox::interruption::recover(&user_data_dir)?;
+    if let Some(host)=&pihost {
+        let root=user_data_dir.clone();
+        let notify=app.clone();
+        host.on_chat_receipt(move |event|{
+            if event["hostLost"]==true {
+                if crate::outbox::interruption::recover(&root).is_err(){eprintln!("Unable to quarantine interrupted sends");}
+                let _=notify.emit("apix://chat-interrupted",());
+                return;
+            }
+            let Some(id)=event["operation"].as_str() else {return};
+            let Some(phase)=event["phase"].as_str() else {return};
+            if crate::outbox::interruption::receipt(&root,id,phase).is_err(){eprintln!("Unable to persist chat receipt");}
+            if phase=="unknown" {let _=notify.emit("apix://chat-interrupted",());}
+        });
+    }
     // HR 招聘写工具的本地端点（只承载 hire_employee 一条写路由）；起不来只是没工具
     let hr_endpoint = match crate::core::company::hr_endpoint::start(&company_db, &user_data_dir) {
         Ok(ep) => Some(ep),
@@ -168,6 +185,7 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     company.start_idle_reaper();
 
     let state = Arc::new(AppState {
+        exit_permit:Default::default(),
         work_admission: tokio::sync::RwLock::new(()),
         _work_lock: work_lock,
         settings: Mutex::new(SettingsStore::load(user_data_dir.clone())),
@@ -983,22 +1001,29 @@ pub async fn pi_prompt(app: AppHandle, state: State<'_, Arc<AppState>>, session_
     // completed. Neither idle nor streaming proves delivery of this request.
     // Reconcile only by its receipt; never resend an ambiguous prompt.
     let operation = uuid::Uuid::new_v4().to_string();
+    crate::outbox::interruption::begin(&state.user_data_dir,&session_id,&operation)?;
     let mut cmd = json!({"cmd": "prompt", "sessionId": session_id, "message": message,"operation":operation});
     if let Some(imgs) = images.as_ref().filter(|i| !i.is_empty()) {
         cmd["images"] = json!(imgs);
     }
 
-    match host.call_with_timeout(cmd, Duration::from_secs(25)).await {
+    let result=match host.call_with_timeout(cmd, Duration::from_secs(25)).await {
         Err(e) if matches!(e.as_str(),"pi-host response timeout"|"prompt_ack_timeout") => {
             let receipt = host.call_with_timeout(json!({"cmd":"prompt_receipt","sessionId":session_id,"operation":operation}), Duration::from_secs(3)).await;
             if let Ok(v)=receipt {
-                if v["accepted"]==true && v["operation"]==operation { return Ok(v); }
+                if v["accepted"]==true && v["operation"]==operation {
+                    crate::outbox::interruption::receipt(&state.user_data_dir,&operation,"accepted")?;
+                    return Ok(v);
+                }
             }
             let _ = app.emit("pihost://event", json!({"sessionId":session_id,"payload":{"type":"send_status","phase":"failed","reason":"unconfirmed"}}));
             Err("Delivery unconfirmed; verify the session before resending".into())
         }
         result => result,
-    }
+    };
+    crate::outbox::interruption::observe_result(&state.user_data_dir,&session_id,&operation,&result);
+    if result.is_err(){let _=app.emit("apix://chat-interrupted",());}
+    result
 }
 
 #[tauri::command]
@@ -1007,10 +1032,16 @@ pub async fn pi_abort(state: State<'_, Arc<AppState>>, session_id: String) -> Re
 }
 
 #[tauri::command]
-pub async fn pi_steer(state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
+pub async fn pi_steer(app:AppHandle, state: State<'_, Arc<AppState>>, session_id: String, message: String, images: Option<Vec<Value>>) -> Result<Value, String> {
     let _admission = state.work_admission.try_read().map_err(|_| "Exit in progress")?;
     // A steer is a time-sensitive action. Never repeat it after a lost acknowledgement.
-    state.require_host()?.steer(&session_id, &message, images.unwrap_or_default()).await
+    let host=state.require_host()?;
+    let operation=uuid::Uuid::new_v4().to_string();
+    crate::outbox::interruption::begin(&state.user_data_dir,&session_id,&operation)?;
+    let result=host.steer(&session_id,&message,images.unwrap_or_default(),&operation).await;
+    crate::outbox::interruption::observe_result(&state.user_data_dir,&session_id,&operation,&result);
+    if result.is_err(){let _=app.emit("apix://chat-interrupted",());}
+    result
 }
 
 /// Inspect a live session's runtime state (streaming/idle/model/message count).

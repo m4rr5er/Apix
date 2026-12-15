@@ -6,7 +6,13 @@ impl CompanyStore {
     /// plan as paused; quarantine running work and unstructured chat until reviewed.
     pub fn quarantine_interrupted(&self) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.quarantine_rows()?;
+        tx.commit().map_err(db)
+    }
+    pub(super) fn quarantine_rows(&self) -> Result<(),String> {
+        let tx=&self.conn;
         self.recover_directories()?;
+        tx.execute("UPDATE work_continuations SET phase='interrupted' WHERE phase='prepared'",[]).map_err(db)?;
         tx.execute("UPDATE work_help SET phase='interrupted' WHERE phase IN ('ready','reviewing','pending','approved','consulting')",[]).map_err(db)?;
         tx.execute("DELETE FROM work_consults WHERE phase='ready'",[]).map_err(db)?;
         tx.execute("UPDATE work_consults SET phase=CASE WHEN phase='asking' THEN 'interrupted' ELSE 'unknown' END WHERE phase IN ('asking','answered')",[]).map_err(db)?;
@@ -17,7 +23,7 @@ impl CompanyStore {
         )
         .map_err(db)?;
         tx.execute("UPDATE turns SET status='blocked',error='Interrupted; check previous actions before resubmitting', ended_at=?1 WHERE status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_nodes WHERE turn_id=turns.id))",[now_ms()]).map_err(db)?;
-        tx.commit().map_err(db)
+        Ok(())
     }
     pub fn active_turns(&self, room: &str) -> Result<Vec<Turn>, String> {
         self.turns_where("room_id=?1 AND status IN ('queued','running')", &[&room])

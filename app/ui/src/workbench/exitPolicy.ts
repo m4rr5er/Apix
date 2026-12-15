@@ -1,3 +1,9 @@
+/** A tool loop or provider retry can start after turn_end and agent_end. */
+export function sessionActivity(active: boolean, type: string) {
+	if (type === "agent_settled") return false;
+	return active || type === "turn_start" || type === "agent_start" || type === "auto_retry_start";
+}
+
 /** Only carry identifiers into the quit decision. An attachment and a caption share one draft. */
 export function draftRisks(rooms: Record<string, string>, pictures: string[], ordinary: string[]) {
 	const roomIds = new Set([...pictures, ...Object.keys(rooms).filter((id) => rooms[id].trim())]);

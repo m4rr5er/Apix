@@ -31,6 +31,7 @@ mod resources;
 pub use controls::{ExecutionPolicy, AssigneeSuggestion};
 pub use quality::{QualityCheck, QualityReport};
 mod records;
+mod shutdown;
 mod restart;
 pub(crate) use restart::Rebuild;
 mod actions;
@@ -148,16 +149,7 @@ impl CompanyService {
         self.emit(json!({"kind":"turns","roomId":room}));
         Ok(())
     }
-    pub fn suspend_for_exit(&self, approved: &std::collections::BTreeSet<String>) -> Result<bool, String> {
-        let store = self.lock();
-        let live=store.turns_where("status='running' OR (status='queued' AND NOT EXISTS (SELECT 1 FROM work_plans p WHERE p.id=turns.chain_id AND p.state='paused'))",&[])?;
-        if live.iter().any(|t| !approved.contains(&t.id)) {
-            return Ok(false);
-        }
-        store.quarantine_interrupted()?;
-        self.exiting.store(true, std::sync::atomic::Ordering::Release);
-        Ok(true)
-    }
+
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]

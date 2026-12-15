@@ -1,5 +1,6 @@
 // atoms — jotai state layer, one file per domain grouping convention.
 import { atom } from "jotai";
+import { sessionActivity } from "./workbench/exitPolicy";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
 import {
@@ -575,14 +576,24 @@ const ACTIVITY_REG_KEY = "__apixActivityListenerRegistered";
 if (!(globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY]) {
   (globalThis as Record<string, unknown>)[ACTIVITY_REG_KEY] = true;
   void import("@tauri-apps/api/event").then(({ listen }) => {
-    void listen<{ sessionId?: string; payload?: { type?: string } }>("pihost://event", (e) => {
+    void listen<{ type?: string; sessionId?: string; payload?: { type?: string } }>("pihost://event", (e) => {
+      if (e.payload?.type === "host_exited") {
+        getDefaultStore().set(sessionActivityAtom, {});
+        getDefaultStore().set(securityAsksAtom, []);
+        // Never let an old idle probe drain the next item into a replacement runtime.
+        for (const queue of queueAtoms.values()) {
+          if (getDefaultStore().get(queue).length) getDefaultStore().set(queue, items => items.map(item => ({ ...item, held: true })));
+        }
+        return;
+      }
       const sessionId = e.payload?.sessionId;
       const type = e.payload?.payload?.type;
       if (!sessionId || !type) return;
       const store = getDefaultStore();
-      if (type === "turn_start") {
-        store.set(sessionActivityAtom, (prev) => (prev[sessionId] ? prev : { ...prev, [sessionId]: true }));
-      } else if (type === "turn_end" || type === "agent_end") {
+      const previous = !!store.get(sessionActivityAtom)[sessionId];
+      if (sessionActivity(previous, type)) {
+        if (!previous) store.set(sessionActivityAtom, (prev) => ({ ...prev, [sessionId]: true }));
+      } else if (previous) {
         store.set(sessionActivityAtom, (prev) => {
           if (!prev[sessionId]) return prev;
           const next = { ...prev };

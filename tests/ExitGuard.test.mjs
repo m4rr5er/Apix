@@ -1,8 +1,77 @@
 import test from "node:test";
+import { runActivity, exitActivity } from "../app/pi-host/exit-activity.mjs";
+
+test("host snapshots cover simultaneous sessions, planning and approvals without copying content", () => {
+	const sessions = new Map();
+	const idle = { isIdle: true };
+	for (const id of ["chat", "company-group", "company-dm", "apix-hr", "idle"]) {
+		const activity = runActivity();
+		sessions.set(id, { activity, session: idle });
+		if (id !== "idle") activity.observe({ type: "turn_start" });
+	}
+	const snapshot = () => exitActivity(sessions, new Set(["plan"]), new Map([["ask", { sessionId: "chat", detail: "private" }]]));
+	const first = snapshot();
+	assert.deepEqual(first.busySessionIds, ["chat", "company-group", "company-dm", "apix-hr", "completion:plan"]);
+	assert.deepEqual(first.approvals, ["ask"]);
+	assert.equal(first.operations.length, 4);
+	assert(!JSON.stringify(first).includes("private"));
+	const chat = sessions.get("chat").activity;
+	for (const type of ["turn_end", "agent_end", "message_update"]) chat.observe({ type });
+	assert.deepEqual(first, snapshot());
+	chat.observe({ type: "tool_execution_start" });
+	assert.notDeepEqual(first.operations, snapshot().operations);
+	for (const property of ["isCompacting", "isRetrying", "pendingMessageCount"]) assert.ok(runActivity().snapshot({ ...idle, [property]: 1 }));
+});
+test("only a final settlement clears accepted operation IDs, interruptions stay uncertain", () => {
+	const events = [];
+	const a = runActivity((id, phase) => events.push([id, phase]));
+	const idle = { isIdle: true };
+	a.begin();
+	a.accept("a", "started");
+	a.observe({ type: "agent_end", willRetry: true });
+	a.accept("b", "queued");
+	assert.ok(a.snapshot(idle));
+	assert.deepEqual(events, []);
+	a.observe({ type: "agent_settled", aborted: false });
+	a.observe({ type: "agent_settled", aborted: false });
+	assert.equal(a.snapshot(idle), null);
+	a.accept("c", "started");
+	a.observe({ type: "agent_settled", aborted: true });
+	a.accept("d", "queued");
+	a.interrupt();
+	a.interrupt();
+	assert.deepEqual(events, [
+		["a", "settled"],
+		["b", "settled"],
+		["c", "unknown"],
+		["d", "unknown"],
+	]);
+});
 import assert from "node:assert/strict";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
 const { needsConfirmation, localRisks } = loadTsCommonJs("app/ui/src/workbench/exitPolicy.ts");
+test("a tool boundary or retry must not retire activity before settlement", () => {
+	const { sessionActivity } = loadTsCommonJs("app/ui/src/workbench/exitPolicy.ts");
+	let active = sessionActivity(false, "agent_start");
+	for (const type of ["turn_start", "turn_end", "agent_end", "auto_retry_start", "compaction_start", "compaction_end"]) {
+		active = sessionActivity(active, type);
+		assert.equal(active, true, type);
+	}
+	assert.equal(sessionActivity(active, "agent_settled"), false);
+	assert.equal(sessionActivity(false, "turn_end"), false);
+});
+test("an incomplete or failed tool is uncertain even after a non-aborted settlement", () => {
+	for (const end of [null, true, false]) {
+		const receipts = [];
+		const a = runActivity((id, phase) => receipts.push([id, phase]));
+		a.accept("request", "started");
+		a.observe({ type: "tool_execution_start", toolCallId: "one" });
+		if (end !== null) a.observe({ type: "tool_execution_end", toolCallId: "one", isError: end });
+		a.observe({ type: "agent_settled", aborted: false });
+		assert.deepEqual(receipts, [["request", end === false ? "settled" : "unknown"]]);
+	}
+});
 const idle = { normal: 0, rooms: 0, pending: 0, unknown: false };
 test("idle exit does not warn; hidden work, unknown host and unsent messages always warn", () => {
 	assert.equal(needsConfirmation(idle), false);

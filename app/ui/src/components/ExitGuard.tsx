@@ -47,7 +47,7 @@ function warn({ activity: a, local: l }: Snapshot) {
 	return needsConfirmation({
 		normal: a.normal.length,
 		rooms: a.rooms.length,
-		pending: l.pending + l.asks + l.active.length + Number(!!(l.settings?.busy || l.settings?.dirty)),
+		pending: l.pending + l.asks + (a.approvals?.length ?? 0) + (a.operations?.length ?? 0) + l.active.length + Number(!!(l.settings?.busy || l.settings?.dirty)),
 		unknown: a.unknown,
 	});
 }
@@ -68,10 +68,17 @@ export function ExitGuard() {
 		fail("");
 		pending.current = false;
 	};
+	const finishing = useRef(false);
 	async function finish(snapshot: Snapshot) {
+		if (finishing.current) return;
+		finishing.current = true;
 		lock(true);
 		fail("");
 		try {
+			if (snapshot.activity.unknown) {
+				show(await inspect());
+				return;
+			}
 			if (!(await flushOutboxes())) throw Error(t("队列未保存，请检查本地存储后重试。"));
 			if (!(await flushDrafts())) throw Error(t("草稿保存失败，请检查本地存储。"));
 			const notebook = getDefaultStore().get(notebookOpenAtom);
@@ -86,6 +93,7 @@ export function ExitGuard() {
 			show(snapshot);
 			fail(String(err));
 		} finally {
+			finishing.current = false;
 			lock(false);
 		}
 	}
@@ -126,6 +134,7 @@ export function ExitGuard() {
 	}, [!!prompt]);
 	if (!prompt) return null;
 	const { activity: a, local: l } = prompt;
+	const approvals = new Set([...l.requests,...(a.approvals ?? [])]).size;
 	return (
 		<dialog
 			ref={dialog}
@@ -164,9 +173,12 @@ export function ExitGuard() {
 					</p>
 				)}
 				{!a.normal.length && !a.rooms.length && l.active.length > 0 && <p>{t("会话仍有活动记录")}</p>}
-				{l.asks > 0 && (
+				{!!a.queued && <p>{t("排队中的员工任务")} · {a.queued}</p>}
+				{!!a.help && <p>{t("正在协调或等待协助")} · {a.help}</p>}
+				{!!a.handoffs && <p>{t("正在压缩交接")} · {a.handoffs}</p>}
+				{approvals > 0 && (
 					<p>
-						{t("等待审批")} · {l.asks}
+						{t("等待审批")} · {approvals}
 					</p>
 				)}
 				{l.pending > l.drafts.length && (
@@ -203,7 +215,7 @@ export function ExitGuard() {
 						{t("转入后台继续")}
 					</button>
 					<button className="co-btn is-primary" disabled={busy} onClick={() => void finish(prompt)}>
-						{busy ? t("正在核对…") : t("停止并退出")}
+						{busy ? t("正在核对…") : a.unknown ? t("重新检查后台工作") : t("停止并退出")}
 					</button>
 				</footer>
 			</section>

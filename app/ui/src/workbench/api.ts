@@ -1,12 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 export interface ExitActivity {
+	stages?: Record<string,string>;
+	operations?: string[];
+	approvals?: string[];
+	queued?: number;
+	help?: number;
+	handoffs?: number;
 	rooms: string[];
 	normal: string[];
 	turns: string[];
 	unknown: boolean;
 }
+export type InterruptedChat = { ids:string[]; accepted:number };
 export const exitApi = {
+	onInterruption: (refresh:()=>void) => listen("apix://chat-interrupted",refresh),
+	interruptions: (sessionId:string,expected:string[]|null=null) => invoke<InterruptedChat>("chat_interruptions",{sessionId,expected}),
 	inspect: () => invoke<ExitActivity>("app_exit_inspect"),
 	finish: (approved: ExitActivity) => invoke<boolean>("app_exit_finish", { approved }),
 	background: () => invoke<void>("app_exit_background"),

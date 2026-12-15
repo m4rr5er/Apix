@@ -342,6 +342,7 @@ pub fn run() {
             ipc::company_list_employee_turns,
             outbox::drafts::draft_policy,
             outbox::drafts::draft_record,
+            outbox::interruption::chat_interruptions,
             outbox::chat_outbox_load,
             outbox::chat_outbox_save,
             exit_guard::app_exit_inspect,
@@ -421,6 +422,16 @@ pub fn run() {
             ipc::git_checkout,
             ipc::git_create_branch,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Apix");
+        .build(tauri::generate_context!())
+        .expect("error while building Apix")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if let Some(state) = app.try_state::<std::sync::Arc<ipc::AppState>>() {
+                    if !state.exit_permit.swap(false,std::sync::atomic::Ordering::AcqRel) {
+                        api.prevent_exit();
+                        exit_guard::request(app);
+                    }
+                }
+            }
+        });
 }

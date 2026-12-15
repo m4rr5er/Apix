@@ -20,6 +20,12 @@ The GitHub card under External connections separates public commit profiles from
 
 The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
 
+## Exit and interruption handling
+
+- Window close, tray quit and preventable Tauri exit events use exit_guard.rs. The final gate compares the approved operation identifiers, approval set and employee stage hashes while excluding new submissions. work/shutdown.rs rechecks the employee snapshot and quarantines outstanding work in one transaction. Host inspection uses an existing process only. See exit-activity.mjs for the SDK activity boundary.
+- Ordinary prompt and steer attempts register an operation in chat-outbox.db before the host write. outbox/interruption.rs retains only session and operation identifiers, acknowledgement and hold flags. A host crash or restart quarantines outstanding sends. chat_interruptions reads and acknowledges the exact held set in the original conversation; it never sends a prompt. InterruptedSend.tsx is separate from durable draft and queue recovery.
+- A clean SDK settlement is not evidence that every external effect succeeded. System termination, abandoned writes, unknown tool outcomes, and recovery without a stable session require separate verification. The company and outbox databases are not one atomic backup.
+
 ## Continuation and manager handover
 
 - Native dispatch snapshots seal the plan, route, directory and state transition counter. work/continuation.rs verifies the dispatch, current assignment, parent evidence and last work_handoff receipt before compression and before consuming the ticket. The resume usage scope is reserved in the consumption transaction. work-handoff.mjs checks the compacted session leaf, model identity and idle state before the single follow-up prompt.

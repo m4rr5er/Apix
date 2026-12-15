@@ -1,6 +1,7 @@
 //! Durable snapshots of ordinary-chat queue items. No automatic replay on boot.
 //! This is a separate database; neither company memories nor pi history contain drafts.
 pub mod drafts;
+pub mod interruption;
 use crate::ipc::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -14,10 +15,15 @@ fn db_error(e: rusqlite::Error) -> String {
 fn db(root: &Path) -> Result<Connection, String> {
     let c = Connection::open(root.join("chat-outbox.db")).map_err(db_error)?;
     c.busy_timeout(Duration::from_secs(3)).map_err(db_error)?;
+    if c.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).map_err(db_error)? > 0 {
+        return Err("Unsupported outbox version".into());
+    }
     c.execute_batch("PRAGMA synchronous=FULL;PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS draft_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),enabled INTEGER NOT NULL,epoch INTEGER NOT NULL);
  INSERT OR IGNORE INTO draft_policy VALUES(1,0,0);
  CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,session TEXT NOT NULL,binding TEXT NOT NULL,writer TEXT NOT NULL,rev INTEGER NOT NULL,payload TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(scope,session,binding,writer));
+ CREATE TABLE IF NOT EXISTS chat_operations(operation TEXT PRIMARY KEY,session TEXT NOT NULL,accepted INTEGER NOT NULL,held INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS ops_by_session ON chat_operations(session,held);
  CREATE TABLE IF NOT EXISTS pending(session TEXT PRIMARY KEY, rev INTEGER NOT NULL, payload TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0);").map_err(db_error)?;
     Ok(c)
 }
@@ -109,6 +115,7 @@ pub(crate) fn retire(root: &Path, id: &str) -> Result<(), String> {
     let mut c = db(root)?;
     let tx = c.transaction().map_err(db_error)?;
     tx.execute("INSERT INTO pending(session,rev,payload,removed) VALUES(?1,1,'[]',1) ON CONFLICT(session) DO UPDATE SET rev=rev+1,payload='[]',removed=1",[id]).map_err(db_error)?;
+    tx.execute("DELETE FROM chat_operations WHERE session=?1",[id]).map_err(db_error)?;
     tx.execute("DELETE FROM drafts WHERE scope='chat' AND session=?1", [id])
         .map_err(db_error)?;
     tx.commit().map_err(db_error)?;

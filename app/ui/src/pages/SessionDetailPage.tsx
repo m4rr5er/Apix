@@ -41,6 +41,7 @@ import apixWhitePng from "../assets/apix-white.png";
 import apixBluePng from "../assets/apix-blue.png";
 import type { RailTurn } from "../components/SessionRail";
 import { SessionDial } from "../components/SessionDial";
+import { InterruptedSend } from "../components/InterruptedSend";
 import { DraftRecovery } from "../components/DraftRecovery";
 import { openOutbox, releaseQueued, canEditQueued } from '../components/queuePersistence';
 import { QueueStrip } from "../components/QueueStrip";
@@ -413,6 +414,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     [session, patchOpenSession],
   );
   const sessionId = session?.id;
+  const [reviewedSession, setReviewedSession] = useState<string | null>(null);
   const sessionPath = session?.path;
   const sessionCwd = session?.cwd;
 
@@ -1428,6 +1430,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   };
 
   const send = async (overrideText?: string) => {
+    if (reviewedSession !== session.id) { notify(queueT("请先核对中断记录，草稿已保留。")); return; }
     try { if (session) localStorage.removeItem("apix-tombstone:" + session.id); } catch { /* no-op */ }
     sendPinned();
     const text = (overrideText ?? draft).trim();
@@ -2500,6 +2503,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           {/* the poker hand rides the card's own top-left — tight against the
               input in every mode. the picker strip can't hit-block it anymore:
               that container is hit-transparent now, only its real controls click */}
+          {sessionId && <InterruptedSend key={sessionId} session={sessionId} ready={setReviewedSession} />}
           {sessionId && sessionPath && !isDraft && composerOwner===sessionId && <DraftRecovery address={{scope:"chat",session:sessionId,binding:JSON.stringify([sessionCwd,sessionPath,sessionEmployeeBindings.get(sessionId)?.employeeId??null])}} text={draft} images={images} pastes={pasteChips} apply={item=>{
              if(activeQueueId.current!==sessionId || draftRef.current || imagesRef.current.length || pastesRef.current.length)return false;
              setDraft(item.text);setImages(item.images);setPasteChips(item.pastes??[]);return true;
@@ -3000,7 +3004,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 <MIcon name="stop" size={16} />
               </button>
             ) : (
-              <button className="composer-send" onClick={() => void send()} disabled={!draft.trim() && images.length === 0} data-tip="发送" aria-label="发送">
+              <button className="composer-send" onClick={() => void send()} disabled={reviewedSession !== session.id || (!draft.trim() && images.length === 0)} data-tip="发送" aria-label="发送">
                 <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor"><path d="M433-135v-510L201-413l-66-67 345-346 346 346-67 67-232-232v510h-94Z"/></svg>
               </button>
             )}

@@ -48,6 +48,7 @@ pub struct HostStatus {
 }
 
 struct HostInner {
+    generation: uuid::Uuid,
     child: Child,
     stdin: ChildStdin,
     pending: HashMap<String, oneshot::Sender<Value>>,
@@ -70,8 +71,19 @@ pub struct PiHostConfig {
 
 type UsageSink = Arc<dyn Fn(Value) + Send + Sync>;
 
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all="camelCase")]
+pub(crate) struct HostActivity {
+    pub busy_session_ids: Vec<String>,
+    pub operations: Vec<String>,
+    pub approvals: Vec<String>,
+}
+
 pub struct PiHostManager {
+    admission: tokio::sync::RwLock<()>,
+    closed: std::sync::atomic::AtomicBool,
     usage_sink: Arc<std::sync::OnceLock<UsageSink>>,
+    chat_sink: Arc<std::sync::OnceLock<UsageSink>>,
     config: PiHostConfig,
     inner: Arc<Mutex<Option<HostInner>>>,
     event_tx: broadcast::Sender<PiHostEvent>,
@@ -87,12 +99,18 @@ let (event_tx, _) = broadcast::channel(8192);
         Arc::new(Self {
             config,
             usage_sink: Default::default(),
+            chat_sink: Default::default(),
+            admission: Default::default(),
+            closed: Default::default(),
             inner: Arc::new(Mutex::new(None)),
             event_tx,
             next_id: Arc::new(Mutex::new(0)),
         })
     }
 
+    pub(crate) fn on_chat_receipt(&self, sink: impl Fn(Value) + Send + Sync + 'static) {
+        let _=self.chat_sink.set(Arc::new(sink));
+    }
     pub(crate) fn on_company_usage(&self, sink: impl Fn(Value) + Send + Sync + 'static) {
         let _ = self.usage_sink.set(Arc::new(sink));
     }
@@ -154,7 +172,9 @@ let (event_tx, _) = broadcast::channel(8192);
         let stdout = child.stdout.take().ok_or("pi-host stdout missing")?;
         let stderr = child.stderr.take().ok_or("pi-host stderr missing")?;
 
+        let generation=uuid::Uuid::new_v4();
         let inner = HostInner {
+            generation,
             child,
             stdin,
             pending: HashMap::new(),
@@ -166,6 +186,7 @@ let (event_tx, _) = broadcast::channel(8192);
         let inner_arc = self.inner.clone();
         let event_tx = self.event_tx.clone();
         let usage_sink = self.usage_sink.clone();
+        let chat_sink = self.chat_sink.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -180,6 +201,11 @@ let (event_tx, _) = broadcast::channel(8192);
                     match event {
                         // Account before the matching reply or settlement. Never broadcast
                         // an internal receipt to the renderer or the session event bus.
+                        "chat_receipt" => {
+                            if let Some(sink)=chat_sink.get().cloned().filter(|_|line.len()<=256){
+                                let _=tokio::task::spawn_blocking(move||sink(msg)).await;
+                            }
+                        }
                         "company_usage" => {
                             if let Some(sink) = usage_sink.get().cloned().filter(|_| line.len() <= 1024) {
                                 let receipt = msg["receipt"].clone();
@@ -238,9 +264,14 @@ let (event_tx, _) = broadcast::channel(8192);
                     }
                 }
             }
-            // stdout closed → host died. Notify waiters and emit exit.
+            // A retired child's delayed EOF must not retire its successor.
             let mut guard = inner_arc.lock().await;
+            if guard.as_ref().is_none_or(|current|current.generation!=generation){return;}
             if let Some(mut inner) = guard.take() {
+                // Freeze old sends before another host can take ownership.
+                if let Some(sink)=chat_sink.get().cloned(){
+                    let _=tokio::task::spawn_blocking(move||sink(json!({"hostLost":true}))).await;
+                }
                 let pending: Vec<oneshot::Sender<Value>> = inner.pending.drain().map(|(_, tx)| tx).collect();
                 drop(guard);
                 for tx in pending {
@@ -286,7 +317,17 @@ let (event_tx, _) = broadcast::channel(8192);
     /// Timeout-parameterized variant — prompt ack retries need a much shorter
     /// ceiling than the generous 30-min default (see ipc.rs pi_prompt).
     pub async fn call_with_timeout(&self, cmd: Value, ceiling: Duration) -> Result<Value, String> {
-        self.ensure_host().await?;
+        self.exchange(cmd, ceiling, true).await
+    }
+
+    // Hold admission through the write only. A long model response must not block inspection.
+    async fn exchange(&self,cmd:Value,ceiling:Duration,start:bool)->Result<Value,String>{
+        let permit = if start {
+            let permit = self.admission.read().await;
+            if self.closed.load(std::sync::atomic::Ordering::Acquire) {return Err("Exit in progress".into());}
+            self.ensure_host().await?;
+            Some(permit)
+        }else{None};
         let id = Self::alloc_id(&self.next_id);
         let mut payload = cmd;
         payload["id"] = json!(id);
@@ -305,6 +346,7 @@ let (event_tx, _) = broadcast::channel(8192);
                 .map_err(|e| format!("write to pi-host failed: {e}"))?;
         }
 
+        drop(permit);
         // default 30-minute ceiling: agentic tool calls legitimately run for many
         // minutes (a 120.6s user command tripped the old 120s limit mid-turn).
         // Host death is detected through the crash channel independently — this
@@ -408,8 +450,8 @@ let (event_tx, _) = broadcast::channel(8192);
     /// the turn has already ended (see host.mjs case "steer"), so both outcomes
     /// share the prompt's ack-fast timing — the 25s ceiling only guards a wedged
     /// host, exactly as in pi_prompt.
-    pub async fn steer(&self, session_id: &str, message: &str, images: Vec<Value>) -> Result<Value, String> {
-        let mut cmd = json!({"cmd": "steer", "sessionId": session_id, "message": message});
+    pub async fn steer(&self, session_id: &str, message: &str, images: Vec<Value>, operation:&str) -> Result<Value, String> {
+        let mut cmd = json!({"cmd": "steer", "sessionId": session_id, "message": message,"operation":operation});
         if !images.is_empty() {
             cmd["images"] = json!(images);
         }
@@ -456,10 +498,19 @@ let (event_tx, _) = broadcast::channel(8192);
     }
 
     /// Query the existing child through its existing stdio protocol, without activating idle hosts.
+    pub(crate) async fn exit_activity(&self) -> Result<HostActivity,String>{
+        if self.inner.lock().await.is_none(){return Ok(HostActivity::default())}
+        let data=self.exchange(json!({"cmd":"host_status"}),Duration::from_secs(2),false).await?;
+        serde_json::from_value(data).map_err(|e|e.to_string())
+    }
     pub async fn busy_sessions(&self) -> Result<Vec<String>,String>{
-        if self.inner.lock().await.is_none(){return Ok(vec![])}
-        let data=self.call_with_timeout(json!({"cmd":"host_status"}),Duration::from_secs(2)).await?;
-        serde_json::from_value(data["busySessionIds"].clone()).map_err(|e|e.to_string())
+        Ok(self.exit_activity().await?.busy_session_ids)
+    }
+    pub(crate) fn freeze_submissions(&self)->Result<tokio::sync::RwLockWriteGuard<'_,()>,String>{
+        self.admission.try_write().map_err(|_|"Submission in progress".into())
+    }
+    pub(crate) fn close_submissions(&self){
+        self.closed.store(true,std::sync::atomic::Ordering::Release);
     }
 
     pub async fn host_status(&self) -> Result<HostStatus, String> {
@@ -481,12 +532,12 @@ let (event_tx, _) = broadcast::channel(8192);
         if self.inner.lock().await.is_none() {
             return;
         }
-        let _ = self.call(json!({"cmd": "shutdown"})).await;
+        let _ = self.exchange(json!({"cmd":"shutdown"}), Duration::from_secs(2),false).await;
         let mut guard = self.inner.lock().await;
         if let Some(mut inner) = guard.take() {
-            let _ = inner.child.wait().await;
+            let clean = matches!(tokio::time::timeout(Duration::from_secs(2),inner.child.wait()).await,Ok(Ok(status)) if status.success());
+            let _ = self.event_tx.send(PiHostEvent::HostExited { clean });
         }
-        let _ = self.event_tx.send(PiHostEvent::HostExited { clean: true });
     }
 
     /// Idle reaper: when no sessions remain for `idle_timeout`, shut the host down.
@@ -508,8 +559,9 @@ let (event_tx, _) = broadcast::channel(8192);
                 }
             };
             if expired {
-                if let Ok(status) = self.host_status().await {
-                    if status.sessions == 0 {
+                let Ok(_permit)=self.freeze_submissions() else {continue};
+                if let Ok(status) = self.exchange(json!({"cmd":"host_status"}),Duration::from_secs(2),false).await {
+                    if status["sessions"]==0 && status["busySessionIds"].as_array().is_some_and(Vec::is_empty) {
                         self.shutdown().await;
                     } else {
                         // Activity happens through sessions; refresh activity marker.
