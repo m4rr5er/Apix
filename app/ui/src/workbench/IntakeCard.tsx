@@ -8,6 +8,7 @@ import type { NewPlan } from "./Tasks";
 
 /** The message, not a component mount, owns the proposal. No automatic model or task calls. */
 export function IntakeCard({ room, members, message, card, plans, edit, stale, reload }: { room: Room; members: Employee[]; message: Message; card: Intake; plans: BoardPlan[]; edit: (draft: NewPlan) => void; stale: boolean; reload: () => Promise<void> }) {
+	const [allowCorrection, setCorrection] = useState(false);
 	const [selected, select] = useState<Record<number, string>>({});
 	const [busy, wait] = useState(false),
 		[error, fail] = useState("");
@@ -20,7 +21,8 @@ export function IntakeCard({ room, members, message, card, plans, edit, stale, r
 		const model = selected[h.node];
 		return model ? [{ node: h.node, employee: h.employee, model }] : [];
 	});
-	const draft = card.kind === "revise" ? { ...plan, goal: plan.goal + "\n" + card.change } : grants.length ? { ...plan, execution: { ...plan.execution, consults: grants } } : plan;
+	const review = card.kind === "plan" && plan.independent_review;
+	const draft = card.kind === "revise" ? { ...plan, goal: plan.goal + "\n" + card.change } : grants.length || (review && allowCorrection) ? { ...plan, execution: { ...plan.execution, consults: grants, rework_limit: review && allowCorrection ? 1 : 0 } } : plan;
 	async function act(approve: boolean) {
 		if (busy) return;
 		wait(true);
@@ -58,6 +60,7 @@ export function IntakeCard({ room, members, message, card, plans, edit, stale, r
 					</b>
 					{" · "}
 					{n.title}
+					{plan.independent_review && i === plan.nodes.length - 1 && <span className="ml-2 text-caption text-mark">{ct("独立文本复核")}</span>}
 					{n.after.length > 0 && (
 						<small className="block text-caption text-secondary">
 							{ct("等待步骤")} {n.after.map((k) => k + 1).join(" / ")}
@@ -68,6 +71,18 @@ export function IntakeCard({ room, members, message, card, plans, edit, stale, r
 			<div className="mt-1 text-caption text-secondary">
 				{ct("验收要求")} · {plan.criteria}
 			</div>
+			{review && (
+				<div className="my-2 rounded-lg bg-muted p-2 text-caption">
+					<b>
+						{ct("独立文本复核")} · {name(plan.nodes.at(-1)?.owner)}
+					</b>
+					<p className="mt-1 text-secondary">{ct("只核对交付文本，不执行工具或验证实际环境。")}</p>
+					<label className="mt-2 flex items-start gap-2">
+						<input type="checkbox" checked={allowCorrection} disabled={busy} onChange={(event) => setCorrection(event.target.checked)} />
+						<span>{ct("允许一次定点返工，仍需另行确认，可能产生费用。")}</span>
+					</label>
+				</div>
+			)}
 			{card.kind === "revise" && (
 				<p className="mt-2 whitespace-pre-wrap">
 					{ct("修改要求")} · {card.change}

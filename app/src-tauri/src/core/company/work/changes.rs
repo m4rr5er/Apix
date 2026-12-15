@@ -154,6 +154,9 @@ impl CompanyStore {
         for (i, n) in next.nodes.iter().enumerate() {
             changed[i] = (next.independent_review && i+1==next.nodes.len()) || rework.is_some_and(|(node, _)| node == i) || all || old.plan.nodes.get(i) != Some(n) || !old.plan.same_node_checks(&next, i) || n.after.iter().any(|k| changed[*k]);
         }
+        if let Some((node, _)) = rework {
+            self.archive_rejection(room, &old, &next, node, &changed)?;
+        }
         let now = now_ms();
         tx.execute(
             "INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",

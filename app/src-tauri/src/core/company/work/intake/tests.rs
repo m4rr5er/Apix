@@ -442,6 +442,27 @@ async fn revision_is_bound_to_the_current_task_and_cannot_replay() {
     assert_eq!(plans[0].plan.goal, "offline report / PDF");
 }
 #[test]
+fn independent_review_requires_an_explicit_model_and_a_distinct_reviewer() {
+    for failure in ["no-model", "self", "incomplete", "not-plan"] {
+        let s=fixture();
+        if failure!="no-model" {
+            let mut e=s.get_employee("xu").unwrap().unwrap();e.model_chain=vec!["local/check".into()];s.upsert_employee(&e).unwrap();
+        }
+        let t=request(&s,"report");
+        let (_,_,input)=s.intake_context(&t).unwrap();
+        let mut decision=plan("main");
+        match failure {
+            "self"=>decision["nodes"][1]["owner"]=json!("chen"),
+            "incomplete"=>decision["nodes"][1]["after"]=json!([]),
+            "not-plan"=>decision=json!({"intent":"chat","lines":["ok"]}),
+            _=>{}
+        }
+        decision["independentReview"]=json!(true);
+        assert!(s.publish_decision(&t,&input,&decision.to_string()).is_err(),"{failure}");
+        assert!(s.plans("r").unwrap().is_empty());
+    }
+}
+#[test]
 fn invalid_owner_or_model_cannot_dispatch() {
     let s = fixture();
     let t = request(&s, "report");

@@ -14,6 +14,8 @@ mod tests;
 struct Decision {
     #[serde(default)]
     assistance: Vec<HelpSuggestion>,
+    #[serde(default, rename="independentReview")]
+    independent_review: bool,
     intent: String,
     lines: Vec<String>,
     visual: Option<super::super::communication::Visual>,
@@ -50,7 +52,8 @@ impl CompanyStore {
             let Some(node) = plan.nodes.get(hint.node) else {
                 continue;
             };
-            if node.owner == hint.employee
+            if plan.is_reviewer(&hint.employee) || plan.is_reviewer(&node.owner)
+                || node.owner == hint.employee
                 || !r.employee_ids.contains(&hint.employee)
                 || !short(&hint.reason, 360)
                 || hint.reason.chars().any(char::is_control)
@@ -171,6 +174,9 @@ impl CompanyStore {
             return Err("需求已变化，请重新核对".into());
         }
         let room = &t.room_id;
+        if d.independent_review && !matches!(d.intent.as_str(), "main" | "quick") {
+            return Err("Invalid review proposal".into());
+        }
         let mut card = match d.intent.as_str() {
             "chat" | "ask" if d.nodes.is_empty() && d.target.is_empty() => json!({"kind":d.intent}),
             "revise" if d.nodes.is_empty() && !d.target.is_empty() => {
@@ -185,8 +191,9 @@ impl CompanyStore {
                     body = "已有主线任务。\n\n要修改原任务，还是另外插一项短单？".into();
                     json!({"kind":"ask"})
                 } else {
-                    let plan:Plan=serde_json::from_value(json!({"id":Uuid::new_v4().to_string(),"kind":d.intent,"goal":goal,"criteria":d.criteria,"delivery_owner":d.delivery,"nodes":d.nodes})).map_err(|_|"Invalid proposal")?;
+                    let plan:Plan=serde_json::from_value(json!({"id":Uuid::new_v4().to_string(),"kind":d.intent,"goal":goal,"criteria":d.criteria,"delivery_owner":d.delivery,"independent_review":d.independent_review,"nodes":d.nodes})).map_err(|_|"Invalid proposal")?;
                     self.validate_plan(room, &plan)?;
+                    self.check_chat_reviewer(room, &plan)?;
                     // Joint requests are not permission to silently drop a named participant.
                     let source = self.trigger(room, &t.trigger_message_id)?;
                     if source.mentions.iter().any(|m| matches!(m,Mention::Employee{id,..} if id!=&t.employee_id && !plan.nodes.iter().any(|n|&n.owner==id))) {
@@ -255,17 +262,28 @@ impl CompanyStore {
             .filter(|c| c["stale"] != true && c["scope"] == token)
             .ok_or_else(|| "群聊或成员状态已变化，请重新规划".into())
     }
+    fn check_chat_reviewer(&self,room:&str,plan:&Plan)->Result<(),String>{
+        if plan.independent_review {
+            let reviewer = plan.nodes.last().ok_or("Missing reviewer")?;
+            if !self.lead_scope(room)?.1.iter().any(|e|e["owner"]==reviewer.owner && e["canReview"]==true){
+                return Err("请先为独立复核人配置模型".into());
+            }
+        }
+        Ok(())
+    }
     pub(super) fn consume_proposal(&self, room: &str, token: &str, p: &Plan) -> Result<(), String> {
         let card = self.current_card(room, token)?;
         if card["kind"] != "plan"
             || card["plan"]["id"] != p.id
             || card["plan"]["kind"] != p.kind
+            || (card["plan"]["independent_review"] == true && !p.independent_review)
             || p.delivery_owner.is_none()
         {
             return Err("Invalid proposal identity".into());
         }
         let scope = self.lead_scope(room)?.0;
         self.check_lead(room, &scope, &p.nodes)?;
+        self.check_chat_reviewer(room,p)?;
         let n=self.conn.execute("UPDATE group_intake SET card=json_set(card,'$.kind','approved') WHERE room=?1 AND reply=?2 AND json_extract(card,'$.kind')='plan'",params![room,&token[5..]]).map_err(db)?;
         if n != 1 {
             return Err("Duplicate approval".into());

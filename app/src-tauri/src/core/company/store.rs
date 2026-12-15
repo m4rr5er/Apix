@@ -178,6 +178,7 @@ CREATE INDEX IF NOT EXISTS idx_directory_phase ON work_directories(phase,room_id
 CREATE TABLE IF NOT EXISTS work_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,turn_id TEXT NOT NULL,kind TEXT NOT NULL,ref TEXT NOT NULL,recorded INTEGER NOT NULL,UNIQUE(turn_id,kind,ref));
 CREATE TABLE IF NOT EXISTS work_snapshots(turn_id TEXT NOT NULL,seq INTEGER NOT NULL,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,room TEXT NOT NULL,employee TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(turn_id,seq));
 CREATE TABLE IF NOT EXISTS work_quality_acceptances(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,report TEXT NOT NULL,PRIMARY KEY(plan_id,rev));
+CREATE TABLE IF NOT EXISTS rejected_revisions(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,scope TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(plan_id,rev));
 CREATE TABLE IF NOT EXISTS work_deliveries(room TEXT NOT NULL,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,owner TEXT NOT NULL,digest TEXT NOT NULL,manifest TEXT NOT NULL,message TEXT UNIQUE NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(plan_id,rev,digest));
 CREATE TABLE IF NOT EXISTS usage_scopes(id TEXT PRIMARY KEY,room TEXT NOT NULL,plan TEXT,rev INTEGER,node INTEGER,turn_id TEXT,employee TEXT NOT NULL,category TEXT NOT NULL,started INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS usage_by_room ON usage_scopes(room,plan);

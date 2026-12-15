@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
-const { projectReply, riskExcerpts, safeDiagram, safeInlinePicture, revealDelay } = loadTsCommonJs("app/ui/src/workbench/bubblePolicy.ts");
+const { evidenceBlocks, projectReply, riskExcerpts, safeDiagram, safeInlinePicture, revealDelay } = loadTsCommonJs("app/ui/src/workbench/bubblePolicy.ts");
 test("one settled message projects prose, a complete GFM grid and a diagram in order", () => {
 	const source = "老板，数据齐了。两种方案都能用！\n\n| 版本 | 时间 |\n|:--|--:|\n| v1.2 | 12.5 |\n| `@A` | 8 |\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n我建议第二种。";
+	const evidence = evidenceBlocks(source);
+	assert.equal(evidence.map((n) => n.type).join(), "paragraph,table,code,paragraph");
+	assert.equal(evidence[0].children[0].value, "老板，数据齐了。两种方案都能用！");
+	assert.equal(evidence[1].align[1], "right");
 	const { blocks } = projectReply(source, "林总");
 	assert.equal(blocks.map((b) => b.node.type).join(), "paragraph,paragraph,table,code,paragraph");
 	assert.equal(blocks[0].node.children[0].value, "林总，数据齐了。");

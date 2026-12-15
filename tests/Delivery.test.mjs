@@ -26,6 +26,11 @@ test("answers, holds and obsolete packets cannot unlock sign-off", () => {
 	assert.equal(progress({ ...submitted, prior_operations: [{}] }).review, false);
 	assert.equal(progress({ ...submitted, plan: { ...plan, independent_review: true }, review_passed: false }).review, false);
 });
+test("accepted status requires the matching signed package when a delivery owner is present", () => {
+	const accepted = { ...board, state: "accepted", acceptance: { accepted: 1, evidence: "checked" } };
+	for (const delivery of [null, { phase: "accepted", rev: 1, digest: "old" }, { phase: "invalid", rev: 2 }, { phase: "accepted", rev: 2 }]) assert.equal(progress({ ...accepted, delivery }).label, "交付依据待核对");
+	assert.equal(progress({ ...accepted, delivery: { phase: "accepted", rev: 2, digest: "current" } }).label, "已验收");
+});
 test("correction preserves unrelated outputs and reruns the final review", () => {
 	const nodes = [{ after: [] }, { after: [] }, { after: [0] }, { after: [2] }, { after: [0, 1, 2, 3] }];
 	assert.deepEqual([...affectedSteps(nodes, 0)], [0, 2, 3, 4]);

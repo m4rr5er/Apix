@@ -55,7 +55,8 @@ export type HelpStatus = {
 	expires: number | null;
 	phase: "reviewing" | "pending" | "approved" | "consulting" | "rejected" | "expired" | "interrupted" | "declined" | "received" | "unknown" | "unavailable";
 };
-export type Delivery = { phase: "ready" | "submitted" | "invalid" | "held" | "accepted"; rev: number; digest?: string; failed?: number; leader?: string | null; at?: number | null; entries?: { turn: string; employee: string; output: string; failed: number; workspace?: { result?: string } | null }[] };
+export type RejectedRevision = { rev:number; node:number; title:string; correction:string; reviewer:string; reason:string; candidate:string; changed:number[] };
+export type Delivery = { rejected?:RejectedRevision[]; phase: "ready" | "submitted" | "invalid" | "held" | "accepted"; rev: number; digest?: string; failed?: number; leader?: string | null; at?: number | null; entries?: { turn: string; employee: string; output: string; failed: number; workspace?: { result?: string } | null }[] };
 export type BoardPlan = {
 	delivery?: Delivery | null;
 	alerts?: { node: number; kind: "quiet" | "repeat"; at: number }[];
@@ -106,7 +107,7 @@ export function progress(p: BoardPlan) {
 		review,
 		label:
 			p.state === "accepted"
-				? held || !p.acceptance
+				? held || !p.acceptance || (!!p.plan.delivery_owner && (packet?.phase !== "accepted" || packet.rev !== p.rev || !packet.digest))
 					? "交付依据待核对"
 					: "已验收"
 				: p.state === "cancelled"

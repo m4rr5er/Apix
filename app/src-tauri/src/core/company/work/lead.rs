@@ -54,7 +54,7 @@ impl CompanyStore {
                 continue;
             }
             let (queued,running):(i64,bool)=self.conn.query_row("SELECT count(*) FILTER(WHERE status='queued'), count(*) FILTER(WHERE status='running')>0 FROM turns WHERE employee_id=?1 AND status IN ('running','queued')",[id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(db)?;
-            roster.push(json!({"owner":id,"name":e.name,"role":e.role,"skills":e.skills.iter().take(12).collect::<Vec<_>>(),"queued":queued,"running":running,"canAdvise":e.status==EmployeeStatus::Idle && !running && e.model_chain.first().is_some_and(|key|key.contains('/'))}));
+            roster.push(json!({"owner":id,"name":e.name,"role":e.role,"skills":e.skills.iter().take(12).collect::<Vec<_>>(),"queued":queued,"running":running,"canReview":e.model_chain.first().is_some_and(|key|key.split_once('/').is_some_and(|(p,m)|!p.is_empty()&&!m.is_empty())),"canAdvise":e.status==EmployeeStatus::Idle && !running && e.model_chain.first().is_some_and(|key|key.contains('/'))}));
             versions.push(json!([id, e.updated_at, e.model_chain]));
         }
         if roster.is_empty() {

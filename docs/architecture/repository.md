@@ -20,6 +20,12 @@ The GitHub card under External connections separates public commit profiles from
 
 The working tree adds a protected general project lead and separate dedicated leads. See app/src-tauri/src/core/company/organization.rs, organization/dialogue.rs and app/ui/src/workbench/LeaderProposal.tsx. Direct conversations use a bounded, tool-free company_leader_chat completion over the existing stdio channel. The native company_leader_card command binds an explicit user approval to the latest owner instruction, draft revision and HR registration receipt in one transaction. It grants no HTTP or agent tool capability. This is separate from the legacy room planning path below.
 
+## Reviewed group deliveries
+
+Group intake accepts an optional independentReview flag. The final reviewer must have a configured model, must not execute earlier steps, and cannot be a consultant. A correction still requires explicit authorization. The native work/delivery/history.rs module stores scope-bound rejection metadata in rejected_revisions in the same transaction as the correction. Historical views are not submission targets. The current delivery projection checks saved hashes and acceptance evidence on readback. Delivery.tsx uses the restricted bubble renderer for expanded excerpts without replacing the original salutation.
+
+The offline regression in app/src-tauri/src/core/company/work_tests/joint_tests.rs uses a real scheduler and a synthetic stdio peer. Run it from the root with `cargo test --locked --lib --manifest-path app/src-tauri/Cargo.toml joint_report`. See [the acceptance matrix](team-rollout.md#s7-d) for scope and known gaps.
+
 ## Exit and interruption handling
 
 - Window close, tray quit and preventable Tauri exit events use exit_guard.rs. The final gate compares the approved operation identifiers, approval set and employee stage hashes while excluding new submissions. work/shutdown.rs rechecks the employee snapshot and quarantines outstanding work in one transaction. Host inspection uses an existing process only. See exit-activity.mjs for the SDK activity boundary.

@@ -168,7 +168,7 @@ export function PlanEditor({
 								)}
 							</div>
 							<div className="flex flex-wrap items-center gap-1">
-								<small>{ct("执行员工")}</small>
+								<small>{ct(plan.independent_review && i===plan.nodes.length-1 ? "独立文本复核" : "执行员工")}</small>
 								<AssigneePicker roomId={room.id} plan={plan} index={i} people={people} choose={(owner) => change(i, { owner })} />
 								{people.map((p) => (
 									<button
@@ -217,6 +217,7 @@ export function PlanEditor({
 						<button
 							type="button"
 							className="co-btn is-sm"
+							disabled={!!initial.lead?.plan.independent_review}
 							aria-pressed={!!plan.independent_review}
 							onClick={() => set({ ...plan, independent_review: !plan.independent_review, execution:{...plan.execution,consult:undefined,consults:undefined} })}
 						>
@@ -372,7 +373,7 @@ export function Tasks({
 														(t?.status === "running" ? "bg-[var(--room-mine)]" : t?.status === "failed" ? "text-danger" : "")
 													}
 												>
-													<MIcon name={t?.status === "done" ? "check_circle" : t?.status === "running" ? "play_arrow" : "radio_button_unchecked"} />
+													<MIcon name={p.review_passed === false && i === p.plan.nodes.length-1 ? "warning" : t?.status === "done" ? "check_circle" : t?.status === "running" ? "play_arrow" : "radio_button_unchecked"} />
 													<span className="min-w-0 flex-1 break-words">
 														<small className="block text-caption text-secondary">
 															{i + 1} · {e?.name ?? ct("成员已离开")}
@@ -380,7 +381,9 @@ export function Tasks({
 														</small>
 														{n.title}
 													</span>
-													<span className="shrink-0 text-caption text-secondary">{ct(waitReason(p,i) ?? (p.state === "cancelled" && !t ? "已取消" : turnName(t)))}</span>
+													{p.plan.independent_review && i===p.plan.nodes.length-1 && p.review_passed!=null ? (
+												<span className={"shrink-0 text-caption " + (p.review_passed ? "text-mark" : "text-danger")}>{ct(p.review_passed ? "复核通过" : "复核未通过")}</span>
+											) : <span className="shrink-0 text-caption text-secondary">{ct(waitReason(p,i) ?? (p.state === "cancelled" && !t ? "已取消" : turnName(t)))}</span>}
 													<Avatar name={e?.name} avatar={e?.avatar ?? null} size="s24" />
 												</summary>
 												<div className="text-caption text-secondary">

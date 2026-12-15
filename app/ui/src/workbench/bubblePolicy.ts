@@ -30,6 +30,18 @@ function sentences(text: string) {
 		.filter(Boolean);
 }
 
+// Evidence is not chat: do not split sentences or substitute the room salutation.
+export function evidenceBlocks(body: string): RootContent[] {
+	if (body.length > 65536) return [paragraph(body)];
+	try {
+		const blocks = fromMarkdown(body, syntax).children;
+		if (blocks.length && blocks.length <= 128) return blocks;
+	} catch {
+		// Truncated or unsupported excerpts still need a readable fallback.
+	}
+	return [paragraph(body)];
+}
+
 export function projectReply(body: string, address?: string) {
 	const priority = urgent.test(body);
 	const blocks: Bubble[] = [];

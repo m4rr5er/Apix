@@ -4,6 +4,7 @@ use super::*;
 use ledger::fingerprint;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
+mod history;
 #[cfg(test)]
 mod tests;
 
@@ -91,6 +92,10 @@ impl CompanyStore {
         self.conn.query_row("SELECT digest,manifest,created FROM work_deliveries WHERE room=?1 AND plan_id=?2 AND rev=?3 ORDER BY rowid DESC LIMIT 1",params![room,p.plan.id,p.rev],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db)
     }
     pub(super) fn delivery_view(&self, room: &str, p: &BoardPlan) -> Result<Option<Value>, String> {
+        let invalid = || Some(json!({"phase":"invalid","rev":p.rev}));
+        if p.state == "accepted" && p.plan.delivery_owner.is_some() && (p.turns.is_empty() || !p.turns.iter().all(|t|t.as_ref().is_some_and(delivered))) {
+            return Ok(invalid());
+        }
         if p.state == "cancelled"
             || p.turns.is_empty()
             || !p.turns.iter().all(|x| x.as_ref().is_some_and(delivered))
@@ -104,17 +109,18 @@ impl CompanyStore {
             return Ok(None);
         }
         let saved = self.saved_packet(room, p)?;
+        let Ok(rejected) = self.rejected_history(room,p) else {return Ok(invalid())};
         if p.state == "accepted" {
             let Some((digest, raw, at)) = saved else {
-                return Ok(None);
+                return Ok(invalid());
             };
             if fingerprint(&raw) != digest {
                 return Ok(Some(json!({"phase":"invalid","rev":p.rev})));
             }
-            let packet: Value =
-                serde_json::from_str(&raw).map_err(|_| "Invalid delivery manifest")?;
+            let Ok(packet) = serde_json::from_str::<Value>(&raw) else {return Ok(invalid())};
+            if !self.signed_evidence_matches(room,p,&packet)? {return Ok(invalid());}
             return Ok(Some(
-                json!({"phase":"accepted","digest":digest,"rev":p.rev,"at":at,"entries":packet["entries"],"failed":packet["failed"],"leader":packet["leader"]}),
+                json!({"phase":"accepted","rejected":rejected,"digest":digest,"rev":p.rev,"at":at,"entries":packet["entries"],"failed":packet["failed"],"leader":packet["leader"]}),
             ));
         }
         if p.state != "active"
@@ -132,7 +138,7 @@ impl CompanyStore {
             .filter(|(d, m, _)| d == &digest && m == &raw)
             .map(|(_, _, at)| at);
         Ok(Some(
-            json!({"phase":if at.is_some(){"submitted"}else{"ready"},"digest":digest,"rev":p.rev,"failed":packet["failed"],"leader":packet["leader"],"entries":packet["entries"],"at":at}),
+            json!({"rejected":rejected,"phase":if at.is_some(){"submitted"}else{"ready"},"digest":digest,"rev":p.rev,"failed":packet["failed"],"leader":packet["leader"],"entries":packet["entries"],"at":at}),
         ))
     }
     pub(super) fn check_packet(
@@ -148,6 +154,7 @@ impl CompanyStore {
         if p.plan.delivery_owner.is_none() {
             return Ok(());
         }
+        self.rejected_history(room,p)?;
         let raw = self.packet(room, p, quality)?.to_string();
         let digest = fingerprint(&raw);
         if expected != Some(digest.as_str())
@@ -172,6 +179,7 @@ impl CompanyStore {
             return Err("交付包已变化，请重新核对".into());
         }
         let quality = self.quality_report(room, &p)?;
+        self.rejected_history(room,&p)?;
         let packet = self.packet(room, &p, quality.as_ref())?;
         let raw = packet.to_string();
         let digest = fingerprint(&raw);

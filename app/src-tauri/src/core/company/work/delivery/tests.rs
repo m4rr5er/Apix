@@ -135,6 +135,15 @@ fn unresolved_actions_stale_authority_or_changed_output_block_signoff() {
     assert_eq!(view(&s)["phase"], "invalid");
 }
 #[test]
+fn an_accepted_packet_cannot_display_changed_text_as_signed_off() {
+    let s=setup();let mut first=deliver(&s,"chen");deliver(&s,"xu");verdict(&s,true);
+    let current=view(&s);let hash=current["digest"].as_str().unwrap();
+    s.submit_packet("r","packet",1,hash).unwrap();
+    s.accept_packet("r","packet",1,"checked",Some(hash)).unwrap();
+    first.output=Some("unreviewed replacement".into());s.update_turn(&first).unwrap();
+    assert_eq!(view(&s)["phase"],"invalid");
+}
+#[test]
 fn quiet_notice_is_deduplicated_and_failure_pause_does_not_replay() {
     let s = setup();
     let t = start(&s, "chen");
