@@ -152,6 +152,22 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十二轮：真实工具调用安全审批与退出保护联动
+
+基线 `ae15796`。从正式提交新建 C:/tmp/apix-joint72 隔离副本（com.apix.joint72、临时 AppData/WebView2、规范化笔记本目录、本机回环 OpenAI 兼容 fixture 模型与测试用工具调用脚本）；未调用付费模型、未操作安装版、真实数据、真实设备或外部消息。
+
+真实桌面流程通过，最终证据 C:/tmp/apix-joint72/trial-53cJGy/shots/（7 张）与 round3.log：
+
+- 在普通会话通过安全模式菜单切到“严格”，本机回环模型返回真实 tool_calls 调用 bash。SecurityApprovalLayer 全局浮层显示工具名、级别与待执行命令；点击标题栏关闭后 ExitGuard 显示“普通聊天及其他运行实例 · 1”和“等待审批 · 1”，取消退出后浮层仍在，证明审批不丢失。
+- 允许执行后命令运行并写入 approval-probe.txt（内容 approved），模型生成最终回复；拒绝的 echo denied > denied-probe.txt 未执行且没有生成 denied-probe.txt。
+- 审批等待期间通过 security_set_level 将默认级别改为 off，再点击允许；gate 重新核对策略后阻止执行，stale-probe.txt 未生成，证明待审批授权不能跨策略变更继承。
+- 被拒绝或被策略阻止的工具结果按既有契约进入“未核对发送记录”待核对状态，发送暂时禁用；人工点击“已核对，解除发送限制”后横幅清除并恢复发送；最终 app_exit_inspect 无待审批项并正常退出。
+- 回环模型共 6 次调用（A/B/C 三组各一次 tool_calls 与一次后续文本回复），无额外工具执行或审批重放。
+
+本轮未发现需要修改正式源码的安全审批缺陷；无生产代码变更。边界：仅验证普通会话的 bash 工具审批浮层，未单独覆盖公司房间内审批卡和 5 分钟超时/过期路径；安全模式级别名称来自策略文件，当前策略名称为中文；真实模型/真实外部工具、真实设备、生产迁移与部署仍未授权。
+
+回归：Node 172/172、Rust 277/277；typecheck、format、check:format、pi-host 语法检查、Vite 构建通过。
+
 ### S7-D 第十一轮：损坏存储、恢复中再次崩溃与备份还原
 
 基线 `6fe77e8`。从正式提交新建 C:/tmp/apix-joint71 隔离副本（com.apix.joint71、临时 AppData/WebView2、规范化笔记本目录、本机回环 fixture 模型、独立会话 fixture 与测试用故障注入驱动）；未调用付费模型、未操作安装版、真实数据、真实设备或外部消息。

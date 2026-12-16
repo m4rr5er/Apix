@@ -97,6 +97,8 @@ GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native compan
 
 ## Exit, tray and crash recovery
 
+The twelfth desktop audit exercised the real managed-tool approval path with loopback tool_calls. Strict-mode bash requests surfaced in SecurityApprovalLayer, combined with the exit guard pending-approval warning, preserved the ask across exit cancellation, executed only after Allow, left denied commands unexecuted, and rejected Allow after the policy level changed mid-ask. Denied or invalidated tool results follow the existing unverified-send review banner contract. Policy level display names come directly from security-policy.json.
+
 The eleventh audit covered outbox corruption, recovery-time re-crash and file-level backup/restore. A corrupt outbox at startup fails closed and preserves the original bytes; runtime corruption blocks sends until the file is repaired and retried. A second forced kill while the interrupted banner is pending preserves the review hold; acknowledgement restores sending without replay. Backup and restore cover ApixData plus the pi agent directory while the app is stopped. corrupt_outbox_is_never_overwritten_or_unlocked_by_startup locks the fail-closed storage contract.
 
 Native exit remains a single gate shared by the OS close command, titlebar close and tray quit. The tenth isolated Windows audit covered idle quit, simultaneous ordinary and employee-room activity, background/restore, close-to-tray draft retention, notebook conflict veto, forced process-tree termination and restart acknowledgement with no model replay. Tray menu activation used an isolated test hook equivalent to the production tray show/quit handlers; OS-level tray icon clicking and system shutdown remain unverified.
