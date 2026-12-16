@@ -1209,4 +1209,14 @@ mod tests {
         assert_eq!(s.list_rooms(false).unwrap().len(), 0);
         assert_eq!(s.list_rooms(true).unwrap().len(), 1);
     }
+
+    #[test]
+    fn corrupt_company_database_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("company.db");
+        let garbage = b"this is not a sqlite database";
+        std::fs::write(&path, garbage).unwrap();
+        assert!(CompanyStore::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), garbage);
+    }
 }

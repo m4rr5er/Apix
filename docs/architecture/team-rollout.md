@@ -152,6 +152,19 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十三轮（阶段 1）：真实托盘点击、Alt+F4 按键消息、company.db 损坏与连续回合压力
+
+基线 `d287586`。从正式提交新建 C:/tmp/apix-joint73 隔离副本，运行真实 Tauri/WebView2/Rust/SQLite/pi-host/SDK；本机回环 fixture 仅回答文本，未调用付费模型/真实设备/生产数据/外部消息。
+
+- 真实托盘点击：设置关闭行为为“最小化到托盘”，通过外部 Win32 SC_CLOSE 隐藏窗口后，由 Windows 找到本进程 class 为 tray_icon_app 的真实托盘隐藏窗口并投递 WM_USER_TRAYICON / WM_LBUTTONUP；Tauri tray-icon 事件管线触发左键回调，窗口重新显示，未发送草稿完整保留。这是对真实托盘窗口事件路径的验证，不是调试 handler。
+- Alt+F4 按键消息：向真实主窗口投递 WM_SYSKEYDOWN/WM_SYSKEYUP VK_F4 系统按键消息，触发 ExitGuard 退出保护并识别待发送草稿；取消后继续运行。未使用 SendInput 物理键盘抢占焦点。
+- App 更新通道：更新与运行时设置中“检查更新”按钮禁用，页面显示 No release yet / Release channel not available yet；当前产品没有应用自动更新或更新后自动重启路径，pi 运行时仅支持暂存到下次启动，因此未伪造“更新重启已测”。
+- 损坏 company.db：启动前写入非 SQLite 内容时应用 fail-closed 退出码 101，原损坏文件逐字节保留，crash-panics.log 记录数据库错误；新增 Rust 回归测试 core::company::store::tests::corrupt_company_database_is_never_overwritten。
+- 连续压力与重启：普通会话连续 20 个本机回环回合全部按序完成（20 次模型调用，无多无少），随后正常退出；同一用户目录重启后恢复英文设置、退出行为 Quit、stress 会话及 Stress reply 20 历史，没有新增模型调用。
+- 证据：C:/tmp/apix-joint73/trial-fmLc0j/shots（4 张）与 round2.log（PASS DESKTOP AUDIT 13）。
+
+阶段 1 边界：真实磁盘满（需要管理员虚拟卷/系统级变更）未模拟，使用损坏文件/既有磁盘失败测试覆盖；物理 SendInput Alt+F4 未抢占用户焦点，验证的是系统按键消息路径；Windows 关机/注销和小时级长稳仍未执行；真实托盘右键菜单项点击未单独执行（左键图标事件已真实触发）。回归：Node 172/172、Rust 278/278；typecheck、format、check:format、pi-host 语法检查、Vite 构建通过。
+
 ### S7-D 第十二轮：真实工具调用安全审批与退出保护联动
 
 基线 `ae15796`。从正式提交新建 C:/tmp/apix-joint72 隔离副本（com.apix.joint72、临时 AppData/WebView2、规范化笔记本目录、本机回环 OpenAI 兼容 fixture 模型与测试用工具调用脚本）；未调用付费模型、未操作安装版、真实数据、真实设备或外部消息。
