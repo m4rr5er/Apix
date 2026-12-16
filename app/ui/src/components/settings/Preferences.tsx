@@ -8,7 +8,7 @@ import { configureDrafts, draftPolicyAtom } from "../DraftRecovery";
 import { NotebookLocation } from "./NotebookLocation";
 import { Confirm, Head, Notice, Pick, Row, Section, Seg, Switch, useCenter } from "./kit";
 import { pages, type Page } from "./pages";
-import { type Field, allowed } from "./policy";
+import { type Field, allowed, recentUsageDays, usageCostLabel } from "./policy";
 import { terms } from "./search";
 import brand from "../../../../src-tauri/icons/icon.ico";
 
@@ -44,23 +44,21 @@ function Usage() {
 			live = false;
 		};
 	}, []);
+	const spark = recentUsageDays(usage?.days ?? []);
+	const peak = Math.max(0.0001, ...spark.map((d) => d.cost));
 	return (
 		<>
 			<div className="box metrics" data-setting="cost">
 				<div>
 					<small>{t("最近 30 天预估费用")}</small>
-					<strong>{usage ? "$ " + usage.totals.cost.toFixed(2) : failed ? t("读取失败") : "…"}</strong>
+					<strong>{usage ? usageCostLabel(usage.totals.cost) : failed ? t("读取失败") : "…"}</strong>
 					<small>
 						{usage && usage.totals.turns} {t("轮对话")}
 					</small>
 				</div>
 				<div className="spark">
-					{usage?.days.slice(-14).map((d) => (
-						<i
-							key={d.day}
-							title={d.day + " · $" + d.cost.toFixed(2)}
-							style={{ height: Math.max(2, (64 * d.cost) / Math.max(0.0001, ...usage.days.map((x) => x.cost))) }}
-						/>
+					{spark.map((d) => (
+						<i key={d.day} title={d.day + " · " + usageCostLabel(d.cost)} style={{ height: Math.max(2, (64 * d.cost) / peak) }} />
 					))}
 				</div>
 			</div>

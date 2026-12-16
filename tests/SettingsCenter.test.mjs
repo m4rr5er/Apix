@@ -49,6 +49,17 @@ test("connection drafts do not persist keys, custom addresses, user agents, mode
 	remember(null);
 	assert.equal(readConnection(), null);
 });
+test("usage preview pads a stable 14-day sparkline and keeps small estimates visible", () => {
+	const rows = policy.recentUsageDays([{ day: "2026-12-16", cost: 0.0022 }], 14, new Date("2026-12-16T12:00:00Z"));
+	assert.equal(rows.length, 14);
+	assert.equal(rows[0].day, "2026-12-03");
+	assert.equal(rows[13].day, "2026-12-16");
+	assert.equal(rows[13].cost, 0.0022);
+	assert.equal(rows.filter((d) => d.cost === 0).length, 13);
+	assert.equal(policy.usageCostLabel(0), "$ 0.00");
+	assert.equal(policy.usageCostLabel(0.0022), "$ 0.0022");
+	assert.equal(policy.usageCostLabel(1.234), "$ 1.23");
+});
 test("relay protocol defaults are bound to the actual host, not the URL path", () => {
 	for (const v of ["file:///path", "http://external.invalid", "https://user@example.invalid", "https://x.invalid/a?query=1", "https://x.invalid/a#extra"]) assert.equal(policy.endpoint(v), null);
 	assert.ok(policy.endpoint("http://127.0.0.1:7777/v1"));

@@ -1,6 +1,11 @@
 import type { PageId } from "../atoms";
 import type { Project, ScannedSession } from "../bridge";
 
+/** Internal company/legacy machinery sessions never belong in the user's session lists. */
+export function visibleSessions<T extends { legacy_internal?: boolean }>(sessions: T[]): T[] {
+	return sessions.filter((s) => !s.legacy_internal);
+}
+
 // Session → workspace ownership: longest normalized path prefix wins.
 const normalizePath = (p: string) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
 

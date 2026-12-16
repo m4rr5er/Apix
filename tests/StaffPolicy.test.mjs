@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
-const { isLeader, configuredModels, reorder, skillOptions } = loadTsCommonJs("app/ui/src/pages/staffPolicy.ts");
+const { isLeader, configuredModels, reorder, skillOptions, memoryFactText } = loadTsCommonJs("app/ui/src/pages/staffPolicy.ts");
 const rows = (value) => JSON.parse(JSON.stringify(value));
 
 test("leaders are recognized by protected identity, not a title or a generic builtin flag", () => {
@@ -44,4 +44,9 @@ test("skills retain legacy names and missing assignments without offering disabl
 
 test("old duplicate assignments are displayed only once", () => {
 	assert.deepEqual(rows(skillOptions(["ux", "ux"], []).map((o) => o.id)), ["ux"]);
+});
+test("memory facts hide the storage bullet while plain text is unchanged", () => {
+	assert.equal(memoryFactText("- 对外交付前先核对 960 px 窄屏长标题。"), "对外交付前先核对 960 px 窄屏长标题。");
+	assert.equal(memoryFactText("订单口径只统计已支付订单。"), "订单口径只统计已支付订单。");
+	assert.equal(memoryFactText("- "), "- ");
 });

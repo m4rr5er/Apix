@@ -10,14 +10,15 @@ import MoonlitPetals from "./MoonlitPetals"
 import { useAtomValue } from "jotai";
 import { backdropEpochAtom } from "../../atoms";;
 import ReflectShader from "./ReflectShader";
+import { DEFAULT_BACKDROP_VARIANTS, shuffledRotation, type BackdropVariant } from "./policy";
 
 const WORDMARK = "Apix";
 
 export type BackdropTheme = "light" | "dark";
 
-export type BackdropVariant = "globe" | "sky" | "cosmic" | "dither" | "petals" | "mood" | "reflect";
+export type { BackdropVariant } from "./policy";
 
-const VARIANTS: BackdropVariant[] = ["globe", "sky", "cosmic", "dither", "mood", "reflect", "petals"];
+const VARIANTS = DEFAULT_BACKDROP_VARIANTS;
 
 function gradientImage(from: string, via: string, to: string): string {
 	const svg =
@@ -117,15 +118,7 @@ const FILL: CSSProperties = { minWidth: 0, minHeight: 0 };
 let rotation: BackdropVariant[] | null = null;
 let rotationIdx = 0;
 function roll(): BackdropVariant {
-	if (!rotation) {
-		rotation = [...VARIANTS];
-		for (let i = rotation.length - 1; i > 0; i--) {
-			const j = Math.floor(Math.random() * (i + 1));
-			const tmp = rotation[i];
-			rotation[i] = rotation[j];
-			rotation[j] = tmp;
-		}
-	}
+	if (!rotation) rotation = shuffledRotation();
 	const pick = rotation[rotationIdx % rotation.length];
 	rotationIdx++;
 	return pick;

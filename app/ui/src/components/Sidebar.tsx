@@ -42,7 +42,7 @@ import {
 } from "../atoms";
 import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
-import { ownerProjectId } from "./navigationPolicy";
+import { ownerProjectId, visibleSessions } from "./navigationPolicy";
 import {RenameGroup} from '../pages/RenameGroup';
 import { RoomPortrait } from "./RoomPortrait";
 import { forgetDraft } from './DraftRecovery';
@@ -229,7 +229,6 @@ function RoomRow({
 	const members = room.employee_ids
 		.map((id) => people.find((p) => p.id === id))
 		.filter(Boolean) as Array<{ id: string; name: string; avatar: Employee["avatar"] }>;
-	const first = members[0] ?? null;
 
   const t=useT(),store=useStore(),[menu,pop]=useContextMenuState();
   const [pins,setPins]=useAtom(pinnedRoomsAtom),pinned=Array.isArray(pins)&&pins.includes(room.id);
@@ -267,7 +266,7 @@ function RoomRow({
 					<span className="row-time">{room.last_message_at && new Date(room.last_message_at).toDateString()===new Date().toDateString()?new Date(room.last_message_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false}):relativeTime(room.last_message_at)}</span>
 				</span>
 				<span className="row-sub">
-					<span className="txt">{room.last_preview ?? (first ? `和 ${first.name}` : "还没有消息")}</span>
+					<span className="txt">{room.last_preview ?? t("还没有消息")}</span>
 					{room.unread > 0 && <span className="unread-pill">{room.unread}</span>}
 				</span>
 			</span>
@@ -339,21 +338,21 @@ function ActiveList() {
   const setOpenSession = useSetAtom(openSessionInTabsAtom);
   const setPage = useSetAtom(pageAtom);
 
-  // the active list is the full picture — legacy machinery sessions INCLUDED,
-  // unlike the folder tree.
-  // history is capped at the 5 most recent — the full archive lives in 聊天
+  // Internal company/legacy sessions stay out of both lists; active is the
+  // user's live sessions plus history (5 most recent).
+  const userSessions = useMemo(() => visibleSessions(sessions), [sessions]);
   const { live, history } = useMemo(() => {
-    const sorted = [...sessions].sort((a, b) => b.modified_ms - a.modified_ms);
+    const sorted = [...userSessions].sort((a, b) => b.modified_ms - a.modified_ms);
     const isLive = (s: ScannedSession) => activity[s.id] === true || asks.some((a) => a.sessionId === s.id);
     return { live: sorted.filter(isLive), history: sorted.filter((s) => !isLive(s)).slice(0, 5) };
-  }, [sessions, activity, asks]);
+  }, [userSessions, activity, asks]);
 
   const open = (s: ScannedSession) => {
     setOpenSession(s);
     setPage("sessions");
   };
 
-  if (sessions.length === 0) return <div className="sidebar-empty">无会话</div>;
+  if (userSessions.length === 0) return <div className="sidebar-empty">无会话</div>;
   return (
     <div className="sidebar-flat-list">
       {live.length === 0 && <div className="sidebar-empty sidebar-empty-quiet">{t("暂无活跃会话")}</div>}
@@ -546,7 +545,7 @@ function ChatTree() {
   const [renameDraft, setRenameDraft] = useState("");
 
   // legacy machinery sessions are hidden in the folder tree
-  const userSessions = useMemo(() => sessions.filter((s) => !s.legacy_internal), [sessions]);
+  const userSessions = useMemo(() => visibleSessions(sessions), [sessions]);
   const settings = useAtomValue(settingsAtom);
 
   const tree = useMemo(() => {

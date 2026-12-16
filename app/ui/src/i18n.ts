@@ -6,6 +6,7 @@ import { useAtomValue } from "jotai";
 import { settingsAtom } from "./atoms";
 
 const en: Record<string, string> = {
+  "还没有消息": "No messages yet",
   // settings modal chrome
   "设置": "Settings",
   "通用": "General",

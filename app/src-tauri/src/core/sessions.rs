@@ -309,9 +309,11 @@ fn is_legacy_internal_cwd(cwd: &str) -> bool {
     norm.contains("apix-leader-scratch")
         || norm.contains(".fleet/")
         || norm.ends_with(".fleet")
-        // HR 招聘助手是内部会话（cwd = <userData>/company/hr），不进会话树
+        // HR 招聘助手和员工会话是公司域内部会话，cwd 在 <userData>/company 下，不进普通会话树
         || norm.ends_with("apixdata/company/hr")
         || norm.contains("apixdata/company/hr/")
+        || norm.ends_with("apixdata/company/workspaces")
+        || norm.contains("apixdata/company/workspaces/")
 }
 
 /// 历史编排会话的提示词签名是机器生成的常量（编排模块已删除）—
@@ -1106,6 +1108,27 @@ mod tests {
             Some("01a222f3-0f6d-743c-9b2a-7fd9195439f0".to_string())
         );
         assert_eq!(parse_session_filename("garbage.jsonl"), None);
+    }
+
+    #[test]
+    fn company_workspace_sessions_stay_out_of_the_user_session_list() {
+        let nanos = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("apix-company-session-{nanos}"));
+        let dir = root.join("--C--tmp--ApixData--company--workspaces--room--");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2026-01-01T00-00-00-000Z_00000000-0000-0000-0000-000000000001.jsonl");
+        fs::write(&path, concat!(
+            r#"{"type":"session","version":3,"id":"x","timestamp":"2026-01-01T00:00:00.000Z","cwd":"C:/Users/x/AppData/Roaming/ApixData/company/workspaces/room-1"}"#,
+            "\n",
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}"#,
+            "\n"
+        )).unwrap();
+        let sessions = scan_sessions(&root);
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions[0].legacy_internal);
+        assert!(is_legacy_internal_cwd("C:\\Users\\x\\AppData\\Roaming\\ApixData\\company\\workspaces\\room-1"));
+        assert!(!is_legacy_internal_cwd("C:\\projects\\normal"));
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

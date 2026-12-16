@@ -111,6 +111,22 @@ export function protocol(url: string) {
 	const host = endpoint(url)?.hostname;
 	return host === "api.anthropic.com" ? "anthropic-messages" : host === "generativelanguage.googleapis.com" ? "google-generative-ai" : "openai-completions";
 }
+export function usageCostLabel(cost: number) {
+	if (!Number.isFinite(cost) || cost <= 0) return "$ 0.00";
+	return cost < 0.01 ? "$ " + cost.toFixed(4) : "$ " + cost.toFixed(2);
+}
+
+export function recentUsageDays(rows: ReadonlyArray<{ day: string; cost: number }>, count = 14, now = new Date()) {
+	const byDay = new Map(rows.map((r) => [r.day, r.cost]));
+	const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+	const days: { day: string; cost: number }[] = [];
+	for (let i = count - 1; i >= 0; i--) {
+		const day = new Date(end - i * 86_400_000).toISOString().slice(0, 10);
+		days.push({ day, cost: byDay.get(day) ?? 0 });
+	}
+	return days;
+}
+
 export function matches(q: string, ...values: string[]) {
 	const normalize = (v: string) => v.toLowerCase().replace(/[\s._\-/]/g, "");
 	const all = normalize(values.join(" "));

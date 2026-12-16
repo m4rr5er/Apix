@@ -850,6 +850,7 @@ export const companyEn: Record<string, string> = {
 	"发消息，@ 某位员工或 @所有人": "Message the room — @ someone or @everyone",
 	"这个房间还没有消息": "No messages yet",
 	"说点什么，或者 @ 某位员工": "Say something, or @ a teammate",
+	"说点什么，开始对话": "Say something to start the conversation",
 	"排队中": "Queued",
 	"等前面的人说完": "Waiting in the queue",
 	"正在处理": "Working",

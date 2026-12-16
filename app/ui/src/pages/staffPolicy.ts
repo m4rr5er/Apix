@@ -4,6 +4,12 @@ export function isLeader(p: Pick<import("../company").Employee, "staff_kind" | "
  return p.staff_kind === "general-leader" || p.staff_kind === "project-leader" || p.id === "builtin-project-leader";
 }
 
+/** Memory files store prompt-ready "- fact" lines; the UI shows the fact without the markdown marker. */
+export function memoryFactText(fact: string) {
+	const text = fact.replace(/^-\s+/, "");
+	return text.trim() ? text : fact;
+}
+
 /** Keep provider identity even when two channels offer the same model id. */
 export function configuredModels(snap: ProvidersSnapshot, hidden: string[]) {
 	const excluded = new Set(hidden);

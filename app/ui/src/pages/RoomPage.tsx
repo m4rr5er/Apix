@@ -30,6 +30,7 @@ import { RoomCoverSheet } from "./RoomCoverSheet";
 import {
 	draftAudiencesAtom,
 	roomDraftsAtom,
+	companyRevisionAtom,
 	selectedEmployeeAtom,
 	currentRoomIdAtom,
 	openRoomIdsAtom,
@@ -50,6 +51,7 @@ function RoomView() {
 	const [openRoomIds, setOpenRoomIds] = useAtom(openRoomIdsAtom);
 	const setPage = useSetPage();
 	const setToast = useSetAtom(toastAtom);
+	const bumpCompany = useSetAtom(companyRevisionAtom);
 	const [newPlan, openPlan] = useState<NewPlan | null>(null);
  const [leadGoal,brief]=useState<string|null>(null);
 
@@ -93,8 +95,6 @@ function RoomView() {
 	const asks = useAtomValue(securityAsksAtom);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const readRef = useRef<string | null>(null);
-	/** 正在看这个房间时新消息进来 → 也要清未读，但别每条都打 IPC */
-	const lastClearRef = useRef(0);
 	const [source,openSource]=useState<string|null>(null);
 	const lastSequence=useRef<number|null>(null);
 	const newest=conversation.at(-1);
@@ -119,6 +119,13 @@ function RoomView() {
 	}, [roomId, setOpenRoomIds]);
 
 	useEffect(()=>{ if(drawer!=="timeline")openSource(null); },[drawer]);
+	// HR chats do not use the task workbench; only show it on demand.
+	useEffect(() => {
+		if (room && room.employee_ids.length === 1 && room.employee_ids[0] === "builtin-hr" && drawer === "tasks") setDrawer(null);
+	}, [room?.id, drawer]);
+	const markRoomRead = useCallback((rid: string) => {
+		void companyApi.markRead(rid).then(() => bumpCompany((v) => v + 1)).catch(() => undefined);
+	}, [bumpCompany]);
 	const load = useCallback(async () => {
 		if (!roomId) return;
 		const ticket = ++request.current;
@@ -136,15 +143,15 @@ function RoomView() {
 			setMessages((old) => mergeMessages(roomId, old, msgs));
 			setEarliest((old) => (msgs.length ? Math.min(old ?? Infinity, msgs[0].seq) : old));
 			setTurns(tns);
-			// 每次进入房间只清一次未读；load 会被事件反复触发，不能每次清
+			// 每次进入房间只清一次未读；后续消息事件负责刷新
 			if (readRef.current !== roomId) {
 				readRef.current = roomId;
-				void companyApi.markRead(roomId).catch(() => undefined);
+				markRoomRead(roomId);
 			}
 		} catch (err) {
 			setToast(`读取会话失败：${String(err)}`);
 		}
-	}, [roomId, setToast]);
+	}, [roomId, setToast, markRoomRead]);
 
 	useEffect(() => {
 		void load();
@@ -164,15 +171,8 @@ function RoomView() {
 					reloadTimer = 0;
 					void load();
 				}, 60);
-			// 开着这个房间收到消息 = 已读；节流 1.5s，避免连发时刷 IPC
-			if (kind === "messages" && roomId) {
-				const now = Date.now();
-				if (now - lastClearRef.current > 1500) {
-					lastClearRef.current = now;
-					const rid = roomId;
-					void companyApi.markRead(rid).catch(() => undefined);
-				}
-			}
+			// 开着这个房间收到消息 = 已读，并刷新侧栏未读角标
+			if (kind === "messages" && roomId) markRoomRead(roomId);
 		})
 			.then((fn) => {
 				if (disposed) fn();
@@ -184,7 +184,7 @@ function RoomView() {
 			window.clearTimeout(reloadTimer);
 			un?.();
 		};
-	}, [load, roomId]);
+	}, [load, roomId, markRoomRead]);
 
 	// 贴底：新消息到达且原本就在底部才跟随
 	const stickRef = useRef(true);
@@ -505,7 +505,7 @@ function RoomView() {
 									<>
 										<div style={{ fontSize: 13, fontWeight: 550, color: "var(--fg-70)" }}>{ct("这个房间还没有消息")}</div>
 										<div style={{ fontSize: 12, color: "var(--fg-50)" }}>
-											{ct(manager ? !members[0].model_chain.length ? "请先在员工名册为项目负责人配置模型链" : members[0].staff_kind==="general-leader"?"告诉我项目目标，或让我帮你拟定一位专用负责人。":"说说项目目标和验收要求。" : hr ? "说说你需要什么样的同事？" : "说点什么，或者 @ 某位员工")}
+											{ct(manager ? !members[0].model_chain.length ? "请先在员工名册为项目负责人配置模型链" : members[0].staff_kind==="general-leader"?"告诉我项目目标，或让我帮你拟定一位专用负责人。":"说说项目目标和验收要求。" : hr ? "说说你需要什么样的同事？" : group ? "说点什么，或者 @ 某位员工" : "说点什么，开始对话")}
 										</div>
 									</>
 								)}

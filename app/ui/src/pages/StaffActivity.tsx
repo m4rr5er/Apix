@@ -5,6 +5,7 @@ import { employeeTodosAtom, toastAtom, pageAtom } from "../atoms";
 import { ct } from "../companyCopy";
 import { MIcon } from "../components/MIcon";
 import { B, Sheet } from "./StaffControls";
+import { memoryFactText } from "./staffPolicy";
 
 /** Shared by the inspector and room drawer. Only read the archive when opened. */
 export function StaffMemory({ p }: { p: Employee }) {
@@ -85,7 +86,7 @@ export function StaffMemory({ p }: { p: Employee }) {
 			)}
 			{snap?.facts.map((x, i) => (
 				<div key={i} className="entry row">
-					<p className="grow">{x}</p>
+					<p className="grow">{memoryFactText(x)}</p>
 					<B i="history" disabled={busy} t={ct("归档")} onClick={() => move(x, false)} />
 					<B i="delete" disabled={busy} t={ct("删除")} onClick={() => void change(() => companyApi.memoryDelete(p.id, i))} />
 				</div>
@@ -97,7 +98,7 @@ export function StaffMemory({ p }: { p: Employee }) {
 				<Sheet name={`${ct("归档")} · ${archive.length}`} close={() => show(null)}>
 					{archive.map((x, i) => (
 						<div key={i} className="entry row">
-							<p className="grow">{x}</p>
+							<p className="grow">{memoryFactText(x)}</p>
 							<B disabled={busy} c="outline" onClick={() => move(x, true)}>
 								{ct("恢复")}
 							</B>

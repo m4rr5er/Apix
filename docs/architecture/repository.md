@@ -81,6 +81,10 @@ The employee UI uses workbench/bubblePolicy.ts for Markdown syntax and presentat
 Managed dispatch notes are stored as system messages anchored by turns.trigger_message_id because trigger lookup and retries depend on those rows. app/ui/src/roomAppearance.ts::visibleChat removes only those anchors from the rendered conversation. Stopping notices, revision notices and failures remain visible. Paging and persistence still use the full message list; see tests/RoomAppearance.test.mjs.
 
 
+## Company session visibility and room read state
+
+Company employee sessions persist pi JSONL files under <userData>/company/workspaces and company/hr for usage accounting. sessions.rs marks those cwds as legacy_internal and navigationPolicy.ts::visibleSessions keeps them out of the ordinary session tree and active history. Usage scanning still reads raw JSONL files without changing scope. RoomPage marks a room read on entry and on messages events, then bumps companyRevisionAtom so the sidebar reloads the unread count; mark_read itself remains non-broadcasting.
+
 ## Room planning
 
 **Next design, not yet shipped:** [Team organization and communication](team-collaboration.md) and [rollout and acceptance plan](team-rollout.md). The target replaces the optional planning mode with a persistent project lead, room-specific forms of address and a separate conversation layer. The description below is the current implementation.
@@ -92,6 +96,8 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
 ## Settings center
+
+The usage preview pads the last 14 UTC calendar days with zero bars and formats estimates below one cent with four decimals (components/settings/policy.ts). Welcome backdrop rotation defaults to colored variants; the binary dither variant remains available only through an explicit localStorage pin. Memory UI calls staffPolicy.memoryFactText for display while core.md keeps its prompt-ready "- fact" lines.
 
 The sidebar opens `app/ui/src/components/SettingsModal.tsx`. Its three groups, searchable pages and typed drafts live in `components/settings/`. Settings are edited per page. The native store confirms an atomic replacement before the renderer publishes it; notebook directory grants and migration state remain native-owned. The notebook picker, chat draft policy, provider writes and archive commands retain their own confirmation and persistence boundaries. General preferences, hidden model IDs and runtime check preferences are backward-compatible additions. Unapplied settings and in-flight saves participate in the global exit check.
 

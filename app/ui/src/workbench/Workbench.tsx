@@ -17,7 +17,7 @@ import { DirectoryReview } from "./DirectoryReview";
 import { Usage } from "./Usage";
 import "./utilities.css";
 
-const tabs = [
+const ALL_TABS = [
 	["timeline", "时间线"],
 	["tasks", "任务"],
 	["files", "文件"],
@@ -246,6 +246,8 @@ export function Workbench({
 	invite: () => void;
 	profile: (id: string) => void;
 }) {
+	const hrRoom = room.employee_ids.length === 1 && room.employee_ids[0] === "builtin-hr";
+	const tabs = hrRoom ? ALL_TABS.filter(([id]) => id !== "tasks") : ALL_TABS;
 	const [width, resize] = useState(() =>
 			clamp(Number(localStorage.getItem("apix.work.width")) || (room.kind === "group" && room.employee_ids[0] !== "builtin-hr" ? 396 : 382)),
 		),
@@ -437,7 +439,7 @@ export function Workbench({
 								<small className="text-dim">{e.role}</small>
 							</button>
 						))}
-						{room.kind === "group" && (
+						{room.kind === "group" && !hrRoom && (
 							<button className="co-btn" onClick={invite}>
 								{ct("拉人进群")}
 							</button>

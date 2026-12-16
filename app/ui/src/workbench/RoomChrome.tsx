@@ -110,7 +110,7 @@ export function RoomHeader({
 					title={ct(panel ? "收起工作台" : "展开工作台")}
 					aria-pressed={!!panel}
 					aria-expanded={!!panel}
-					onClick={() => select(panel ? null : "tasks")}
+					onClick={() => select(panel ? null : hr ? "members" : "tasks")}
 				>
 					<MIcon name={panel ? "right_panel_close" : "right_panel_open"} size={20} />
 				</button>
