@@ -18,7 +18,7 @@ import { useEffect, useRef, useState, createContext, useContext } from "react";
 /// the streaming flag is set at the Streamdown call site — during streaming a
 /// mermaid fence is incomplete syntax and must not be parse-attempted
 import { DiagramLightbox } from "./DiagramLightbox";
-import { ct } from "../companyCopy";
+import { useT } from "../i18n";
 export const MermaidStreamingContext = createContext(false);
 
 type MermaidApi = typeof import("mermaid").default;
@@ -144,6 +144,7 @@ function themeConfig() {
 }
 
 export function MermaidBlock({ source, compact=false }: { source: string; compact?:boolean }) {
+  const t = useT();
   const [zoom,setZoom]=useState(false);
   const streaming = useContext(MermaidStreamingContext);
   const epoch = useThemeEpoch();
@@ -213,7 +214,7 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
     // with a quiet hint that a diagram will replace it
     return (
       <div className="mmd-block mmd-pending">
-        <div className="mmd-pending-note">框架图绘制中…</div>
+        <div className="mmd-pending-note">{t("框架图绘制中…")}</div>
         <pre className="mmd-raw"><code>{source}</code></pre>
       </div>
     );
@@ -221,7 +222,7 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
   if (error) {
     return (
       <div className="mmd-block mmd-error">
-        <div className="mmd-error-note">框架图渲染失败（源语法有误）— 显示源码</div>
+        <div className="mmd-error-note">{t("框架图渲染失败（源语法有误）— 显示源码")}</div>
         <pre className="mmd-raw"><code>{source}</code></pre>
       </div>
     );
@@ -236,26 +237,26 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
   return (
     <div className="mmd-block">
       <div className="mmd-toolbar">
-        {compact && <button type="button" className="mmd-tool" onClick={()=>setZoom(true)}>{ct("放大查看")}</button>}
+        {compact && <button type="button" className="mmd-tool" onClick={()=>setZoom(true)}>{t("放大查看")}</button>}
         <button
           type="button"
           className="mmd-tool"
-          data-tip="复制源代码"
+          data-tip={t("复制源代码")}
           onClick={() => {
             void navigator.clipboard.writeText(source);
             setCopied("src");
             window.setTimeout(() => setCopied((c) => (c === "src" ? null : c)), 1200);
           }}
         >
-          {copied === "src" ? "已复制" : "复制源码"}
+          {copied === "src" ? t("已复制") : t("复制源码")}
         </button>
         <button
           type="button"
           className="mmd-tool"
-          data-tip="复制为图片"
+          data-tip={t("复制为图片")}
           onClick={() => void copyAsImage(svg, setCopied)}
         >
-          {copied === "img" ? "已复制" : "复制图片"}
+          {copied === "img" ? t("已复制") : t("复制图片")}
         </button>
       </div>
       <div className={compact?"mmd-canvas dg-clickable":"mmd-canvas"} onClick={compact?()=>setZoom(true):undefined} dangerouslySetInnerHTML={{ __html: svg }} />

@@ -8,6 +8,8 @@
 // variety (26%), eggs are rare treats (4%, at most one per mount — scarcity is
 // the soul of an easter egg). All knobs are constants: tune without touching logic.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAtomValue } from "jotai";
+import { settingsAtom } from "../atoms";
 import workingCube from "../assets/working-cube.png";
 import workingCubeStill from "../assets/working-cube-still.png";
 
@@ -67,6 +69,7 @@ function formatElapsed(ms: number): string {
 }
 
 export function WorkingIndicator({ startMs }: { startMs: number }) {
+  const lang = useAtomValue(settingsAtom)?.language;
   const reduceMotion = useMemo(
     () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false),
     [],
@@ -135,7 +138,7 @@ export function WorkingIndicator({ startMs }: { startMs: number }) {
     <div className="working-indicator">
       <img className="working-cube" src={reduceMotion ? workingCubeStill : workingCube} alt="" draggable={false} />
       <span key={word} className="working-word">
-        {word}
+        {lang === "en" ? "Working" : word}
       </span>
       <span className="working-sep">·</span>
       <span className="working-time">{formatElapsed(elapsed)}</span>

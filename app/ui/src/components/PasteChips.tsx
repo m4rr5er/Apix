@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
+import { useT } from "../i18n";
 
 export interface PasteChipData {
   id: string;
@@ -23,6 +24,7 @@ interface PasteChipsProps {
 }
 
 export function PasteChips({ chips, onRestore, onRemove }: PasteChipsProps) {
+  const t = useT();
   const [previewing, setPreviewing] = useState<PasteChipData | null>(null);
 
   useEffect(() => {
@@ -41,13 +43,13 @@ export function PasteChips({ chips, onRestore, onRemove }: PasteChipsProps) {
         {chips.map((chip) => (
           <div key={chip.id} className="paste-chip" onClick={() => setPreviewing(chip)}>
             <span className="paste-chip-icon"><MIcon name="article" size={14} /></span>
-            <span className="paste-chip-meta">粘贴文本 · {chip.chars.toLocaleString()} 字</span>
+            <span className="paste-chip-meta">{t("粘贴文本")} · {chip.chars.toLocaleString()} {t("字")}</span>
             <span className="paste-chip-preview">{chip.preview}</span>
             <span className="paste-chip-actions" onClick={(e) => e.stopPropagation()}>
-              <button className="paste-chip-act" data-tip="还原为文本" onClick={() => onRestore(chip)}>
+              <button className="paste-chip-act" data-tip={t("还原为文本")} onClick={() => onRestore(chip)}>
                 <MIcon name="undo" size={13} />
               </button>
-              <button className="paste-chip-act is-danger" data-tip="移除" onClick={() => onRemove(chip)}>
+              <button className="paste-chip-act is-danger" data-tip={t("移除")} onClick={() => onRemove(chip)}>
                 <MIcon name="close" size={13} />
               </button>
             </span>
@@ -60,7 +62,7 @@ export function PasteChips({ chips, onRestore, onRemove }: PasteChipsProps) {
             <div className="paste-preview-panel" onClick={(e) => e.stopPropagation()}>
               <div className="paste-preview-head">
                 <span className="paste-preview-title">
-                  粘贴文本 · {previewing.chars.toLocaleString()} 字 · {previewing.lines.toLocaleString()} 行
+                  {t("粘贴文本")} · {previewing.chars.toLocaleString()} {t("字")} · {previewing.lines.toLocaleString()} {t("行")}
                 </span>
                 <button className="paste-preview-close" onClick={() => setPreviewing(null)}>
                   <MIcon name="close" size={15} />

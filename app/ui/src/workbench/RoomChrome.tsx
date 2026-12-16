@@ -66,8 +66,8 @@ export function RoomHeader({
 				</div>
 				<div className="mt-1 flex h-[18px] items-center gap-2 overflow-hidden whitespace-nowrap text-caption text-secondary">
 					<span className={"h-1.5 w-1.5 shrink-0 rounded-full " + (working ? "bg-[var(--ok)]" : "bg-dim")} />
-					<span className="shrink-0">{group ? working + " " + ct("人工作中") : hr ? ct("HR · 招聘助手") : people[0]?.role}</span>
-					{leader && <span className="truncate" title={ct("项目负责人")+" · "+leader.name}>{ct("项目负责人")} · {leader.name}</span>}
+					<span className="shrink-0">{group ? working + " " + ct("人工作中") : hr ? ct("HR · 招聘助手") : ct(people[0]?.role ?? "")}</span>
+					{leader && <span className="truncate" title={ct("项目负责人")+" · "+ct(leader.name)}>{ct("项目负责人")} · {ct(leader.name)}</span>}
                     {project && (
                         <button
 							className="flex min-w-0 items-center gap-1 border-0 border-l border-solid border-edge pl-2 hover:text-ink"
@@ -163,7 +163,7 @@ export function ChatFilter({
 								{ value: ":delivery", label: ct("成果") },
 								{ value: ":team", label: ct("员工协作") },
 								{ value: ":files", label: ct("图片与文件") },
-								...people.map((p) => ({ value: p.id, label: p.name })),
+								...people.map((p) => ({ value: p.id, label: ct(p.name) })),
 							]}
 						/>
 					</div>

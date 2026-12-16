@@ -15,6 +15,7 @@ import { closeSessionTabAtom, openSessionAtom, openTabsAtom, securityAsksAtom, s
 import { showProjectTabs } from "./navigationPolicy";
 import { ContextMenu } from "./ContextMenu";
 import type { ScannedSession } from "../bridge";
+import { useT } from "../i18n";
 
 /// Muted palette — tints are washes (20% over the strip), never saturated fills.
 const TAB_PALETTE: { name: string; hex: string | null }[] = [
@@ -56,6 +57,7 @@ export function SessionTabs() {
 }
 
 function ProjectTabStrip() {
+  const t = useT();
   const tabs = useAtomValue(openTabsAtom);
   const setTabs = useSetAtom(openTabsAtom);
   const [active, setActive] = useAtom(openSessionAtom);
@@ -248,11 +250,11 @@ function ProjectTabStrip() {
           onClose={() => setMenu(null)}
           items={[
             {
-              label: "关闭",
+              label: t("关闭"),
               action: () => closeTab(menu.tabId),
             },
             {
-              label: "关闭其他标签",
+              label: t("关闭其他标签"),
               disabled: tabs.length <= 1,
               action: () => {
                 // the survivor becomes the view — filtering alone strands the
@@ -263,7 +265,7 @@ function ProjectTabStrip() {
               },
             },
             {
-              label: "复制工作区路径",
+              label: t("复制工作区路径"),
               // virgin drafts have a picker cwd but no committed workspace —
               // copying a maybe-about-to-change path is a lie; grey it out
               disabled: tabs.find((x) => x.id === menu.tabId)?.virgin === true,
@@ -280,7 +282,7 @@ function ProjectTabStrip() {
                     <button
                       key={c.name}
                       className={`tab-color-swatch${(tabColors[menu.tabId] ?? null) === c.hex ? " is-current" : ""}`}
-                      data-tip={c.name}
+                      data-tip={t(c.name)}
                       onClick={() => {
                         setTabColors((prev) => {
                           const next = { ...prev };
@@ -331,7 +333,8 @@ function TabRow({
   onPress: (e: React.PointerEvent) => void;
   onContextMenu: (x: number, y: number) => void;
 }) {
-  const label = tab.custom_title?.trim() || tab.first_user_text?.trim() || (tab.virgin === true || !tab.path ? "新会话" : "(空会话)");
+  const t = useT();
+  const label = tab.custom_title?.trim() || tab.first_user_text?.trim() || (tab.virgin === true || !tab.path ? t("新会话") : t("(空会话)"));
   const style: React.CSSProperties = {
     ...(tint ? ({ "--tab-tint": tint } as React.CSSProperties) : {}),
   };
@@ -349,7 +352,7 @@ function TabRow({
       role="tab"
       aria-selected={isActive}
       data-tab-id={tab.id}
-      data-tip={`${label}\n${tab.cwd}\n右键改颜色 · 拖拽排序`}
+      data-tip={`${label}\n${tab.cwd}\n${t("右键改颜色 · 拖拽排序")}`}
       onClick={onActivate}
       onPointerDown={onPress}
       onContextMenu={(e) => {
@@ -361,7 +364,7 @@ function TabRow({
       <span className="session-tab-label">{label}</span>
       <button
         className="session-tab-close"
-        aria-label="关闭页签"
+        aria-label={t("关闭页签")}
         onClick={(e) => {
           e.stopPropagation();
           onClose();

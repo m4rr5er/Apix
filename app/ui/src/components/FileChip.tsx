@@ -92,10 +92,10 @@ export function FileChip({
 
 /// the right-click menu items for a file chip — default launcher first,
 /// reveal second (it is already the click action), path copy last
-export function fileChipMenuItems(path: string): { label: string; action: () => void }[] {
+export function fileChipMenuItems(path: string, tr: (s: string) => string = (s) => s): { label: string; action: () => void }[] {
   return [
-    { label: "用默认程序打开", action: () => void bridge.openPath(path).catch(() => {}) },
-    { label: "在文件管理器中显示", action: () => void bridge.revealPath(path).catch(() => {}) },
-    { label: "复制路径", action: () => void navigator.clipboard.writeText(path) },
+    { label: tr("用默认程序打开"), action: () => void bridge.openPath(path).catch(() => {}) },
+    { label: tr("在文件管理器中显示"), action: () => void bridge.revealPath(path).catch(() => {}) },
+    { label: tr("复制路径"), action: () => void navigator.clipboard.writeText(path) },
   ];
 }

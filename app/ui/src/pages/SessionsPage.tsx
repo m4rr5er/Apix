@@ -8,8 +8,10 @@ import { autoHomeSuppressedAtom, ensureDraftHomeAtom, openSessionAtom, projectsA
 import { SessionDetailPage } from "./SessionDetailPage";
 import brandLogoDark from "../assets/apix-white.png";
 import brandLogoLight from "../assets/apix-blue.png";
+import { useT } from "../i18n";
 
 export function SessionsPage() {
+  const t = useT();
   const openSession = useAtomValue(openSessionAtom);
   const projects = useAtomValue(projectsAtom);
   const sessionsLoading = useAtomValue(sessionsLoadingAtom);
@@ -35,7 +37,7 @@ export function SessionsPage() {
           {sessionsLoading ? (
             <div className="state-block">
               <div className="state-spinner" />
-              <div className="state-title">正在扫描会话…</div>
+              <div className="state-title">{t("正在扫描会话…")}</div>
             </div>
           ) : (
             <div className="apix-default-home">
@@ -43,7 +45,7 @@ export function SessionsPage() {
                 <img className="apix-default-logo brand-for-dark" src={brandLogoDark} alt="" draggable={false} />
                 <img className="apix-default-logo brand-for-light" src={brandLogoLight} alt="" draggable={false} />
               </span>
-              <span className="apix-default-hint">点击左上角Apix logo开启新对话</span>
+              <span className="apix-default-hint">{t("点击左上角Apix logo开启新对话")}</span>
             </div>
           )}
         </div>

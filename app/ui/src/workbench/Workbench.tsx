@@ -359,10 +359,10 @@ export function Workbench({
 									select("memory");
 								}}
 							>
-								<Avatar avatar={e.avatar} name={e.name} size="s36" />
+								<Avatar avatar={e.avatar} name={ct(e.name)} size="s36" />
 								<div className="min-w-0 flex-1">
-									<b>{e.name}</b>
-									<small className="block truncate text-dim">{active.has(e.id) ? ct("工作中") : waiting.has(e.id) ? ct("排队中") : e.role}</small>
+									<b>{ct(e.name)}</b>
+									<small className="block truncate text-dim">{active.has(e.id) ? ct("工作中") : waiting.has(e.id) ? ct("排队中") : ct(e.role)}</small>
 								</div>
 								{sid ? <EmployeeUsage key={sid} session={sid} live={active.has(e.id)} /> : <span>—</span>}
 							</button>
@@ -431,12 +431,12 @@ export function Workbench({
 				) : panel === "members" ? (
 					<>
 						<h3>{ct("成员")}</h3>
-      {leader && <div className="flex items-center gap-2 border-0 border-b border-solid border-edge py-3"><Avatar avatar={leader.avatar} name={leader.name} size="s28"/><b className="truncate">{leader.name}</b><small className="text-mark">{ct("项目负责人")}</small></div>}
+      {leader && <div className="flex items-center gap-2 border-0 border-b border-solid border-edge py-3"><Avatar avatar={leader.avatar} name={ct(leader.name)} size="s28"/><b className="truncate">{ct(leader.name)}</b><small className="text-mark">{ct("项目负责人")}</small></div>}
 						{members.map((e) => (
 							<button key={e.id} className="flex w-full items-center gap-2 py-3" onClick={() => profile(e.id)}>
-								<Avatar avatar={e.avatar} name={e.name} size="s28" />
-								{e.name}
-								<small className="text-dim">{e.role}</small>
+								<Avatar avatar={e.avatar} name={ct(e.name)} size="s28" />
+								{ct(e.name)}
+								<small className="text-dim">{ct(e.role)}</small>
 							</button>
 						))}
 						{room.kind === "group" && !hrRoom && (

@@ -9,6 +9,7 @@
 // index used to resurrect on the next pasted card and instantly dismiss it).
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "../i18n";
 
 export interface DeckImage {
   id: string;
@@ -28,6 +29,7 @@ const FLING_THRESHOLD = 70;
 const CLICK_SLOP = 6;
 
 export function ComposerImageDeck({ images, onRemove }: DeckProps) {
+  const t = useT();
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [zoomed, setZoomed] = useState<string | null>(null);
 
@@ -85,7 +87,7 @@ export function ComposerImageDeck({ images, onRemove }: DeckProps) {
       {zoomedImg &&
         createPortal(
           <div className="deck-lightbox" onClick={() => setZoomed(null)}>
-            <img src={zoomedImg.preview} alt="查看图片" onClick={(e) => e.stopPropagation()} />
+            <img src={zoomedImg.preview} alt={t("查看图片")} onClick={(e) => e.stopPropagation()} />
           </div>,
           document.body,
         )}
@@ -106,6 +108,7 @@ function DeckCard({
   onZoom: () => void;
   onDismiss: () => void;
 }) {
+  const t = useT();
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const startRef = useRef<{ x: number; y: number } | null>(null);
   const movedRef = useRef(false);
@@ -158,10 +161,10 @@ function DeckCard({
           the shell stays put under the cursor, so the lift can never escape
           the pointer and oscillate */}
       <div className="deck-card-visual">
-        <img src={img.preview} alt="附件" draggable={false} />
+        <img src={img.preview} alt={t("附件")} draggable={false} />
         <button
           className="deck-card-x"
-          data-tip="移除"
+          data-tip={t("移除")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();

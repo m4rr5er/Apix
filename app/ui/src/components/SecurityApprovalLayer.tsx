@@ -6,8 +6,10 @@
 import { useAtom, useAtomValue } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
 import { currentRoomIdAtom, pageAtom, securityAsksAtom } from "../atoms";
+import { useT } from "../i18n";
 
 export function SecurityApprovalLayer() {
+  const t = useT();
   const [queue, setQueue] = useAtom(securityAsksAtom);
   const page = useAtomValue(pageAtom);
 
@@ -30,20 +32,20 @@ export function SecurityApprovalLayer() {
     <div className="security-ask-overlay">
       <div className="security-ask-card">
         <div className="security-ask-head">
-          <span className="security-ask-badge">安全管理·{current.level}</span>
+          <span className="security-ask-badge">{t("安全管理·")}{current.level}</span>
           <span className="security-ask-tool num-mono">{current.tool}</span>
         </div>
-        <div className="security-ask-title">工具调用请求确认</div>
-        <pre className="security-ask-detail">{current.detail || "(无详情)"}</pre>
+        <div className="security-ask-title">{t("工具调用请求确认")}</div>
+        <pre className="security-ask-detail">{current.detail || t("(无详情)")}</pre>
         <div className="security-ask-actions">
           <button className="btn btn-danger" onClick={() => answer(false)}>
-            拒绝
+            {t("拒绝")}
           </button>
           <button className="btn btn-primary" onClick={() => answer(true)}>
-            允许执行
+            {t("允许执行")}
           </button>
         </div>
-        {visible.length > 1 && <div className="security-ask-more num-mono">还有 {visible.length - 1} 个待审批</div>}
+        {visible.length > 1 && <div className="security-ask-more num-mono">{t("还有")} {visible.length - 1} {t("个待审批")}</div>}
       </div>
     </div>
   );

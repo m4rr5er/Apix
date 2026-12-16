@@ -151,7 +151,7 @@ export function Skills() {
 										</button>
 										<B className="relative z-[1] text-dim" label={t("更多操作")} icon={Ellipsis} onClick={() => open({ id: s.dirName, tab: 0 })} />
 									</div>
-									<p className={desc + " line-clamp-2 flex-1 " + (f.list ? "" : "min-h-12")}>{s.description || s.whenToUse || t("暂无说明")}</p>
+									<p className={desc + " line-clamp-2 flex-1 " + (f.list ? "" : "min-h-12")}>{t(s.description) || t(s.whenToUse) || t("暂无说明")}</p>
 									<div className={row + " relative z-[1] " + (f.list ? "min-w-44" : "")}>
 										<span className="rounded bg-[var(--ex-input)] px-2 py-0.5 text-caption text-secondary">{t(s.builtin ? "内置" : "本地")}</span>
 										<small className={small}>{t(categories[classify(s)])}</small>
@@ -281,9 +281,9 @@ function SkillDetails({ s, tab, edit, remove, close }: { s: Skill; tab: number; 
 			{index === 0 ? (
 				<>
 					<b>{t("技能说明")}</b>
-					<p className={desc}>{s.description || "—"}</p>
+					<p className={desc}>{t(s.description) || "—"}</p>
 					<b>{t("触发条件")}</b>
-					<p className={desc}>{s.whenToUse || t("根据技能说明匹配")}</p>
+					<p className={desc}>{t(s.whenToUse) || t("根据技能说明匹配")}</p>
 					<b>{t("位置")}</b>
 					<pre className={code}>{s.path}</pre>
 					<div className={row + " flex-wrap"}>

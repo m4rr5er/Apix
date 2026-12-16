@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 
 // zoom is implemented by RESIZING the svg (width/height), never by scaling
 // the wrapper with transform: transform-scale composites the layer as a
@@ -31,6 +32,7 @@ const MIN_SCALE = 0.2;
 const MAX_SCALE = 5;
 
 export function DiagramLightbox({ svg, onClose, onCopyImage }: Props) {
+  const t = useT();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 });
   const [dragging, setDragging] = useState(false);
@@ -101,12 +103,12 @@ export function DiagramLightbox({ svg, onClose, onCopyImage }: Props) {
     <div className="dgx-backdrop" onClick={onClose}>
       <div className="dgx-panel" onClick={(e) => e.stopPropagation()}>
         <div className="dgx-toolbar">
-          <button type="button" className="mmd-tool" onClick={() => zoomAtCenter(1 / 1.3)} title="缩小">−</button>
+          <button type="button" className="mmd-tool" onClick={() => zoomAtCenter(1 / 1.3)} title={t("缩小")}>−</button>
           <span className="dgx-zoom-pct">{Math.round(view.scale * 100)}%</span>
-          <button type="button" className="mmd-tool" onClick={() => zoomAtCenter(1.3)} title="放大">+</button>
-          <button type="button" className="mmd-tool" onClick={() => setView(fit())}>适应窗口</button>
-          <button type="button" className="mmd-tool" onClick={onCopyImage}>复制图片</button>
-          <button type="button" className="mmd-tool dgx-close" onClick={onClose} title="关闭 (Esc)">✕</button>
+          <button type="button" className="mmd-tool" onClick={() => zoomAtCenter(1.3)} title={t("放大")}>+</button>
+          <button type="button" className="mmd-tool" onClick={() => setView(fit())}>{t("适应窗口")}</button>
+          <button type="button" className="mmd-tool" onClick={onCopyImage}>{t("复制图片")}</button>
+          <button type="button" className="mmd-tool dgx-close" onClick={onClose} title={t("关闭 (Esc)")}>✕</button>
         </div>
         <div
           ref={viewportRef}

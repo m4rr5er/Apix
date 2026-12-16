@@ -242,9 +242,9 @@ export function AvatarSheet({
 									if (it.kind === "enum") {
 										return (
 											<div className="co-opt" key={it.prop}>
-												<label>{propLabel(it.prop)}</label>
+												<label>{ct(propLabel(it.prop))}</label>
 												<Choice
-													label={propLabel(it.prop)}
+													label={ct(propLabel(it.prop))}
 													value={it.cur ?? ""}
 													items={[{ value: "", label: ct("随机") }, ...it.values.map((v) => ({ value: v, label: propValueLabel(v) }))]}
 													onChange={(v) => setOpt(it.prop, v ? [v] : undefined)}
@@ -255,7 +255,7 @@ export function AvatarSheet({
 									if (it.kind === "color") {
 										return (
 											<div className="co-opt" key={it.prop}>
-												<label>{propLabel(it.prop)}</label>
+												<label>{ct(propLabel(it.prop))}</label>
 												<Input
 													type="color"
 													value={`#${it.cur ?? "888888"}`}
@@ -268,7 +268,7 @@ export function AvatarSheet({
 										return (
 											<div className="co-opt" key={it.prop}>
 												<label>
-													{propLabel(it.prop)}{" "}
+													{ct(propLabel(it.prop))}{" "}
 													<span style={{ color: "var(--fg-30)" }}>{String((draft.options ?? {})[it.prop] ?? it.cur)}</span>
 												</label>
 												<Input
@@ -283,9 +283,9 @@ export function AvatarSheet({
 									}
 									return (
 										<div className="co-opt" key={it.prop}>
-											<label>{propLabel(it.prop)}</label>
+											<label>{ct(propLabel(it.prop))}</label>
 											<Choice
-												label={propLabel(it.prop)}
+												label={ct(propLabel(it.prop))}
 												value={it.cur ? "1" : ""}
 												items={[
 													{ value: "", label: ct("否") },

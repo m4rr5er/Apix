@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
 import { needsExpand } from "./userBubbleClamp";
+import { useT } from "../i18n";
 
 /// User bubble actions — copy / edit-resend / fork / delete. file-level
 /// rewind was deliberately rejected: git+AI covers it better (arbitrary
@@ -38,6 +39,7 @@ function formatBubbleTime(iso?: string): string {
 /// size meta + first-line preview. both open their own viewing stage;
 /// neither ever degenerates into bracket-litter inside the prose.
 function AttachmentZone({ attachments }: { attachments: import("../atoms").BubbleAttachment[] }) {
+  const t = useT();
   const [zoomImg, setZoomImg] = useState<import("../atoms").BubbleAttachment | null>(null);
   const [viewPaste, setViewPaste] = useState<import("../atoms").BubbleAttachment | null>(null);
   useEffect(() => {
@@ -53,13 +55,13 @@ function AttachmentZone({ attachments }: { attachments: import("../atoms").Bubbl
       <div className="att-zone">
         {attachments.map((att, i) => att.kind === "image" ? (
           <button key={i} className="att-img" onClick={(e) => { e.stopPropagation(); setZoomImg(att); }}>
-            <img src={`data:${att.mimeType};base64,${att.data}`} alt="粘贴的图片" />
+            <img src={`data:${att.mimeType};base64,${att.data}`} alt={t("粘贴的图片")} />
           </button>
         ) : (
           <button key={i} className="att-paste" onClick={(e) => { e.stopPropagation(); setViewPaste(att); }}>
             <span className="att-paste-tile"><MIcon name="article" size={16} /></span>
             <span className="att-paste-meta">
-              <span className="att-paste-title">粘贴文本 · {(att.chars ?? 0).toLocaleString()} 字</span>
+              <span className="att-paste-title">{t("粘贴文本")} · {(att.chars ?? 0).toLocaleString()} {t("字")}</span>
               <span className="att-paste-preview">{att.preview}</span>
             </span>
           </button>
@@ -67,7 +69,7 @@ function AttachmentZone({ attachments }: { attachments: import("../atoms").Bubbl
       </div>
       {zoomImg && createPortal(
         <div className="img-lightbox" onClick={() => setZoomImg(null)}>
-          <img className="img-lightbox-img" src={`data:${zoomImg.mimeType};base64,${zoomImg.data}`} alt="粘贴的图片" />
+          <img className="img-lightbox-img" src={`data:${zoomImg.mimeType};base64,${zoomImg.data}`} alt={t("粘贴的图片")} />
         </div>,
         document.body,
       )}
@@ -76,7 +78,7 @@ function AttachmentZone({ attachments }: { attachments: import("../atoms").Bubbl
           <div className="paste-preview-panel" onClick={(e) => e.stopPropagation()}>
             <div className="paste-preview-head">
               <span className="paste-preview-title">
-                粘贴文本 · {(viewPaste.chars ?? 0).toLocaleString()} 字 · {(viewPaste.lines ?? 0).toLocaleString()} 行
+                {t("粘贴文本")} · {(viewPaste.chars ?? 0).toLocaleString()} {t("字")} · {(viewPaste.lines ?? 0).toLocaleString()} {t("行")}
               </span>
               <button className="paste-preview-close" onClick={() => setViewPaste(null)}>
                 <MIcon name="close" size={15} />
@@ -92,6 +94,7 @@ function AttachmentZone({ attachments }: { attachments: import("../atoms").Bubbl
 }
 
 export function UserBubble({ text, ts, actions, attachments }: { text: string; ts?: string; actions?: UserBubbleActions; attachments?: import("../atoms").BubbleAttachment[] }) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
   // affordance verdict comes from LAYOUT, never from the source string: the
   // clamp counts rendered lines (8), so a short-looking prompt with few
@@ -190,7 +193,7 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
             }
             setExpanded(!expanded);
           }}>
-            {expanded ? "收起" : "展开"}
+            {expanded ? t("收起") : t("展开")}
           </button>
         )}
       </div>
@@ -199,7 +202,7 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
           <div className={`tl-user-actions${actions.busy ? " is-busy" : ""}`}>
               <button
                 className="tl-user-action"
-                data-tip="复制"
+                data-tip={t("复制")}
                 onClick={() => {
                   actions.onCopy();
                   setCopied(true);
@@ -208,13 +211,13 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
               >
                 <MIcon name={copied ? "check" : "content_copy"} size={15} />
               </button>
-              <button className="tl-user-action" data-tip="修改提示词重新发送" onClick={actions.onEditResend} disabled={actions.busy}>
+              <button className="tl-user-action" data-tip={t("修改提示词重新发送")} onClick={actions.onEditResend} disabled={actions.busy}>
                 <MIcon name="edit" size={15} />
               </button>
-              <button className="tl-user-action" data-tip="从此处分叉新会话" onClick={actions.onFork} disabled={actions.busy}>
+              <button className="tl-user-action" data-tip={t("从此处分叉新会话")} onClick={actions.onFork} disabled={actions.busy}>
                 <MIcon name="fork_right" size={15} />
               </button>
-              <button className="tl-user-action is-danger" data-tip="删除这条及之后" onClick={actions.onDelete} disabled={actions.busy}>
+              <button className="tl-user-action is-danger" data-tip={t("删除这条及之后")} onClick={actions.onDelete} disabled={actions.busy}>
                 <MIcon name="delete" size={15} />
               </button>
           </div>

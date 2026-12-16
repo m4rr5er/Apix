@@ -25,7 +25,7 @@ export function TeamFields({ people, leader, appoint, address, call }: Fields) {
 					)}
 					{choices.map((e) => (
 						<option key={e.id} value={e.id}>
-							{e.name} · {ct(e.role)}
+							{ct(e.name)} · {ct(e.role)}
 						</option>
 					))}
 				</select>
@@ -128,7 +128,7 @@ export function TeamSettings({ room, people, close, reload }: { room: Room; peop
 					!renamed && (
 						<>
 							<p>
-								{current?.name} → {next?.name}
+								{(current ? ct(current.name) : "")} → {(next ? ct(next.name) : "")}
 							</p>
 							<B c="outline" disabled={!next || busy} onClick={review}>
 								{ct(busy ? "读取中…" : "核对交接")}

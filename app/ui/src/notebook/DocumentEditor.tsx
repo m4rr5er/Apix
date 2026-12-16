@@ -1,5 +1,7 @@
 import { Editor } from "@tiptap/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAtomValue } from "jotai";
+import { settingsAtom } from "../atoms";
 import { Input } from "../components/ui-shadcn/input";
 import { useT } from "../i18n";
 import { Btn, Icon, Menu, Prompt, btn, square, type Anchor, type MenuSpec } from "./Controls";
@@ -90,7 +92,8 @@ type Props = {
 /** Mounted once per document id. Saves and theme updates must not recreate editor history or selection. */
 export function DocumentEditor(props: Props) {
 	const { entry, read, outline } = props,
-		t = useT();
+		t = useT(),
+		lang = useAtomValue(settingsAtom)?.language;
 	const mount = useRef<HTMLDivElement>(null),
 		pane = useRef<HTMLDivElement>(null),
 		image = useRef<HTMLInputElement>(null),
@@ -358,7 +361,7 @@ export function DocumentEditor(props: Props) {
 						<div className="mb-7 mt-3 flex items-center gap-2.5 text-control text-dim">
 							<span className="grid size-6 place-items-center rounded-full bg-selected text-caption text-[var(--note-link)]">{t("我")}</span>
 							<span>
-								{t("编辑于")} {modified.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+								{t("编辑于")} {modified.toLocaleString(lang === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
 							</span>
 							<span>·</span>
 							<Icon name="local" size={15} />

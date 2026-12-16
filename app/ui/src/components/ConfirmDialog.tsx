@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
+import { useT } from "../i18n";
 
 export interface ConfirmDialogProps {
   /// dialog title — one short line
@@ -21,6 +22,7 @@ export interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, onCancel }: ConfirmDialogProps) {
+  const t = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -57,7 +59,7 @@ export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, on
         </div>
         <div className="confirm-actions">
           <button ref={cancelRef} className="confirm-btn is-cancel" onClick={onCancel}>
-            取消
+            {t("取消")}
           </button>
           <button ref={confirmRef} className={`confirm-btn${danger ? " is-danger" : " is-primary"}`} onClick={onConfirm}>
             {confirmLabel}

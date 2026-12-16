@@ -274,7 +274,7 @@ function RoomView() {
 		const q = picker.query.toLowerCase();
 		const all = [{ id: "__all", name: "所有人", role: "让群里每个被 @ 到的员工一起看" }];
 		const list = [...all, ...(leader?[leader,...members]:members).map((e) => ({ id: e.id, name: e.name, role: e.role }))];
-		return q ? list.filter((e) => e.name.toLowerCase().includes(q) || e.role.includes(q)) : list;
+		return q ? list.filter((e) => (e.name + " " + e.role + " " + ct(e.name) + " " + ct(e.role)).toLowerCase().includes(q)) : list;
 	}, [members, leader, picker.query]);
 
 	if (!roomId || !room) {
@@ -593,7 +593,7 @@ function RoomView() {
 						/>
 					)}
 					<div className="co-composer-wrap mx-auto w-full max-w-[900px] px-[clamp(16px,2.2vw,32px)] pb-[10px] pt-3">
-						{group && leader && !attachment.picture && <div className="mb-1 truncate text-caption text-dim" title={ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}>{leader.name} · {ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}</div>}
+						{group && leader && !attachment.picture && <div className="mb-1 truncate text-caption text-dim" title={ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}>{ct(leader.name)} · {ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}</div>}
       {canPlan && !attachment.picture && (
 							<QuickActions
         lead={eligible?requestBrief:undefined}
@@ -611,7 +611,7 @@ function RoomView() {
 						{changed && (
 							<div role="alert" className="mb-2 text-caption text-secondary">
 								{ct("收件范围已变化，请核对后再发送。")}
-								<span className="mx-2">{[...members,...(leader?[leader]:[])].map((e) => e.name).join(", ")}</span>
+								<span className="mx-2">{[...members,...(leader?[leader]:[])].map((e) => ct(e.name)).join(", ")}</span>
 								<button className="co-btn is-sm" onClick={() => setBindings((old) => ({ ...old, [room.id]: audience }))}>
 									{ct("已核对当前成员")}
 								</button>
@@ -651,8 +651,8 @@ function RoomView() {
 											) : (
 												<Avatar avatar={roster[e.id]?.avatar ?? null} name={e.name} size="s24" />
 											)}
-											<span className="mn">{e.name}</span>
-											<span className="mr">{e.role}</span>
+											<span className="mn">{ct(e.name)}</span>
+											<span className="mr">{ct(e.role)}</span>
 										</button>
 									))}
 								</div>
@@ -886,9 +886,9 @@ function InviteSheet({
 							>
 								<Avatar avatar={e.avatar} name={e.name} size="s28" />
 								<span className="txt">
-									<span className="n">{e.name}</span>
+									<span className="n">{ct(e.name)}</span>
 									<br />
-									<span className="s">{e.role}</span>
+									<span className="s">{ct(e.role)}</span>
 								</span>
 								<span className={`co-check${on ? " on" : ""}`}>
 									<MIcon name="check" size={11} />

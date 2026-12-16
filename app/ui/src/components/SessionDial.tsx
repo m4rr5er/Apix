@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RailTurn } from "./SessionRail";
+import { useT } from "../i18n";
 
 /// SessionDial — the session-as-watchface. operator turns become radial
 /// ticks laid clockwise from 12 o'clock, ORDINAL-evenly spaced — the rail's
@@ -16,6 +17,7 @@ export function SessionDial(props: {
   onJump: (key: number) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [scrub, setScrub] = useState<number>(-1);
   const N = props.turns.length;
 
@@ -111,12 +113,12 @@ export function SessionDial(props: {
             <>
               <text x={C} y={C - 14} textAnchor="middle" className="dial-center-big">#{focusIdx + 1}</text>
               <text x={C} y={C + 6} textAnchor="middle" className="dial-center-small">{fmtTime(focus.ts)}</text>
-              <text x={C} y={C + 24} textAnchor="middle" className="dial-center-dim">{focus.volume} 字符</text>
+              <text x={C} y={C + 24} textAnchor="middle" className="dial-center-dim">{focus.volume} {t("字符")}</text>
             </>
           ) : (
             <>
               <text x={C} y={C - 6} textAnchor="middle" className="dial-center-big">{props.totalLabel}</text>
-              <text x={C} y={C + 18} textAnchor="middle" className="dial-center-dim">共 {N} 轮</text>
+              <text x={C} y={C + 18} textAnchor="middle" className="dial-center-dim">{t("共")} {N} {t("轮")}</text>
             </>
           )}
         </svg>
@@ -124,10 +126,10 @@ export function SessionDial(props: {
           {focus ? (
             <>
               <span className="dial-preview-head">#{focusIdx + 1}</span>
-              <span className="dial-preview-text">{focus.text.replace(/\s+/g, " ").trim() || "（空）"}</span>
+              <span className="dial-preview-text">{focus.text.replace(/\s+/g, " ").trim() || t("（空）")}</span>
             </>
           ) : (
-            <span className="dial-preview-text dial-preview-dim">扫过刻度查看每轮提示词，点击跳转</span>
+            <span className="dial-preview-text dial-preview-dim">{t("扫过刻度查看每轮提示词，点击跳转")}</span>
           )}
         </div>
       </div>

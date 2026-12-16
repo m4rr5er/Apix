@@ -116,7 +116,7 @@ export function Sidebar() {
         />
       )}
       {/* the brand is the new-session trigger — home IS the start surface now */}
-      <button className="sidebar-brand" onClick={createDraftHome} data-tip="新建会话" aria-label="Apix — 新建会话">
+      <button className="sidebar-brand" onClick={createDraftHome} data-tip={t("新建会话")} aria-label={"Apix — " + t("新建会话")}>
         {/* both wordmarks stacked in one grid cell — theme change crossfades
             them (white dims out as the blue inks in, and reverse) */}
         <span className="sidebar-brand-stack">
@@ -310,7 +310,7 @@ function WorkspaceSection({query}:{query:string}) {
             role="tab"
             aria-selected={effectiveTab === t.id}
             className={`sidebar-segment-btn ${effectiveTab === t.id ? "sidebar-segment-btn-active" : ""}`}
-            data-tip={t.title}
+            data-tip={translate(t.title)}
             onClick={() => setTab(t.id)}
           >
             {translate(t.label)}
@@ -494,8 +494,9 @@ function useSessionRowMenu(session: ScannedSession, onOpen: () => void) {
 }
 
 function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedSession; isOpen: boolean; onOpen: () => void; live: boolean; index: number }) {
+  const t = useT();
   const raw = session.custom_title?.trim() || session.first_user_text?.trim() || "";
-  const label = raw || "(空会话)";
+  const label = raw || t("(空会话)");
   const asks = useAtomValue(securityAsksAtom);
   const pendingAsk = asks.some((a) => a.sessionId === session.id);
   const { menu, handleContextMenu, editing, renameInput, confirmUI } = useSessionRowMenu(session, onOpen);
@@ -509,7 +510,7 @@ function ActiveRow({ session, isOpen, onOpen, live, index }: { session: ScannedS
         data-tip={`${label}\n${session.cwd}\n${formatMs(session.modified_ms)}`}
       >
         {live && <span className={`tree-session-dot${pendingAsk ? " is-ask" : ""}`} aria-hidden="true" />}
-        {session.legacy_internal && <span className="tree-session-legacy" data-tip="历史编排会话（已下线）">⌘</span>}
+        {session.legacy_internal && <span className="tree-session-legacy" data-tip={t("历史编排会话（已下线）")}>⌘</span>}
         {editing ? renameInput : <span className="tree-session-title">{label}</span>}
         <span className="tree-session-time">{formatMs(session.modified_ms)}</span>
       </button>
@@ -713,7 +714,7 @@ function ChatTree() {
               {items.length > 0 && <span className="tree-project-count">{items.length}</span>}
               <span
                 className="tree-project-add"
-                data-tip="在此工作区新建会话"
+                data-tip={t("在此工作区新建会话")}
                 onClick={(e) => {
                   e.stopPropagation();
                   createDraft(p.path);
@@ -737,7 +738,7 @@ function ChatTree() {
                         setExpandedProjects((prev) => ({ ...prev, [p.id]: true }));
                       }}
                     >
-                      还有 {items.length - TREE_PAGE} 个会话
+                      {t("还有")} {items.length - TREE_PAGE} {t("个会话")}
                     </button>
                   )}
                 </div>
@@ -751,7 +752,7 @@ function ChatTree() {
         <div className="tree-project">
           <button
             className="tree-project-row"
-            data-tip="工作区之外的会话（迁移/遗留）"
+            data-tip={t("工作区之外的会话（迁移/遗留）")}
             onClick={() => setCollapsed((c) => ({ ...c, "__orphans__": c["__orphans__"] === false ? true : false }))}
           >
             <svg
@@ -801,7 +802,7 @@ function BottomBar() {
         className="theme-switch"
         role="switch"
         aria-checked={theme === "light"}
-        data-tip={theme === "light" ? "切换到深色主题" : "切换到浅色主题"}
+        data-tip={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
         onClick={() => setTheme(theme === "light" ? "dark" : "light")}
       >
         <span className="theme-switch-track" aria-hidden />

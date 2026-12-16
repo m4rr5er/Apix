@@ -221,7 +221,7 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 					<Search value={q} change={search} />
 					<small>{ct("至少选择两位员工")}</small>
 					{people
-						.filter((p) => !p.builtin && !isLeader(p) && [p.name, p.role, ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
+						.filter((p) => !p.builtin && !isLeader(p) && [p.name, p.role, ct(p.name), ct(p.role), ...p.skills].join(" ").toLowerCase().includes(q.toLowerCase()))
 						.map((p) => (
 							<B
 								c="area"
@@ -231,9 +231,9 @@ export function GroupSetup({ people, initial, close, enter }: { people: Employee
 									pick(ids.includes(p.id) ? ids.filter((x) => x !== p.id) : [...ids, p.id]);
 								}}
 							>
-								<Avatar avatar={p.avatar} name={p.name} size="s36" />
-								{p.name}
-								<small>{p.role}</small>
+								<Avatar avatar={p.avatar} name={ct(p.name)} size="s36" />
+								{ct(p.name)}
+								<small>{ct(p.role)}</small>
 								<MIcon name={ids.includes(p.id) ? "check_circle" : "radio_button_unchecked"} />
 							</B>
 						))}

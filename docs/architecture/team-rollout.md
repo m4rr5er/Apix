@@ -152,6 +152,21 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第八轮：正式交互补齐、英文界面与写入持久化核对
+
+基线 `4df9bb0`。从正式提交新建 C:/tmp/apix-joint68 隔离副本（com.apix.joint68、临时 AppData/WebView2、规范化笔记本目录、隔离 Git 工作树、fixture 模型配置与英文富内容会话），真实运行 Tauri 2 / WebView2 / Rust / SQLite / pi-host / SDK。本轮不调用模型请求，未使用安装版、真实数据、真实设备或外部消息。
+
+真实桌面流程覆盖：切换 English 后逐一打开设置中心 16 个页面，页面可见文本无中文残留；扩展中心通过新建技能表单提交 release-checklist、打开详情并保存编辑，核对磁盘 SKILL.md 更新，列表与内置技能英文说明正常；员工目录完成编辑职责并核对持久化、模型链添加 fixture/qa 并热保存、配置新增技能、头像随机并保存，四项均通过公司库复核；通过 UI 从零发起群聊，选择已 seed 的离线项目与独立工作树、填写称呼、自动核验 Git 基线并成功创建工作树；笔记本在英文下编辑标题正文、移入回收站、从回收站恢复，再用外部 revision 写入模拟磁盘变更并触发冲突横幅，核对磁盘外部内容未被覆盖，放弃本地修改退出；普通会话英文草稿页、加号菜单与自定义常用语保存；打开含 thinking、read 工具、用户/助手两轮、表格、Mermaid、diagram JSON 与代码块的 fixture 会话，检查英文工具过程展开、图表与表格渲染、无中文残留、深色与 960 窄屏；英文待我确认页空态。25 张真实 WebView2 截图在 C:/tmp/apix-joint68/trial-PCocxD/shots/，通过日志为 round-final3.log。
+
+本轮补齐的正式体验问题：
+
+- 普通会话与共享界面长期仍为硬编码中文。SessionDetailPage 的主时间线、错误/中断/删除确认、发送状态、工作区与身份条、加号/模型/安全/常用语菜单、上下文统计与压缩指令、思考/工具/助手过程；SessionsPage 空态；UserBubble、QueueStrip、SessionTabs、SessionDial、FileDrawer、SecurityApprovalLayer、TitleBar、ConfirmDialog；Mermaid/Diagram 渲染与放大层、FileChip、PasteChips、ComposerImageDeck、toolPhrase 与 WorkingIndicator 全部接入已有语言选择。
+- 英文会话工具过程使用本地化短语和正确单复数（1 tool / tools），内置 “项目经理” 名称与角色在目录、建群、房间头部、成员面板、消息行与工作台显示为 Project manager / project lead；@ 全体成员仍插入后端识别的 “所有人” 关键字，只翻译展示文本。
+- 员工头像编辑器 129 个风格字段标签补齐英文；内部 skill 的 diagram-json 与 context-handoff 描述在卡片和详情中提供英文展示，不修改 SKILL.md 源文件；笔记本 “编辑于” 日期按当前语言使用 en-US/zh-CN 区域格式。
+- 新增 tests/EnglishCoverage.test.mjs：扫描正式 UI 源码中全部字面量 t()/ct() 键并核对合并字典，核对头像风格字段标签和 toolPhrase 中英行为。Node 172/172、Rust 276/276，typecheck、format、check:format、host 语法检查、Vite 构建通过。
+
+本轮仍未覆盖：笔记本原生导出保存对话框未自动化；待我确认仅空态，未构造待审批队列；动作级审批浮层/重型故障与系统级 Alt+F4、托盘、更新重启、断电、完整备份还原仍未执行。真实模型、真实设备、生产迁移与部署仍需单独授权；隔离副本驱动、截图命令与 fixture 不入正式仓库。
+
 ### S7-D 第七轮：扩展中心、笔记本、员工配置、文件版本与长历史逐屏核对
 
 基线 `881e2ae`。从正式提交重新解出 C:/tmp/apix-joint67 隔离桌面副本（独立标识 com.apix.joint67、临时 AppData/WebView2、固定笔记本目录、回环 fixture 模型配置与 70 轮长历史会话文件），运行正式 Tauri 2、WebView2、Rust、SQLite、pi-host 与 SDK。本轮不调用任何模型请求，不使用本机安装版、生产数据、真实设备或外部消息。

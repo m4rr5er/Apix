@@ -59,14 +59,14 @@ export function TitleBar({ children, notebook = false, trailing }: { children?: 
       />
       {trailing}
       <div className="titlebar-controls">
-        <button className="titlebar-btn" data-tip="最小化" onClick={() => void win.minimize().catch(() => {})}>
+        <button className="titlebar-btn" data-tip={t("最小化")} onClick={() => void win.minimize().catch(() => {})}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
             <path d="M2 6h8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
           </svg>
         </button>
         <button
           className="titlebar-btn"
-          data-tip={maximized ? "还原" : "最大化"}
+          data-tip={maximized ? t("还原") : t("最大化")}
           onClick={() => void win.toggleMaximize().catch(() => {})}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
@@ -80,7 +80,7 @@ export function TitleBar({ children, notebook = false, trailing }: { children?: 
             )}
           </svg>
         </button>
-        <button className="titlebar-btn titlebar-close" data-tip="关闭" onClick={() => void win.close().catch(() => {})}>
+        <button className="titlebar-btn titlebar-close" data-tip={t("关闭")} onClick={() => void win.close().catch(() => {})}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
             <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
           </svg>

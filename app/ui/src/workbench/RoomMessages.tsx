@@ -66,8 +66,8 @@ export function MessageRow({
 			</div>
 			<div className={"co-turn-main " + (message.proposal ? "max-w-full" : "max-w-[82%]")}>
 				<div className="co-turn-head min-h-[18px] gap-2 pl-0 text-secondary">
-					<span className="co-turn-name text-secondary">{emp?.name ?? "员工"}</span>
-					{group && <small className="text-[11px] text-dim">{emp?.role}</small>}
+					<span className="co-turn-name text-secondary">{emp ? ct(emp.name) : ct("员工")}</span>
+					{group && <small className="text-[11px] text-dim">{ct(emp?.role ?? "")}</small>}
 					<time className="text-[11px] text-dim">{timeOf(message.created_at)}</time>
 					{emp && turn && (
 						<button className="text-dim hover:text-ink" title={ct("执行过程")} aria-expanded={expanded} onClick={onToggleProcess}>
@@ -218,7 +218,7 @@ export function ApprovalCard({
 			</div>
 			<div className="co-turn-main max-w-[82%]">
 				<div className="co-turn-head min-h-[18px] gap-2 pl-0 text-secondary">
-					<span className="co-turn-name">{employee?.name ?? ct("员工")}</span>
+					<span className="co-turn-name">{employee ? ct(employee.name) : ct("员工")}</span>
 					<span className="co-turn-model">{level}</span>
 				</div>
 				<div className="co-approval">
@@ -250,7 +250,7 @@ export function TypingRow({ turn, employee }: { turn: Turn; employee?: Employee 
 			</div>
 			<div className="co-turn-main max-w-[82%]">
 				<div className="co-turn-head min-h-[18px] gap-2 pl-0 text-secondary">
-					<span className="co-turn-name">{employee?.name ?? "员工"}</span>
+					<span className="co-turn-name">{employee ? ct(employee.name) : ct("员工")}</span>
 					<span className="co-turn-model">{ct(turn.status === "queued" ? "排队中" : "工作中")}</span>
 				</div>
 				{turn.status === "running" && <div className="co-typing" aria-hidden="true"><i /><i /><i /></div>}

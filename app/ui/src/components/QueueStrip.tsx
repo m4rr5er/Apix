@@ -50,11 +50,11 @@ export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReord
   if (items.length === 0) return null;
   return (
     <div className="queue-strip">
-      <div className="queue-strip-head">队列 · {items.length}</div>
+      <div className="queue-strip-head">{t("队列")} · {items.length}</div>
       <div className="queue-strip-list" ref={listRef}>
         {items.map((item, index) => {
           const expanded = expandedId === item.id;
-          const firstLine = item.text.split("\n")[0].trim() || (item.images.length > 0 ? "[图片]" : "（空）");
+          const firstLine = item.text.split("\n")[0].trim() || (item.images.length > 0 ? t("[图片]") : t("（空）"));
           return (
             <div
               key={item.id}
@@ -65,8 +65,8 @@ export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReord
                 <button
                   type="button"
                   className="queue-grip"
-                  aria-label="拖动调整顺序"
-                  title="拖动调整顺序（聚焦后可用 ↑ ↓ 移动）"
+                  aria-label={t("拖动调整顺序")}
+                  title={t("拖动调整顺序（聚焦后可用 ↑ ↓ 移动）")}
                   onPointerDown={(event) => {
                     if (event.button !== 0) return;
                     event.preventDefault();
@@ -107,17 +107,17 @@ export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReord
                   type="button"
                   className="queue-item-main"
                   onClick={() => setExpandedId(expanded ? null : item.id)}
-                  title={expanded ? "收起" : "展开全文"}
+                  title={expanded ? t("收起") : t("展开全文")}
                 >
                   <span className="queue-item-text">{firstLine}</span>
                 </button>
-                {item.images.length > 0 && <span className="queue-item-badge">图×{item.images.length}</span>}
-                {item.text.length > 80 && <span className="queue-item-badge">{item.text.length}字</span>}
+                {item.images.length > 0 && <span className="queue-item-badge">{t("图×")}{item.images.length}</span>}
+                {item.text.length > 80 && <span className="queue-item-badge">{item.text.length}{t("字")}</span>}
                 {item.held?<span className="queue-item-badge">{t('待核对，不会自动重发')}</span>:item.sending?<span className="queue-item-badge">{t('正在等待发送回执')}</span>:<button type="button" className="queue-act is-primary" onClick={() => onInsert(item)}>
-                  {working ? "插入" : "发送"}
+                  {working ? t("插入") : t("发送")}
                 </button>}
                 <button type="button" className="queue-act" disabled={item.sending} onClick={() => onEdit(item)}>
-                  {item.held?t('核对后编辑'):'修改'}
+                  {item.held?t("核对后编辑"):t("修改")}
                 </button>
                 <button type="button" className="queue-act is-danger" disabled={item.sending} onClick={() => onRemove(item)}>
                   删除
@@ -125,11 +125,11 @@ export function QueueStrip({ items, working, onInsert, onEdit, onRemove, onReord
               </div>
               {expanded && (
                 <div className="queue-item-full">
-                  {item.text || "（无文本）"}
+                  {item.text || t("（无文本）")}
                   {item.images.length > 0 && (
                     <div className="queue-item-thumbs">
                       {item.images.map((img) => (
-                        <img key={img.id} src={img.preview} alt="队列图片" />
+                        <img key={img.id} src={img.preview} alt={t("队列图片")} />
                       ))}
                     </div>
                   )}

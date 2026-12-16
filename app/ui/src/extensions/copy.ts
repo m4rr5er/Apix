@@ -61,6 +61,8 @@ export const extensionEn: Record<string, string> = {
 	任务完成通知: "Task completion",
 	审批提醒: "Approval reminders",
 	会议纪要: "Meeting notes",
+	"用 diagram JSON 画框架图/架构图/流程图——Apix 前端把 diagram 围栏渲染成高质量的图。用户要求\"画图/框架图/架构图/流程图/关系图\"时必读。优先于 mermaid。": "Use diagram JSON to draw architecture, framework and flow diagrams — the Apix frontend renders diagram fences as high-quality visuals. Read this whenever the user asks for a diagram, architecture, flowchart or relationship chart. Prefer it over Mermaid.",
+	"Prepare a long session for context compaction. Tidies the workspace into a folders-only root with INDEX.md and LATEST-HANDOFF.md, keeps the handoff document current, and ends with the ready marker that triggers APIX's automatic compaction. Use when the user clicks APIX's \"压缩上下文\", or asks to compact context, hand off, wrap up, or checkpoint a long session.": "Prepare a long session for context compaction. Tidies the workspace into a folders-only root with INDEX.md and LATEST-HANDOFF.md, keeps the handoff document current, and ends with the ready marker that triggers APIX's automatic compaction. Use when the user clicks APIX's \"Compact context\", or asks to compact context, hand off, wrap up, or checkpoint a long session.",
 	"从会议转写中整理决策、负责人和待办事项。": "Extract decisions, owners and action items from meeting transcripts.",
 	"区分已确认决定和待讨论事项。输出会议摘要、决定清单和行动表，标注责任人和截止日；未提供的信息不要推测。":
 		"Separate decisions from open questions. Summarize the meeting, list decisions and action items with owners and deadlines. Never guess missing details.",

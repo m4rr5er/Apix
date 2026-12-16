@@ -253,8 +253,8 @@ function Directory({
 						>
 							<div className="row ident">
 								<Face p={x} />
-								<div className="cut" title={x.name}>
-									<b>{x.name}</b>
+								<div className="cut" title={ct(x.name)}>
+									<b>{ct(x.name)}</b>
 									{x.builtin && <em>{ct("内置")}</em>}
 									<small className="cut">{ct(x.role)}</small>
 								</div>
@@ -313,7 +313,7 @@ function Directory({
 							<i><MIcon name="edit" size={14} /></i>
 						</B>
 						<B c="personName" disabled={p.builtin && !isLeader(p)} onClick={() => show("edit", p)}>
-							{p.name}
+							{ct(p.name)}
 							{(!p.builtin || isLeader(p)) && <MIcon name="edit" />}
 						</B>
 						<small>{p.staff_kind==="project-leader" ? ct("专用项目 Leader")+" · "+p.role : ct(p.role)}</small>

@@ -97,6 +97,8 @@ GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native compan
 
 ## Settings center
 
+The English layer covers shared chat chrome, ordinary session timeline/composer/process rows, rich diagram/Mermaid controls, avatar field labels, built-in employee labels and skill presentation while leaving SKILL.md sources and storage schemas untouched. tests/EnglishCoverage.test.mjs scans literal t()/ct() keys across formal UI sources and checks avatar labels and toolPhrase behavior so new missing translations fail regression.
+
 UsagePage.tsx uses useT for its header, totals, model/day sections and empty states; English pluralization is handled per count. Relative activity time lives in companyTime.ts::relativeTime(ms, tr) so company pages, staff records and Sidebar share one formatter with the active translator. Directory/grid header labels stay single-line when English copy is longer. No IPC or storage schema changes are added by these presentation fixes.
 
 The usage preview pads the last 14 UTC calendar days with zero bars and formats estimates below one cent with four decimals (components/settings/policy.ts). Welcome backdrop rotation defaults to colored variants; the binary dither variant remains available only through an explicit localStorage pin. Memory UI calls staffPolicy.memoryFactText for display while core.md keeps its prompt-ready "- fact" lines.

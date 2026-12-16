@@ -36,9 +36,6 @@ export interface ToolPhrase {
   object?: string;
 }
 
-function phraseFor(verb: string, object: string | undefined): ToolPhrase {
-  return { verb, object };
-}
 
 /** Keyword → zh verb dictionary for host MCP tools (cua_*, browser_*) and common
  *  third-party extension tools. Order-sensitive: more specific keys first. */
@@ -63,14 +60,16 @@ const KEYWORD_PHRASES: ReadonlyArray<readonly [keyword: string, verb: string]> =
 /** Compose the semantic phrase for a tool call. Built-in tools get zh verb-object
  *  phrasing; keyword dictionary covers MCP/extension tools; fallback is the raw
  *  tool name plus its most readable argument. */
-export function getToolPhrase(toolName: string, input: Record<string, unknown> = {}): ToolPhrase {
+export function getToolPhrase(toolName: string, input: Record<string, unknown> = {}, tr: (s: string) => string = (s) => s): ToolPhrase {
+  const phraseFor = (verb: string, object: string | undefined) => ({ verb: tr(verb), object });
   const key = toolName.toLowerCase();
   const path = pickPath(input);
   const file = path ? filename(path) : undefined;
 
   if (key === "read") {
     if (!file) return phraseFor("读取文件", undefined);
-    const range = firstString(input.offset, input.start_line) !== undefined ? `（${firstString(input.offset, input.start_line)} 行起）` : "";
+    const offset = firstString(input.offset, input.start_line);
+    const range = offset === undefined ? "" : tr("行起") === "行起" ? `（${offset} 行起）` : ` (${tr("行起")} ${offset})`;
     return phraseFor("读取", `${file}${range}`);
   }
   if (key === "edit" || key === "multi_edit") {

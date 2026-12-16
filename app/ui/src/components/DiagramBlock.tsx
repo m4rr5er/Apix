@@ -6,34 +6,35 @@
 import { useEffect, useRef, useState, useContext } from "react";
 import { MermaidStreamingContext } from "./MermaidBlock";
 import { DiagramLightbox } from "./DiagramLightbox";
+import { useT } from "../i18n";
 
 type DslNode = { id: string; label: string };
 type DslEdge = { from: string; to: string; label?: string };
 type DslGroup = { id: string; label: string; nodes: string[] };
 type Dsl = { direction?: "TD" | "LR"; nodes: DslNode[]; edges?: DslEdge[]; groups?: DslGroup[] };
 
-function validate(raw: string): { ok: true; dsl: Dsl } | { ok: false; err: string } {
+function validate(raw: string, tr: (s: string) => string): { ok: true; dsl: Dsl } | { ok: false; err: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    return { ok: false, err: "JSON 解析失败：" + (e instanceof Error ? e.message : String(e)) };
+    return { ok: false, err: tr("JSON 解析失败：") + (e instanceof Error ? e.message : String(e)) };
   }
   const d = parsed as Dsl;
-  if (!d || typeof d !== "object") return { ok: false, err: "顶层必须是 JSON 对象" };
-  if (!Array.isArray(d.nodes) || d.nodes.length === 0) return { ok: false, err: "nodes 必须是非空数组" };
+  if (!d || typeof d !== "object") return { ok: false, err: tr("顶层必须是 JSON 对象") };
+  if (!Array.isArray(d.nodes) || d.nodes.length === 0) return { ok: false, err: tr("nodes 必须是非空数组") };
   const ids = new Set<string>();
   for (const n of d.nodes) {
-    if (!n || typeof n.id !== "string" || typeof n.label !== "string") return { ok: false, err: "每个 node 需要 id 与 label 字符串" };
-    if (ids.has(n.id)) return { ok: false, err: `节点 id 重复：${n.id}` };
+    if (!n || typeof n.id !== "string" || typeof n.label !== "string") return { ok: false, err: tr("每个 node 需要 id 与 label 字符串") };
+    if (ids.has(n.id)) return { ok: false, err: tr("节点 id 重复：") + n.id };
     ids.add(n.id);
   }
   for (const e of d.edges ?? []) {
-    if (!ids.has(e.from) || !ids.has(e.to)) return { ok: false, err: `边引用了不存在的节点：${e.from} → ${e.to}` };
+    if (!ids.has(e.from) || !ids.has(e.to)) return { ok: false, err: tr("边引用了不存在的节点：") + e.from + " → " + e.to };
   }
   for (const g of d.groups ?? []) {
-    if (!Array.isArray(g.nodes)) return { ok: false, err: `分组 ${g.id} 缺 nodes 数组` };
-    for (const ref of g.nodes) if (!ids.has(ref)) return { ok: false, err: `分组 ${g.label} 引用了不存在的节点：${ref}` };
+    if (!Array.isArray(g.nodes)) return { ok: false, err: tr("分组") + g.id + tr("缺 nodes 数组") };
+    for (const ref of g.nodes) if (!ids.has(ref)) return { ok: false, err: tr("分组") + g.label + tr("引用了不存在的节点：") + ref };
   }
   return { ok: true, dsl: d };
 }
@@ -452,6 +453,7 @@ async function renderDiagram(dsl: Dsl): Promise<string> {
 }
 
 export function DiagramBlock({ source }: { source: string }) {
+  const t = useT();
   const streaming = useContext(MermaidStreamingContext);
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -462,7 +464,7 @@ export function DiagramBlock({ source }: { source: string }) {
 
   useEffect(() => {
     if (streaming) return;
-    const v = validate(source);
+    const v = validate(source, t);
     if (!v.ok) {
       setError(v.err);
       setSvg(null);
@@ -486,7 +488,7 @@ export function DiagramBlock({ source }: { source: string }) {
         setError(null);
       } catch (e) {
         if (dead || seq !== seqRef.current) return;
-        setError("布局失败：" + (e instanceof Error ? e.message : String(e)));
+        setError(t("布局失败：") + (e instanceof Error ? e.message : String(e)));
       }
     })();
     return () => {
@@ -497,7 +499,7 @@ export function DiagramBlock({ source }: { source: string }) {
   if (streaming) {
     return (
       <div className="mmd-block mmd-pending">
-        <div className="mmd-pending-note">框架图绘制中…</div>
+        <div className="mmd-pending-note">{t("框架图绘制中…")}</div>
         <pre className="mmd-raw"><code>{source}</code></pre>
       </div>
     );
@@ -505,7 +507,7 @@ export function DiagramBlock({ source }: { source: string }) {
   if (error) {
     return (
       <div className="mmd-block mmd-error">
-        <div className="mmd-error-note">框架图有误：{error} — 显示源码</div>
+        <div className="mmd-error-note">{t("框架图有误：")}{error}{t(" — 显示源码")}</div>
         <pre className="mmd-raw"><code>{source}</code></pre>
       </div>
     );
@@ -520,15 +522,15 @@ export function DiagramBlock({ source }: { source: string }) {
   return (
     <div className="mmd-block">
       <div className="mmd-toolbar">
-        <button type="button" className="mmd-tool" onClick={() => setLightbox(true)}>放大查看</button>
+        <button type="button" className="mmd-tool" onClick={() => setLightbox(true)}>{t("放大查看")}</button>
         <button type="button" className="mmd-tool" onClick={() => {
           void navigator.clipboard.writeText(source);
           setCopied("src");
           window.setTimeout(() => setCopied((c) => (c === "src" ? null : c)), 1200);
-        }}>{copied === "src" ? "已复制" : "复制源码"}</button>
-        <button type="button" className="mmd-tool" onClick={() => void copyImageOf(svg, setCopied)}>{copied === "img" ? "已复制" : "复制图片"}</button>
+        }}>{copied === "src" ? t("已复制") : t("复制源码")}</button>
+        <button type="button" className="mmd-tool" onClick={() => void copyImageOf(svg, setCopied)}>{copied === "img" ? t("已复制") : t("复制图片")}</button>
       </div>
-      <div className="mmd-canvas dg-clickable" title="点击放大" onClick={() => setLightbox(true)} dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className="mmd-canvas dg-clickable" title={t("点击放大")} onClick={() => setLightbox(true)} dangerouslySetInnerHTML={{ __html: svg }} />
       {lightbox && (
         <DiagramLightbox svg={svg} onClose={() => setLightbox(false)} onCopyImage={() => void copyImageOf(svg, setCopied)} />
       )}

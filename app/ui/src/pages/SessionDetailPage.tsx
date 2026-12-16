@@ -549,7 +549,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     }
     for (const pr of arsenal.prompts) {
       if (pr.name.toLowerCase().includes(query)) {
-        items.push({ label: "/" + pr.name, detail: "提示词模板", insert: "/" + pr.name + " " });
+        items.push({ label: "/" + pr.name, detail: queueT("提示词模板"), insert: "/" + pr.name + " " });
       }
     }
     const capped = items.slice(0, 8);
@@ -979,7 +979,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         endedAt: now,
       };
       const marker: TimelineEntry | undefined = isAbort ? { key: nextKey(), role: "aborted", text: "" }
-        : failed ? { key: nextKey(), role: "error", text: errorMessage ?? "模型调用失败" } : undefined;
+        : failed ? { key: nextKey(), role: "error", text: errorMessage ?? queueT("模型调用失败") } : undefined;
       // remember what settled: a later segment of the same turn folds into it.
       // Terminal verdicts never fold — a failure is the end, and so is an
       // OPERATOR stop. A pi-initiated abort (compaction takes an abort to run)
@@ -1287,9 +1287,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         const replacement = res.text.trim();
         if (!nativeInsert(replacement, 0, draftRef.current.length)) setDraft(replacement);
       }
-      else if (res?.error) setErrorText(`优化失败：${res.error}`);
+      else if (res?.error) setErrorText(`${queueT("优化失败：")}${res.error}`);
     } catch (e) {
-      setErrorText(`优化失败：${String(e).slice(0, 80)}`);
+      setErrorText(`${queueT("优化失败：")}${String(e).slice(0, 80)}`);
     } finally {
       setEnhancing(false);
     }
@@ -1307,7 +1307,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // draft text + annotation lines, same family as the [N 张图片] note.
   const composeWire = (text: string, pastes: PasteChipData[]): string => composeQueueWire(text, pastes);
   const pasteNoteLines = (pastes: PasteChipData[]): string =>
-    pastes.map((p) => `[📄 粘贴文本 · ${p.chars.toLocaleString()} 字]`).join("\n");
+    pastes.map((p) => `[📄 ${queueT("粘贴文本")} · ${p.chars.toLocaleString()} ${queueT("字")}]`).join("\n");
 
   const buildAttachments = (outgoing: DeckImage[], pastes: PasteChipData[]) => {
     const atts: import("../atoms").BubbleAttachment[] = [];
@@ -1351,7 +1351,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       if (liveRun.current !== run) return false;
       clearRun();
       abortPendingRef.current = false;
-      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `发送失败：${String(e)}` }]);
+      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `${queueT("发送失败：")}${String(e)}` }]);
       return false;
     }
   };
@@ -1499,7 +1499,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         await bridge.piSteer(session.id, wire, imgs);
         return true;
       } catch (e) {
-        if(activeQueueId.current===session.id) setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `插入失败：${String(e)}` }]);
+        if(activeQueueId.current===session.id) setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `${queueT("插入失败：")}${String(e)}` }]);
         return false;
       }
     },()=>setQueue((prev) => prev.filter((q) => q.id !== item.id)));
@@ -1575,7 +1575,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         return idx >= 0 ? prev.slice(0, idx) : prev;
       });
     } catch (e) {
-      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `回退失败：${String(e)}` }]);
+      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `${queueT("回退失败：")}${String(e)}` }]);
     } finally {
       setBubbleBusy(false);
     }
@@ -1631,7 +1631,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         setTimeout(() => composerRef.current?.focus(), 120);
       }
     } catch (e) {
-      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `分叉失败：${String(e)}` }]);
+      setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `${queueT("分叉失败：")}${String(e)}` }]);
     } finally {
       setBubbleBusy(false);
     }
@@ -1664,7 +1664,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           // over the 25MiB guard or disk trouble — fall back to honest inline
           // insertion so nothing is lost; the composer survives, the user decides
           setDraft((prev) => prev + text);
-          setEntries((prevE) => [...prevE, { key: nextKey(), role: "error", text: `转录失败已回退为原文插入：${String(err)}` }]);
+          setEntries((prevE) => [...prevE, { key: nextKey(), role: "error", text: `${queueT("转录失败已回退为原文插入：")}${String(err)}` }]);
         });
       }
       return;
@@ -1825,7 +1825,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     setTimeout(() => bubble?.classList.remove("rail-flash"), 1000);
   };
 
-  const label = session.custom_title?.trim() || session.first_user_text?.trim() || (isDraft ? "新会话" : session.cwd);
+  const label = session.custom_title?.trim() || session.first_user_text?.trim() || (isDraft ? queueT("新会话") : session.cwd);
 
   // the meta strip is a TURN signature — exactly one per turn, on the final
   // assistant message. multi-message turns (narration interleaved with tool
@@ -2096,7 +2096,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         const fp = linkAsFilePath(typeof href === "string" ? href : undefined);
         if (fp) {
           const label = typeof children === "string" && children.trim() ? children : fileBaseName(fp);
-          return <FileChip path={fp} label={label} onMenu={(e, path) => openTlMenu(e, fileChipMenuItems(path))} />;
+          return <FileChip path={fp} label={label} onMenu={(e, path) => openTlMenu(e, fileChipMenuItems(path, queueT))} />;
         }
         return (
           <a href={href} target="_blank" rel="noreferrer">
@@ -2127,7 +2127,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // path-shaped
         const fp = !className ? textAsFilePath(text) : null;
         if (fp) {
-          return <FileChip path={fp} label={fileBaseName(fp)} onMenu={(e, path) => openTlMenu(e, fileChipMenuItems(path))} />;
+          return <FileChip path={fp} label={fileBaseName(fp)} onMenu={(e, path) => openTlMenu(e, fileChipMenuItems(path, queueT))} />;
         }
         // a prompt the model hands over verbatim: inline boxes are unreadable at
         // this length and cannot be grabbed in one gesture
@@ -2155,7 +2155,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           <div className="detail-hud">
             <div className="detail-hud-items">
               {stats?.tokens && railTurns.length >= 2 && (
-                <button type="button" className="detail-hud-item hud-dial-chip" data-tip={`会话表盘 · 全程 ${formatTokens(stats.tokens?.total ?? 0)} tok — 扫看每轮提示词，点击跳转`} onClick={() => setDialOpen(true)}>
+                <button type="button" className="detail-hud-item hud-dial-chip" data-tip={`${queueT("会话表盘")} · ${formatTokens(stats.tokens?.total ?? 0)} tok — ${queueT("扫看每轮提示词，点击跳转")}`} onClick={() => setDialOpen(true)}>
                   <MIcon name="history" size={20} />
                 </button>
               )}
@@ -2172,12 +2172,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           {loadState === "loading" && (
           <div className="state-block">
             <div className="state-spinner" />
-            <div className="state-title">正在读取会话…</div>
+            <div className="state-title">{queueT("正在读取会话…")}</div>
           </div>
         )}
         {loadState === "error" && (
           <div className="state-block state-error">
-            <div className="state-title">读取失败</div>
+            <div className="state-title">{queueT("读取失败")}</div>
             <div className="state-detail">{errorText}</div>
           </div>
         )}
@@ -2194,13 +2194,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         )}
         {loadState === "ready" && entries.length === 0 && !isDraft && (
           <div className="state-block">
-            <div className="state-title">空会话</div>
-            <div className="state-detail">发送一条消息开始对话。</div>
+            <div className="state-title">{queueT("空会话")}</div>
+            <div className="state-detail">{queueT("发送一条消息开始对话。")}</div>
           </div>
         )}
         {hiddenAbove > 0 && (
           <div className="lazy-spacer" style={{ height: spacerH }}>
-            <span>更早的 {hiddenAbove} 轮 · 向上滚动加载</span>
+            <span>{queueT("更早的")} {hiddenAbove} {queueT("轮 · 向上滚动加载")}</span>
           </div>
         )}
         {visibleList.map((item) => {
@@ -2226,9 +2226,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               className="tl-user-row"
               onContextMenu={(e) =>
                 openTlMenu(e, [
-                  { label: "复制", action: () => void navigator.clipboard.writeText(entry.text) },
+                  { label: queueT("复制"), action: () => void navigator.clipboard.writeText(entry.text) },
                   {
-                    label: "编辑重发",
+                    label: queueT("编辑重发"),
                     action: () => {
                       setDraft(entry.text);
                       composerRef.current?.focus();
@@ -2261,7 +2261,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <div key={entry.key} className="tl-abort-row">
               <span className="tl-abort-pill">
                 <MIcon name="pause" size={11} />
-                已被您手动停止
+                {queueT("已被您手动停止")}
               </span>
             </div>
           ) : entry.role === "error" ? (
@@ -2270,11 +2270,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               className="tl-error-card"
               onContextMenu={(e) =>
                 openTlMenu(e, [
-                  { label: "复制错误信息", action: () => void navigator.clipboard.writeText(entry.text) },
+                  { label: queueT("复制错误信息"), action: () => void navigator.clipboard.writeText(entry.text) },
                 ])
               }
             >
-              <span className="tl-error-label">错误</span>
+              <span className="tl-error-label">{queueT("错误")}</span>
               {entry.text}
             </div>
           ) : (
@@ -2293,7 +2293,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         })}
         {hiddenBelow > 0 && (
           <div className="lazy-spacer lazy-spacer-bottom" style={{ height: bottomSpacerH }}>
-            <span>更晚的 {hiddenBelow} 轮 · 向下滚动加载</span>
+            <span>{queueT("更晚的")} {hiddenBelow} {queueT("轮 · 向下滚动加载")}</span>
           </div>
         )}
         {working && <WorkingIndicator startMs={liveRun.current?.startedAt ?? 0} />}
@@ -2301,9 +2301,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         {tlMenu && <ContextMenu {...tlMenu} />}
         {pendingDelete && (
           <ConfirmDialog
-            title="删除这条消息？"
-            body="这条消息及其之后的所有内容将从会话中移除，此操作不可撤销。"
-            confirmLabel="删除"
+            title={queueT("删除这条消息？")}
+            body={queueT("这条消息及其之后的所有内容将从会话中移除，此操作不可撤销。")}
+            confirmLabel={queueT("删除")}
             danger
             onCancel={() => setPendingDelete(null)}
             onConfirm={() => {
@@ -2354,10 +2354,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             {ok && <span style={{ flex: "0 0 auto" }}>✓</span>}
             {failed && <span style={{ flex: "0 0 auto" }}>✕</span>}
             <span style={{ flex: "1 1 auto", minWidth: 0 }}>
-              {sendStatus.phase === "timeout_detected" && "检测到 pi 响应超时，正在诊断…"}
+              {sendStatus.phase === "timeout_detected" && queueT("检测到 pi 响应超时，正在诊断…")}
               {sendStatus.phase === "retrying" &&
-                "正在重试 " + (sendStatus.attempt ?? 1) + "/" + (sendStatus.maxAttempts ?? 3) + " · 已等待 " + elapsedSec + "s"}
-              {ok && "已恢复——消息确认送达"}
+                queueT("正在重试") + " " + (sendStatus.attempt ?? 1) + "/" + (sendStatus.maxAttempts ?? 3) + " · " + queueT("已等待") + " " + elapsedSec + "s"}
+              {ok && queueT("已恢复——消息确认送达")}
               {failed && queueT("没有收到发送回执。请先核对会话，避免重复发送。")}
             </span>
             {failed && (
@@ -2378,7 +2378,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                     })();
                   }}
                 >
-                  重连宿主
+                  {queueT("重连宿主")}
                 </button>
                 <button
                   style={{
@@ -2387,7 +2387,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   }}
                   onClick={() => setSendStatus(null)}
                 >
-                  放弃
+                  {queueT("放弃")}
                 </button>
               </span>
             )}
@@ -2399,7 +2399,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             floats over the timeline regardless of how tall the input grows.
             it appears only when unseen content exists below — a button that
             scrolls to where you already are is decoration */}
-        <button type="button" ref={fabRef} className="scroll-end-fab" data-tip="回到底部" onClick={scrollToEndSmooth}>
+        <button type="button" ref={fabRef} className="scroll-end-fab" data-tip={queueT("回到底部")} onClick={scrollToEndSmooth}>
           <MIcon name="swipe_down" size={17} />
         </button>
         {/* workspace picker rides ABOVE the card — it's a property of the
@@ -2414,7 +2414,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               <div className="composer-picker">
                 <button
                   className="composer-ctl ws-chip"
-                  data-tip="选择工作区——会话的第一条消息将在此落地"
+                  data-tip={queueT("选择工作区——会话的第一条消息将在此落地")}
                   onClick={() => setOpenMenu(openMenu === "workspace" ? null : "workspace")}
                 >
                   <svg className="composer-ctl-icon" width="18" height="18" viewBox="0 -960 960 960" fill="currentColor"><path d="M145.09-145.87q-32.51 0-55.87-23.85-23.35-23.86-23.35-55.37v-509.82q0-31.74 23.35-55.76 23.36-24.03 55.87-24.03h269.69L481-747.91h333.91q31.74 0 55.76 23.85 24.03 23.86 24.03 55.36v443.61q0 31.51-24.03 55.37-24.02 23.85-55.76 23.85H145.09Zm0-79.22h669.82V-668.7H448.09l-66.22-66.21H145.09v509.82Zm0 0v-509.82 509.82Z"/></svg>
@@ -2423,7 +2423,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 </button>
                 {openMenu === "workspace" && (
                   <div className="composer-menu composer-menu-down ws-menu">
-                    <div className="composer-menu-title">工作区——会话落地目录</div>
+                    <div className="composer-menu-title">{queueT("工作区——会话落地目录")}</div>
                     <div className="composer-menu-scroll">
                       {projects.map((p) => (
                         <button
@@ -2438,7 +2438,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       ))}
                     </div>
                     <button className="composer-menu-item ws-create-entry" onClick={() => void createWorkspace()}>
-                      <span className="composer-menu-item-label">+ 新建工作区…</span>
+                      <span className="composer-menu-item-label">{queueT("+ 新建工作区…")}</span>
                     </button>
                   </div>
                 )}
@@ -2453,12 +2453,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             return (
               <div className={"composer-identity-bar" + (identityRespawning ? " is-respawning" : "")}>
                 <PortraitImage className="cib-av" avatar={emp?.avatar ?? null} name={bound?.name} />
-                <span className="cib-text">以<strong className="cib-name">「{bound?.name}」</strong>的身份回答</span>
+                <span className="cib-text">{queueT("以")}<strong className="cib-name">「{bound?.name}」</strong>{queueT("的身份回答")}</span>
                 <span className="cib-grow" />
                 <button
                   className="cib-x"
-                  data-tip="解除身份"
-                  aria-label="解除身份"
+                  data-tip={queueT("解除身份")}
+                  aria-label={queueT("解除身份")}
                   onClick={() => pickEmployee(null)}
                 >
                   ✕
@@ -2495,7 +2495,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   onClick={() => applyMention(item)}
                 >
                   <span className="slash-item-label num-mono">{item.label}</span>
-                  <span className="slash-item-detail">{item.isDir ? "目录" : "文件"}</span>
+                  <span className="slash-item-detail">{item.isDir ? queueT("目录") : queueT("文件")}</span>
                 </button>
               ))}
             </div>
@@ -2537,7 +2537,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               onContextMenu={(e) => {
                 const items = [
                   {
-                    label: "粘贴",
+                    label: queueT("粘贴"),
                     action: () => {
                       void navigator.clipboard.readText().then((text) => {
                         if (text) insertAtCaret(text);
@@ -2545,14 +2545,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                     },
                   },
                   {
-                    label: "全选",
+                    label: queueT("全选"),
                     action: () => {
                       composerRef.current?.focus();
                       composerRef.current?.select();
                     },
                   },
                   {
-                    label: "清空",
+                    label: queueT("清空"),
                     disabled: !draft,
                     action: () => {
                       const el = composerRef.current;
@@ -2568,7 +2568,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   items.push({ divider: true } as never);
                   for (const p of phrases.slice(0, 6)) {
                     items.push({
-                      label: `常用语：${p.length > 18 ? p.slice(0, 18) + "…" : p}`,
+                      label: `${queueT("常用语：")}${p.length > 18 ? p.slice(0, 18) + "…" : p}`,
                       action: () => insertAtCaret(p),
                     } as never);
                   }
@@ -2589,10 +2589,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               className="composer-input"
             placeholder={
               working
-                ? "pi 正在工作…"
+                ? queueT("pi 正在工作…")
                 : shiftSends
-                  ? "输入消息，Shift+Enter 发送，Enter 换行"
-                  : "输入消息，Enter 发送，Shift+Enter 换行"
+                  ? queueT("输入消息，Shift+Enter 发送，Enter 换行")
+                  : queueT("输入消息，Enter 发送，Shift+Enter 换行")
             }
             value={draft}
             onChange={(e) => {
@@ -2725,7 +2725,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <div className="composer-picker">
               <button
                 className="composer-ctl composer-ctl-icononly"
-                data-tip="添加——技能 / 数字员工"
+                data-tip={queueT("添加——技能 / 数字员工")}
                 onClick={() => { const n = openMenu === "plus" ? null : "plus"; setOpenMenu(n); if (n === "plus") setPlusSection(null); }}
               >
                 <MIcon name="add_heavy" size={20} />
@@ -2739,20 +2739,20 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                           the model picker's provider-first cascade */}
                       <button className="composer-menu-item plus-entry" onClick={() => setPlusSection("skills")}>
                         <span className="composer-menu-item-label">skills</span>
-                        <span className="composer-menu-item-detail">插入 / 命令到光标处</span>
+                        <span className="composer-menu-item-detail">{queueT("插入 / 命令到光标处")}</span>
                       </button>
                       <button className="composer-menu-item plus-entry" onClick={() => setPlusSection("employees")}>
-                        <span className="composer-menu-item-label">数字员工</span>
-                        <span className="composer-menu-item-detail">AI 将用该员工的身份工作和回答</span>
+                        <span className="composer-menu-item-label">{queueT("数字员工")}</span>
+                        <span className="composer-menu-item-detail">{queueT("AI 将用该员工的身份工作和回答")}</span>
                       </button>
                     </>
                   )}
                   {plusSection === "skills" && (
                     <>
                       <button className="composer-menu-item plus-back" onClick={() => setPlusSection(null)}>
-                        <span className="composer-menu-item-label">← 返回</span>
+                        <span className="composer-menu-item-label">{queueT("← 返回")}</span>
                       </button>
-                      {arsenalSkills.length === 0 && <div className="composer-menu-empty">暂无技能</div>}
+                      {arsenalSkills.length === 0 && <div className="composer-menu-empty">{queueT("暂无技能")}</div>}
                       <div className="composer-menu-scroll">
                         {arsenalSkills.map((s) => (
                           <button key={s.name} className="composer-menu-item" data-tip={s.description || s.name}
@@ -2766,15 +2766,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   {plusSection === "employees" && (
                     <>
                       <button className="composer-menu-item plus-back" onClick={() => setPlusSection(null)}>
-                        <span className="composer-menu-item-label">← 返回</span>
+                        <span className="composer-menu-item-label">{queueT("← 返回")}</span>
                       </button>
                       {session && sessionEmployeeBindings.get(session.id) && (
                         <button className="composer-menu-item" onClick={() => pickEmployee(null)}>
-                          <span className="composer-menu-item-label">解除身份</span>
-                          <span className="composer-menu-item-detail">回到通用助手</span>
+                          <span className="composer-menu-item-label">{queueT("解除身份")}</span>
+                          <span className="composer-menu-item-detail">{queueT("回到通用助手")}</span>
                         </button>
                       )}
-                      {employeeList.length === 0 && <div className="composer-menu-empty">{employeesLoaded ? "还没有数字员工——去「数字员工」页招纳" : "加载中…"}</div>}
+                      {employeeList.length === 0 && <div className="composer-menu-empty">{employeesLoaded ? queueT("还没有数字员工——去「数字员工」页招纳") : queueT("加载中…")}</div>}
                       <div className="composer-menu-scroll">
                         {employeeList.map((e) => {
                           const bound = sessionEmployeeBindings.get(session.id)?.employeeId === e.id;
@@ -2785,7 +2785,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                                 <PortraitImage className="ident-av" avatar={e.avatar} name={e.name} />
                                 {e.name}
                               </span>
-                              <span className="composer-menu-item-detail">{bound ? "已启用" : e.role}</span>
+                              <span className="composer-menu-item-detail">{bound ? queueT("已启用") : e.role}</span>
                             </button>
                           );
                         })}
@@ -2801,7 +2801,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <div className="composer-picker">
               <button
                 className="composer-ctl composer-ctl-icononly"
-                data-tip={"安全模式：" + (secLevels.find((l) => l.id === secLevel)?.name ?? secLevel) + "——点击切换"}
+                data-tip={queueT("安全模式：") + (secLevels.find((l) => l.id === secLevel)?.name ?? secLevel) + queueT("——点击切换")}
                 onClick={() => setOpenMenu(openMenu === "mode" ? null : "mode")}
               >
                 {/* genuine google originals: shield_locked / verified_user /
@@ -2830,15 +2830,15 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <div className="composer-picker">
               <button
                 className="composer-ctl composer-ctl-icononly"
-                data-tip="常用语——点击插入到光标处"
+                data-tip={queueT("常用语——点击插入到光标处")}
                 onClick={() => setOpenMenu(openMenu === "phrases" ? null : "phrases")}
               >
                 <MIcon name="docs_add_on" size={18} />
               </button>
               {openMenu === "phrases" && (
                 <div className="composer-menu composer-menu-up">
-                  <div className="composer-menu-title">常用语——点击插入到光标处</div>
-                  {phrases.length === 0 && <div className="composer-menu-empty">还没有常用语——在下方添加</div>}
+                  <div className="composer-menu-title">{queueT("常用语——点击插入到光标处")}</div>
+                  {phrases.length === 0 && <div className="composer-menu-empty">{queueT("还没有常用语——在下方添加")}</div>}
                   <div className="composer-menu-scroll">
                     {phrases.map((p, i) => (
                       <div key={i} className="composer-menu-item phrase-row">
@@ -2850,13 +2850,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                         </button>
                         {phraseConfirmIdx === i ? (
                           <span className="phrase-confirm">
-                            <button className="phrase-confirm-yes" data-tip="确认删除"
-                              onClick={() => { persistPhrases(phrases.filter((_, j) => j !== i)); setPhraseConfirmIdx(null); }}>删</button>
-                            <button className="phrase-confirm-no" data-tip="取消"
-                              onClick={() => setPhraseConfirmIdx(null)}>留</button>
+                            <button className="phrase-confirm-yes" data-tip={queueT("确认删除")}
+                              onClick={() => { persistPhrases(phrases.filter((_, j) => j !== i)); setPhraseConfirmIdx(null); }}>{queueT("删")}</button>
+                            <button className="phrase-confirm-no" data-tip={queueT("取消")}
+                              onClick={() => setPhraseConfirmIdx(null)}>{queueT("留")}</button>
                           </span>
                         ) : (
-                          <button className="phrase-delete" data-tip="删除"
+                          <button className="phrase-delete" data-tip={queueT("删除")}
                             onClick={() => setPhraseConfirmIdx(i)}>×</button>
                         )}
                       </div>
@@ -2865,7 +2865,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   <div className="phrase-add">
                     <input
                       className="composer-menu-input"
-                      placeholder="输入新的常用语，Enter 保存"
+                      placeholder={queueT("输入新的常用语，Enter 保存")}
                       value={phraseDraft}
                       onChange={(e) => setPhraseDraft(e.target.value)}
                       onKeyDown={(e) => {
@@ -2890,7 +2890,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               <button
                 className="composer-ctl composer-text-ctl"
                 aria-expanded={openMenu === "model"}
-                data-tip="选择模型——新会话在 spawn 时生效，活会话立即热切换"
+                data-tip={queueT("选择模型——新会话在 spawn 时生效，活会话立即热切换")}
                 onClick={() => {
                   const next = openMenu === "model" ? null : "model";
                   setOpenMenu(next);
@@ -2901,7 +2901,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 }}
               >
                 <MIcon name="model" size={18} />
-                <span className="composer-ctl-label">{displayModel ? prettyModelKey(displayModel) : "默认模型"}</span>
+                <span className="composer-ctl-label">{displayModel ? prettyModelKey(displayModel) : queueT("默认模型")}</span>
               </button>
               {openMenu === "model" && (
                 <>
@@ -2922,7 +2922,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       if (groups.length === 0) {
                         return (
                           <div className="composer-menu-empty">
-                            {modelPoolLoaded ? "模型池为空——先去 设置 → 模型 配置供应商" : "加载中…"}
+                            {modelPoolLoaded ? queueT("模型池为空——先去 设置 → 模型 配置供应商") : queueT("加载中…")}
                           </div>
                         );
                       }
@@ -2992,19 +2992,19 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <button
               className={`composer-ctl composer-enhance composer-ctl-icononly${enhancing ? " is-busy" : ""}`}
               disabled={!draft.trim() || enhancing}
-              data-tip={enhancing ? "优化中…" : "提示词优化——把粗糙的草稿改写成更清晰的指令"}
+              data-tip={enhancing ? queueT("优化中…") : queueT("提示词优化——把粗糙的草稿改写成更清晰的指令")}
               onClick={() => void runEnhance()}
             >
               <svg className={`composer-ctl-icon${enhancing ? " composer-enhance-spin" : ""}`} width="18" height="18" viewBox="0 -960 960 960" fill="currentColor"><path d="m375-120 13-82h93l89-556H439l-33 200h-85l46-282h518l-46 282h-85l32-200H655l-89 556h93l-13 82H375ZM154-700l10-60h129l-10 60H154Zm-26 165 10-60h129l-10 60H128ZM75-205l10-60h229l-9 60H75Zm27-165 10-60h229l-10 60H102Z"/></svg>
                           </button>
 
             {working ? (
-              <button className="composer-send is-stop" onClick={() => void abort()} data-tip="中断" aria-label="中断">
+              <button className="composer-send is-stop" onClick={() => void abort()} data-tip={queueT("中断")} aria-label={queueT("中断")}>
                 {/* 谷歌 Material Symbols · stop（实心圆角方块） */}
                 <MIcon name="stop" size={16} />
               </button>
             ) : (
-              <button className="composer-send" onClick={() => void send()} disabled={reviewedSession !== session.id || (!draft.trim() && images.length === 0)} data-tip="发送" aria-label="发送">
+              <button className="composer-send" onClick={() => void send()} disabled={reviewedSession !== session.id || (!draft.trim() && images.length === 0)} data-tip={queueT("发送")} aria-label={queueT("发送")}>
                 <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor"><path d="M433-135v-510L201-413l-66-67 345-346 346 346-67 67-232-232v510h-94Z"/></svg>
               </button>
             )}
@@ -3013,11 +3013,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         </div>
               {stats?.tokens && railTurns.length > 0 && (
           <div className="composer-stats num-mono">
-            <span>{railTurns.length} 轮</span>
+            <span>{railTurns.length} {queueT("轮")}</span>
             <span className="composer-stats-sep">|</span>
-            <span>缓存命中 {Math.round(((stats.tokens.cacheRead ?? 0) / Math.max((stats.tokens.input ?? 0) + (stats.tokens.cacheRead ?? 0), 1)) * 100)}%</span>
+            <span>{queueT("缓存命中")} {Math.round(((stats.tokens.cacheRead ?? 0) / Math.max((stats.tokens.input ?? 0) + (stats.tokens.cacheRead ?? 0), 1)) * 100)}%</span>
             <span className="composer-stats-sep">|</span>
-            <span>输入 {formatTokens(stats.tokens.input ?? 0)} tok · 输出 {formatTokens(stats.tokens.output ?? 0)} tok</span>
+            <span>{queueT("输入")} {formatTokens(stats.tokens.input ?? 0)} tok · {queueT("输出")} {formatTokens(stats.tokens.output ?? 0)} tok</span>
             {typeof stats.cost === "number" && stats.cost > 0 && (
               <>
                 <span className="composer-stats-sep">|</span>
@@ -3041,7 +3041,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   </svg>
                   <span className="composer-stats-pop">
                     <span className="csp-row csp-titleline">
-                      <span>上下文已用 {pct === null ? "" : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`}</span>
+                      <span>{queueT("上下文已用")} {pct === null ? "" : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`}</span>
                       <span>~{formatTokens(cu!.tokens!)} / {formatTokens(cu!.contextWindow)}</span>
                     </span>
                     {(() => {
@@ -3062,21 +3062,21 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                             <span className="csp-seg csp-seg-tool" style={{ width: `${(toolTok / sum) * 100}%` }} />
                             <span className="csp-seg csp-seg-conv" style={{ width: `${(convTok / sum) * 100}%` }} />
                           </span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-sys" />系统</span><span>~{formatTokens(sysTok)}</span></span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-tool" />工具</span><span>~{formatTokens(toolTok)}</span></span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-conv" />对话</span><span>~{formatTokens(convTok)}</span></span>
+                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-sys" />{queueT("系统")}</span><span>~{formatTokens(sysTok)}</span></span>
+                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-tool" />{queueT("工具")}</span><span>~{formatTokens(toolTok)}</span></span>
+                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-conv" />{queueT("对话")}</span><span>~{formatTokens(convTok)}</span></span>
                         </>
                       );
                     })()}
                     <span className="csp-gap" />
-                    <span className="csp-row"><span>上下文占用</span><span>{pct === null ? "未知" : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`} / {formatTokens(cu!.tokens!)} / {formatTokens(cu!.contextWindow)}</span></span>
-                    <span className="csp-row"><span>输入/输出 tokens</span><span>{formatTokens(stats.tokens.input ?? 0)} / {formatTokens(stats.tokens.output ?? 0)}</span></span>
-                    <span className="csp-row"><span>缓存读/写</span><span>读 {formatTokens(stats.tokens.cacheRead ?? 0)} / 写 {formatTokens(stats.tokens.cacheWrite ?? 0)}</span></span>
-                    <span className="csp-row"><span>缓存总量</span><span>{formatTokens((stats.tokens.cacheRead ?? 0) + (stats.tokens.cacheWrite ?? 0))}</span></span>
+                    <span className="csp-row"><span>{queueT("上下文占用")}</span><span>{pct === null ? queueT("未知") : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`} / {formatTokens(cu!.tokens!)} / {formatTokens(cu!.contextWindow)}</span></span>
+                    <span className="csp-row"><span>{queueT("输入/输出 tokens")}</span><span>{formatTokens(stats.tokens.input ?? 0)} / {formatTokens(stats.tokens.output ?? 0)}</span></span>
+                    <span className="csp-row"><span>{queueT("缓存读/写")}</span><span>{queueT("读")} {formatTokens(stats.tokens.cacheRead ?? 0)} / {queueT("写")} {formatTokens(stats.tokens.cacheWrite ?? 0)}</span></span>
+                    <span className="csp-row"><span>{queueT("缓存总量")}</span><span>{formatTokens((stats.tokens.cacheRead ?? 0) + (stats.tokens.cacheWrite ?? 0))}</span></span>
                     {(stats.hitRateSnapshots ?? 0) > 0 && (
                       <>
-                        <span className="csp-row"><span>最新命中率</span><span>{Math.round((stats.latestHitRate ?? 0) * 100)}%</span></span>
-                        <span className="csp-row"><span>会话平均命中率</span><span>{Math.round((stats.avgHitRate ?? 0) * 100)}%（{stats.hitRateSnapshots} 次快照）</span></span>
+                        <span className="csp-row"><span>{queueT("最新命中率")}</span><span>{Math.round((stats.latestHitRate ?? 0) * 100)}%</span></span>
+                        <span className="csp-row"><span>{queueT("会话平均命中率")}</span><span>{Math.round((stats.avgHitRate ?? 0) * 100)}% ({stats.hitRateSnapshots} {queueT("次快照")})</span></span>
                       </>
                     )}
                     {/* manual compaction: the button sends a VISIBLE instruction
@@ -3090,11 +3090,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                       disabled={working}
                       onClick={() =>
                         void send(
-                          "请执行上下文交接流程：严格按照 apix-context-handoff skill 的四步走完——整理工作区文件、更新交接文档、确认无遗漏后，在回复末尾输出 [[APIX-HANDOFF-READY]] 标记。压缩会由系统自动触发，你不要自己发起压缩。",
+                          queueT("请执行上下文交接流程：严格按照 apix-context-handoff skill 的四步走完——整理工作区文件、更新交接文档、确认无遗漏后，在回复末尾输出 [[APIX-HANDOFF-READY]] 标记。压缩会由系统自动触发，你不要自己发起压缩。"),
                         )
                       }
                     >
-                      压缩上下文
+                      {queueT("压缩上下文")}
                     </button>
                   </span>
                 </span>
@@ -3238,13 +3238,14 @@ const AssistantRow = memo(function AssistantRow({
   onMenu: (e: React.MouseEvent, items: { label: string; disabled?: boolean; action: () => void }[]) => void;
   onRegenerate: (entryKey: number) => void;
 }) {
+  const t = useT();
   return (
     <div
       className={`tl-assistant${entry.streaming ? " is-streaming" : ""}`}
       onContextMenu={(e) =>
         onMenu(e, [
-          { label: "复制 Markdown 源文", action: () => void navigator.clipboard.writeText(entry.text) },
-          { label: "重新生成", disabled: working, action: () => onRegenerate(entry.key) },
+          { label: t("复制 Markdown 源文"), action: () => void navigator.clipboard.writeText(entry.text) },
+          { label: t("重新生成"), disabled: working, action: () => onRegenerate(entry.key) },
         ])
       }
     >
@@ -3257,7 +3258,7 @@ const AssistantRow = memo(function AssistantRow({
       {entry.meta && !entry.streaming && isFinal && (
         <div className="tl-turn-meta">
           {entry.meta.model && <span>{entry.meta.model}{entry.meta.level ? ` · ${entry.meta.level}` : ""}</span>}
-          {(turnDurationMs ?? entry.meta.durationMs) ? <span>共 {formatDuration(turnDurationMs ?? entry.meta.durationMs ?? 0)}</span> : null}
+          {(turnDurationMs ?? entry.meta.durationMs) ? <span>{t("共")} {formatDuration(turnDurationMs ?? entry.meta.durationMs ?? 0)}</span> : null}
           {entry.meta.endedAt ? <span>{formatEndedAt(entry.meta.endedAt)}</span> : null}
         </div>
       )}
@@ -3292,33 +3293,35 @@ const ProcessGroup = memo(function ProcessGroup({
   durationMs?: number;
   sessionPath?: string;
 }) {
+  const t = useT();
   const thinkCount = entries.filter((e) => e.role === "thinking").length;
   const toolCount = entries.filter((e) => e.role === "tool").length;
   const failCount = entries.filter((e) => e.role === "tool" && e.tool?.is_error).length;
   const stats: string[] = [];
-  if (thinkCount > 0) stats.push(`${thinkCount} 思考`);
-  if (toolCount > 0) stats.push(`${toolCount} 工具`);
+  const english = t("工具") === "Tools";
+  if (thinkCount > 0) stats.push(english ? `${thinkCount} thinking` : `${thinkCount} 思考`);
+  if (toolCount > 0) stats.push(english ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : `${toolCount} 工具`);
   if (durationMs) stats.push(fmtMs(durationMs));
   // the band's memory anchor: the last thing the turn actually DID — a tool
   // action if there was one, else the tail of the final narration
   const lastTool = [...entries].reverse().find((e) => e.role === "tool" && e.tool);
   const lastNarration = [...entries].reverse().find((e) => e.role === "assistant" && e.text.trim());
   const lastAction = lastTool?.tool
-    ? `${getToolPhrase(lastTool.tool.name, lastTool.tool.args ?? {}).verb} ${lastTool.tool.summary ?? ""}`.trim()
+    ? `${getToolPhrase(lastTool.tool.name, lastTool.tool.args ?? {}, t).verb} ${lastTool.tool.summary ?? ""}`.trim()
     : (lastNarration?.text.trim().split("\n").find((l) => l.trim()) ?? "").slice(0, 80);
   return (
     <div className={`tp-artifact${open ? " is-open" : ""}`}>
       <button type="button" className="tp-band" onClick={onToggle}>
         <span className="proc-chevron"><MIcon name={open ? "keyboard_double_arrow_down" : "keyboard_arrow_right"} size={14} /></span>
         <span className="tp-gear"><MIcon name="settings" size={13} /></span>
-        <span className="tp-title">执行过程</span>
+        <span className="tp-title">{t("执行过程")}</span>
         <span className="tp-stats">{stats.join(" · ")}</span>
         
-        {aborted && <span className="tp-aborted"><MIcon name="pause" size={10} />已中断</span>}
+        {aborted && <span className="tp-aborted"><MIcon name="pause" size={10} />{t("已中断")}</span>}
       </button>
       {!open && lastAction && (
         <div className="tp-last" onClick={onToggle}>
-          <span className="tp-last-label">最后</span>
+          <span className="tp-last-label">{t("最后")}</span>
           <span className="tp-last-text">{lastAction}</span>
         </div>
       )}
@@ -3359,6 +3362,7 @@ const ProcessGroup = memo(function ProcessGroup({
 /// Thinking process — lightweight collapsible row, collapsed by default.
 /// Quiet typography: the work narrative, dimmed but readable on demand.
 function ThinkingRow({ text, streaming, thinkMs, thinkStartMs }: { text: string; streaming?: boolean; thinkMs?: number; thinkStartMs?: number }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   // streaming rows carry a live clock: the label ticks elapsed tenths so the
   // user watches reasoning cost accumulate instead of wondering whether the
@@ -3379,7 +3383,7 @@ function ThinkingRow({ text, streaming, thinkMs, thinkStartMs }: { text: string;
       <button className="thinking-trigger" onClick={() => setOpen(!open)}>
         <span className="proc-chevron"><MIcon name={open ? "keyboard_double_arrow_down" : "keyboard_arrow_right"} size={14} /></span>
         <span className="thinking-label">
-          {streaming ? `正在思考 ${fmtMs(liveMs ?? 0)}` : thinkMs ? `思考了 ${fmtMs(thinkMs)}` : "思考过程"}
+          {streaming ? `${t("正在思考")} ${fmtMs(liveMs ?? 0)}` : thinkMs ? `${t("思考了")} ${fmtMs(thinkMs)}` : t("思考过程")}
         </span>
         {!open && clipped && <span className="thinking-preview">{clipped}</span>}
       </button>
@@ -3429,6 +3433,7 @@ async function fetchToolImage(sessionPath: string, toolCallId: string): Promise<
 /// (proximity, not exile at the row's far edge). loading is a quiet pulse in
 /// the frame; failure removes the chip entirely.
 function ToolImgThumb({ sessionPath, toolCallId, caption }: { sessionPath?: string; toolCallId: string; caption: string }) {
+  const t = useT();
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [lightbox, setLightbox] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -3457,7 +3462,7 @@ function ToolImgThumb({ sessionPath, toolCallId, caption }: { sessionPath?: stri
         ref={ref}
         role="button"
         className={`tool-img-thumb${url ? " is-loaded" : ""}`}
-        data-tip="查看 AI 当时看到的图"
+        data-tip={t("查看 AI 当时看到的图")}
         onClick={(e) => { e.stopPropagation(); if (url) setLightbox(true); }}
       >
         {url ? <img src={url} alt="" draggable={false} /> : <span className="tool-img-thumb-pulse" />}
@@ -3491,19 +3496,19 @@ function ToolRow({ tool, sessionPath }: { tool: NonNullable<import("../atoms").T
     return () => clearInterval(id);
   }, [running]);
   const liveMs = running && tool.startMs ? Date.now() - tool.startMs : undefined;
-  const phrase = getToolPhrase(tool.name, tool.args ?? {});
+  const phrase = getToolPhrase(tool.name, tool.args ?? {}, t);
   // Model-initiated skill load: read tool on a SKILL.md reads as cognition
   const skillName = readSkillName(tool);
   const diff = toolDiffTarget(tool.name, tool.args);
   const isShell = ["bash", "shell", "cmd", "powershell", "run"].includes(tool.name.toLowerCase());
   const titleParts = [skillName ? `skill:${skillName}` : tool.name, tool.summary];
-  if (!running && tool.duration_ms !== undefined) titleParts.push(`耗时 ${(tool.duration_ms / 1000).toFixed(1)}s`);
+  if (!running && tool.duration_ms !== undefined) titleParts.push(`${t("耗时")} ${(tool.duration_ms / 1000).toFixed(1)}s`);
   return (
     <div className={`tool-row${open ? " is-open" : ""}${tool.is_error ? " is-error" : ""}${running ? " is-running" : ""}`}>
       <button className="tool-trigger" onClick={() => setOpen(!open)} data-tip={titleParts.filter(Boolean).join("\n")} aria-expanded={open}>
         <span className="proc-chevron"><MIcon name={open ? "keyboard_double_arrow_down" : "keyboard_arrow_right"} size={14} /></span>
         <span className="tool-verb">{skillName ? `skill:${skillName}` : phrase.verb}</span>
-        {tool.is_error && <span className="tool-badge-error">失败</span>}
+        {tool.is_error && <span className="tool-badge-error">{t("失败")}</span>}
         {(phrase.object || tool.summary) && !skillName && (
           <span className="tool-object" data-tip={phrase.object || tool.summary}>
             {phrase.object || tool.summary}
@@ -3539,7 +3544,7 @@ function ToolRow({ tool, sessionPath }: { tool: NonNullable<import("../atoms").T
               !diff && <pre className="tool-result">{tool.result_text}</pre>
             )
           )}
-          {!tool.result_text && !diff && <div className="tool-result-empty">{running ? "执行中…" : "（无输出文本）"}</div>}
+          {!tool.result_text && !diff && <div className="tool-result-empty">{running ? t("执行中…") : t("（无输出文本）")}</div>}
         </div>
       )}
     </div>
