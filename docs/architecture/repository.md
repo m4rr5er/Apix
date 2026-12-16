@@ -97,6 +97,8 @@ GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native compan
 
 ## Settings center
 
+The Approval inbox uses the same company language switch as the roster and rooms; HR preset drafts build their separator through ct() so English uses ASCII punctuation while Chinese retains its full-width comma. No storage or IPC changes were needed for the pending-memory decision path.
+
 The English layer covers shared chat chrome, ordinary session timeline/composer/process rows, rich diagram/Mermaid controls, avatar field labels, built-in employee labels and skill presentation while leaving SKILL.md sources and storage schemas untouched. tests/EnglishCoverage.test.mjs scans literal t()/ct() keys across formal UI sources and checks avatar labels and toolPhrase behavior so new missing translations fail regression.
 
 UsagePage.tsx uses useT for its header, totals, model/day sections and empty states; English pluralization is handled per count. Relative activity time lives in companyTime.ts::relativeTime(ms, tr) so company pages, staff records and Sidebar share one formatter with the active translator. Directory/grid header labels stay single-line when English copy is longer. No IPC or storage schema changes are added by these presentation fixes.

@@ -152,6 +152,16 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第九轮：非空待我确认、英文群聊/私聊/HR 房间与设置交互
+
+基线 `bf56c95`。从正式提交新建 C:/tmp/apix-joint69 隔离副本（com.apix.joint69、临时 AppData/WebView2、规范化笔记本目录、隔离 Git 项目、fixture 模型与英文命名的测试员工），真实运行 Tauri 2 / WebView2 / Rust / SQLite / pi-host / SDK；周期内不调用模型，不使用安装版、真实数据、真实设备或外部消息。
+
+真实桌面流程覆盖：切换 English 后员工目录无中文残留；通过 UI 新建 Release crew 群聊，选择离线项目与独立工作树、填写称呼，核对群房间、房间设置弹层和成员工作台面板全部英文；在隔离测试库中注入两条 pending 全局记忆后重载界面，待我确认页显示 2 条待审批与侧栏角标 2，点“Save memory”接受第一条、点“Reject”拒绝第二条，核对待办清空、公司库状态 accepted=1/rejected=1、员工记忆只写入接受的事实；从员工目录发起 Chen Yu 私聊并检查英文空态与工作台；打开 Recruitment 页面并点击 User researcher 预设，进入 Hiring · User researcher 会话，核对预填草稿为英文 ASCII 逗号且无中文；英文群房间、私聊房间、HR 房间均检查无中文界面残留。10 张真实 WebView2 截图位于 C:/tmp/apix-joint69/trial-LHW2sI/shots/，通过日志为 round-final2.log。测试库的 pending 行仅存在于隔离副本，由测试驱动注入，不进正式工程。
+
+本轮修复的正式产品问题：Recruitment 预设会话草稿在英文下仍使用硬编码中文全角逗号，导致出现“Hire a User researcher，responsible for”；改为通过 ct("，") 本地化并补英文 ", "，中文仍显示全角逗号。其余群聊/私聊/HR/待我确认页面在本轮英文名与英文内容下未发现中文残留。
+
+回归：Node 172/172、Rust 276/276；typecheck、format、check:format、node --check app/pi-host/host.mjs、Vite 构建通过。仍未自动化：笔记本原生导出保存对话框；真实工具审批的安全审批浮层非空状态；系统级 Alt+F4/托盘/更新重启/断电/完整备份还原/长稳压测；真实模型、设备、生产迁移与部署仍需单独授权。
+
 ### S7-D 第八轮：正式交互补齐、英文界面与写入持久化核对
 
 基线 `4df9bb0`。从正式提交新建 C:/tmp/apix-joint68 隔离副本（com.apix.joint68、临时 AppData/WebView2、规范化笔记本目录、隔离 Git 工作树、fixture 模型配置与英文富内容会话），真实运行 Tauri 2 / WebView2 / Rust / SQLite / pi-host / SDK。本轮不调用模型请求，未使用安装版、真实数据、真实设备或外部消息。

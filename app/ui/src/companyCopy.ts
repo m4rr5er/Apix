@@ -654,6 +654,7 @@ export const companyEn: Record<string, string> = {
 	"员工详情": "Employee details",
 	"招聘": "Hiring",
 	"招一名": "Hire a ",
+	"，": ", ",
 	"负责": "responsible for ",
 	"招聘中心": "Recruitment",
 	"想招一位什么样的同事？": "Who would you like to hire?",

@@ -394,7 +394,7 @@ function Recruit({ hr, rooms, enter }: { hr?: Employee; rooms: Room[]; enter: En
 		set(true);
 		try {
 			const room = await companyApi.createRoom({ kind: "group", title: ct("招聘") + " · " + (role || new Date().toLocaleDateString()), employeeIds: [HR] });
-			if (role) draft((prev) => ({ ...prev, [room.id]: ct("招一名") + role + "，" + ct("负责") }));
+			if (role) draft((prev) => ({ ...prev, [room.id]: ct("招一名") + role + ct("，") + ct("负责") }));
 			enter(room);
 		} catch (e) {
 			toast(String(e));
