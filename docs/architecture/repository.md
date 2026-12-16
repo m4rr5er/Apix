@@ -95,7 +95,9 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
-## Settings center
+## Exit, tray and crash recovery
+
+Native exit remains a single gate shared by the OS close command, titlebar close and tray quit. The tenth isolated Windows audit covered idle quit, simultaneous ordinary and employee-room activity, background/restore, close-to-tray draft retention, notebook conflict veto, forced process-tree termination and restart acknowledgement with no model replay. Tray menu activation used an isolated test hook equivalent to the production tray show/quit handlers; OS-level tray icon clicking and system shutdown remain unverified.
 
 The Approval inbox uses the same company language switch as the roster and rooms; HR preset drafts build their separator through ct() so English uses ASCII punctuation while Chinese retains its full-width comma. No storage or IPC changes were needed for the pending-memory decision path.
 
