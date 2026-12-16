@@ -58,18 +58,35 @@ test("shell atoms hydrate page, tabs, sidebar segment and room before first pain
 	assert.match(atoms, /notebookOpenAtom = atomWithStorage<boolean>/);
 });
 
-test("main-menu collapse is removed while sidebar hide lives in the top-right slot", () => {
+test("session tabs are fully removed and titlebar actions own collapse and search", () => {
 	const sidebar = readFileSync(new URL("../app/ui/src/components/Sidebar.tsx", import.meta.url), "utf8");
 	const titlebar = readFileSync(new URL("../app/ui/src/components/TitleBar.tsx", import.meta.url), "utf8");
+	const actions = readFileSync(new URL("../app/ui/src/components/TitleBarActions.tsx", import.meta.url), "utf8");
+	const app = readFileSync(new URL("../app/ui/src/App.tsx", import.meta.url), "utf8");
 	const atoms = readFileSync(new URL("../app/ui/src/atoms.ts", import.meta.url), "utf8");
-	assert.doesNotMatch(sidebar, /coreNavCollapsedAtom|收起主菜单|展开主菜单/);
-	assert.doesNotMatch(atoms, /coreNavCollapsedAtom/);
-	assert.match(sidebar, /sidebar-collapse-btn[^>]*>\s*<MIcon name="left_panel_close"/);
-	assert.ok(sidebar.indexOf("sidebar-collapse-btn") < sidebar.indexOf("sidebar-bottom"));
-	assert.ok(titlebar.indexOf("{children}") < titlebar.indexOf("titlebar-sidebar-toggle"));
 	const css = readFileSync(new URL("../app/ui/src/app.css", import.meta.url), "utf8");
-	assert.match(css, /\.titlebar-drag-lead \{ width: 0;/);
-	assert.match(css, /\.session-tabs \{[^}]*padding: 0 12px 0 0;/s);
+	assert.doesNotMatch(sidebar, /coreNavCollapsedAtom|sidebar-collapse-btn|收起主菜单|展开主菜单/);
+	assert.doesNotMatch(atoms, /openTabsAtom|openSessionInTabsAtom|closeSessionTabAtom|tabColors|coreNavCollapsedAtom/);
+	assert.doesNotMatch(app, /SessionTabs/);
+	assert.doesNotMatch(css, /\.session-tabs|\.session-tab|\.tabs-drag-tail|\.tab-color-swatch/);
+	assert.match(titlebar, /<TitleBarActions \/>/);
+	assert.match(actions, /aria-label=\{label\}/);
+	assert.match(actions, /<ConversationSearch open=\{searchOpen\}/);
+	assert.match(css, /\.titlebar-actions \{/);
+	assert.match(css, /\.sidebar\.is-collapsed \{[^}]*align-items: center;/s);
+	assert.match(css, /\.sidebar\.is-collapsed \.nav-label \{ display: none; \}/);
+	assert.match(css, /\.sidebar-bottom\.is-collapsed \{[^}]*flex-direction: column;/s);
 	assert.match(css, /\.sidebar-resizer::after \{[^}]*top: 0;[^}]*bottom: 0;[^}]*width: 2px;/s);
 	assert.doesNotMatch(css, /\.sidebar-resizer:hover \{[^}]*box-shadow/s);
+});
+
+test("collapsed sidebar keeps the five navigation icons plus usage and settings", () => {
+	const sidebar = readFileSync(new URL("../app/ui/src/components/Sidebar.tsx", import.meta.url), "utf8");
+	assert.match(sidebar, /const railWidth = 56;/);
+	assert.match(sidebar, /width: collapsed \? railWidth : width/);
+	assert.match(sidebar, /aria-label=\{t\(item\.label\)\}/);
+	assert.match(sidebar, /nav-label/);
+	assert.match(sidebar, /!collapsed && <WorkspaceSection/);
+	assert.match(sidebar, /<BottomBar collapsed=\{collapsed\} \/>/);
+	assert.match(sidebar, /!collapsed && \(\s*<button\s+className="theme-switch"/);
 });

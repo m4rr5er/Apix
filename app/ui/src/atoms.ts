@@ -99,7 +99,6 @@ export const loadSessionsAtom = atom(null, async (get, set) => {
       const t = truth.get(obj.id) ?? (obj.path ? truth.get(obj.path) : undefined);
       return t !== undefined && t !== obj.custom_title ? { ...obj, custom_title: t } : obj;
     };
-    set(openTabsAtom, (prev) => prev.map(syncTitle));
     const active = get(openSessionAtom);
     if (active && active.path) set(openSessionAtom, syncTitle(active));
   } catch (e) {
@@ -217,94 +216,33 @@ export const sidebarCollapsedAtom = atom(
   },
 );
 
-// ---- session tabs — multiple sessions open at once, the strip is the switcher ----
-// openSessionAtom stays the ACTIVE session (consumers unchanged); the tab list
-// is additive state. Opening a session always goes through openSessionInTabsAtom
-// so the strip never misses a session.
+// ---- single active session — no tab strip / multi-open tab state ----
 
-export const openTabsAtom = atomWithStorage<ScannedSession[]>("apix.ui.tabs", [], undefined, { getOnInit: true });
-
-/// Open a session: add to the tab strip if new, then activate. Dedup by id —
-/// clicking a session already open just switches to its tab.
-export const openSessionInTabsAtom = atom(null, (_get, set, session: ScannedSession | null) => {
-  if (!session) {
-    set(openSessionAtom, null);
-    return;
-  }
-  set(openTabsAtom, (prev) => (prev.some((t) => t.id === session.id) ? prev : [...prev, session]));
-  set(openSessionAtom, session);
-});
-
-/// Merge a patch into the open session object AND its tab-strip entry —
-/// the two must never diverge (title changes, identity adoption).
+/// Merge a patch into the open session snapshot (title changes, identity adoption).
 export const patchOpenSessionAtom = atom(null, (get, set, patch: Partial<ScannedSession>) => {
   const active = get(openSessionAtom);
   if (!active) return;
-  const next = { ...active, ...patch };
-  set(openSessionAtom, next);
-  set(openTabsAtom, (prev) => prev.map((t) => (t.id === active.id ? { ...t, ...patch } : t)));
+  set(openSessionAtom, { ...active, ...patch });
 });
 
-/// Push a rename into every view snapshot — the tab strip AND the open view,
-/// matched by id or path because identity in this system is plural. rename is
-/// a write, and writes must reach every reader or the UI shows three different
-/// truths for one session
+/// Push a rename into the open view, matched by id or path because identity in
+/// this system is plural.
 export const propagateSessionRenameAtom = atom(null, (get, set, sessionId: string, path: string, title: string) => {
-  const hit = (t: ScannedSession) => t.id === sessionId || (!!path && t.path === path);
-  set(openTabsAtom, (prev) => prev.map((t) => (hit(t) ? { ...t, custom_title: title } : t)));
   const active = get(openSessionAtom);
-  if (active && hit(active)) set(openSessionAtom, { ...active, custom_title: title });
+  if (active && (active.id === sessionId || (!!path && active.path === path))) {
+    set(openSessionAtom, { ...active, custom_title: title });
+  }
 });
 
-/// Close a tab: remove from the strip. Closing the active tab drops to the list
-/// view (honest — no neighbor guessing); closing a background tab keeps the
-/// active session untouched.
-/// Per-tab tint chosen from the strip's right-click palette. Keyed by session
-/// id, localStorage-backed — the operator's color arrangement survives restarts.
-export const tabColorsAtom = atom(
-  (() => {
-    try {
-      return JSON.parse(localStorage.getItem("apix-tab-colors") ?? "{}") as Record<string, string>;
-    } catch {
-      return {} as Record<string, string>;
-    }
-  })(),
-);
-/// write-through persistence — the read atom stays dumb, all mutations funnel here
-const baseTabColorsAtom = tabColorsAtom;
-export const tabColorsPersistAtom = atom(
-  (get) => get(baseTabColorsAtom),
-  (get, set, update: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>)) => {
-    const next = typeof update === "function" ? update(get(baseTabColorsAtom)) : update;
-    set(baseTabColorsAtom, next);
-    try {
-      localStorage.setItem("apix-tab-colors", JSON.stringify(next));
-    } catch {
-      /* private mode — colors are a nicety, not data */
-    }
-  },
-);
-
-/// Explicitly closing the last tab must not respawn a draft — the operator
-/// asked for quiet. The brand click clears this and mints on demand.
+/// Clearing the active session after archive/delete must not respawn a draft
+/// immediately — the operator asked for quiet. Brand click clears this flag.
 export const autoHomeSuppressedAtom = atom(false);
 
-export const closeSessionTabAtom = atom(null, (get, set, sessionId: string) => {
-  const tabs = get(openTabsAtom);
-  // identity is plural in this system — the scan id, the adopted pi uuid, and
-  // the file path all mean the same session to the operator. match them all
-  // or deletion closes nothing when the identities diverged mid-adoption
-  const hit = (t: ScannedSession) => t.id === sessionId || t.path === sessionId;
-  const index = tabs.findIndex(hit);
-  const next = tabs.filter((t) => !hit(t));
-  set(openTabsAtom, next);
+export const clearActiveSessionAtom = atom(null, (get, set, sessionId: string) => {
   const active = get(openSessionAtom);
-  if (active && hit(active)) {
-    // left neighbor first (spatial continuity — the strip collapses leftward),
-    // right neighbor when closing the leftmost; nothing when the strip empties
-    const neighbor = next[Math.min(Math.max(index - 1, 0), next.length - 1)] ?? null;
-    set(openSessionAtom, neighbor);
-    if (!neighbor) set(autoHomeSuppressedAtom, true);
+  if (active && (active.id === sessionId || active.path === sessionId)) {
+    set(openSessionAtom, null);
+    set(autoHomeSuppressedAtom, true);
   }
 });
 
@@ -328,7 +266,6 @@ export const createDraftSessionAtom = atom(null, (_get, set, projectPath: string
     has_header: false,
     virgin: true,
   };
-  set(openTabsAtom, (prev) => (prev.some((t) => t.id === draft.id) ? prev : [...prev, draft]));
   set(openSessionAtom, draft);
   set(pageAtom, "sessions");
 });
@@ -365,14 +302,11 @@ function redirectIfArchived<T extends { id: string; archived?: boolean }>(projec
 
 export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
   set(autoHomeSuppressedAtom, false);
-  // dedupe: an existing virtual draft IS the new-session surface — reuse it
-  // and just re-roll the backdrop instead of piling up identical tabs.
-  const existing = get(openTabsAtom).find((t) => t.virgin === true || !t.path);
-  if (existing) {
-    set(openSessionAtom, existing);
+  // Reuse the active virtual draft; a real session is replaced by a new draft
+  // because there is no tab bar to keep the old one open in.
+  const existing = get(openSessionAtom);
+  if (existing && (existing.virgin === true || !existing.path)) {
     set(pageAtom, "sessions");
-    // no backdrop re-roll here — the user reads the reshuffle as a flicker
-    // bug, and they are right: reuse should be invisible, not a lottery
     return;
   }
   const projects = get(projectsAtom);
@@ -389,17 +323,10 @@ export const createDraftInActiveProjectAtom = atom(null, (get, set) => {
   set(createDraftSessionAtom, project.path);
 });
 
-/// Home is the start surface: reuse an existing draft tab when one is open
-/// (never pile up virtual drafts), otherwise mint a fresh one. The session
-/// host calls this whenever it renders with no session open — the list page
-/// is dead, the new-session surface IS the home.
+/// Home is the start surface: when no session is open, mint a fresh draft.
+/// The session host calls this whenever it renders with no session open.
 export const ensureDraftHomeAtom = atom(null, (get, set) => {
   if (get(openSessionAtom)) return;
-  const existing = get(openTabsAtom).find((t) => t.virgin === true || !t.path);
-  if (existing) {
-    set(openSessionAtom, existing);
-    return;
-  }
   set(createDraftInActiveProjectAtom);
 });
 
@@ -409,9 +336,7 @@ export const ensureDraftHomeAtom = atom(null, (get, set) => {
 export const setDraftCwdAtom = atom(null, (get, set, cwd: string) => {
   const cur = get(openSessionAtom);
   if (!cur || (cur.virgin !== true && cur.path)) return;
-  const next = { ...cur, cwd };
-  set(openSessionAtom, next);
-  set(openTabsAtom, (prev) => prev.map((t) => (t.id === next.id ? next : t)));
+  set(openSessionAtom, { ...cur, cwd });
 });
 
 // ---- 数字员工身份绑定（会话 → 员工） ----

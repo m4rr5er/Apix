@@ -14,7 +14,7 @@
 // its normal send path (optimistic echo + working latch); otherwise the pump
 // sends directly, so delivery never depends on what the operator is looking at.
 import { getDefaultStore } from "jotai";
-import { employeeSpawnPrompt, messageQueueFamily, openTabsAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
+import { employeeSpawnPrompt, messageQueueFamily, openSessionAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
 import { bridge, onPiHostEvent } from "../bridge";
 import { composeQueueWire } from "./queueWire";
 import { releaseQueued } from "./queuePersistence";
@@ -167,7 +167,8 @@ async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boole
 	// the runtime was recycled (idle timeout / host restart) — respawn from the
 	// session file so the conversation continues with its memory intact
 	const store = getDefaultStore();
-	const meta = [...store.get(sessionsAtom), ...store.get(openTabsAtom)].find((candidate) => candidate.id === sessionId);
+	const active = store.get(openSessionAtom);
+	const meta = store.get(sessionsAtom).find((candidate) => candidate.id === sessionId) ?? (active && active.id === sessionId ? active : undefined);
 	if (!meta) return false;
 	try {
 		// the persona is spawn-time payload: dropping it here would silently turn

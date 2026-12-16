@@ -6,7 +6,7 @@ import {
 	currentRoomIdAtom,
 	loadProjectsAtom,
 	loadSessionsAtom,
-	openSessionInTabsAtom,
+	openSessionAtom,
 	pageAtom,
 	pinnedRoomsAtom,
 	projectsAtom,
@@ -121,7 +121,7 @@ export function ArchiveTab() {
 			store.set(currentRoomIdAtom, row.id);
 			store.set(pageAtom, "room");
 		} else if (row.session) {
-			store.set(openSessionInTabsAtom, row.session);
+			store.set(openSessionAtom, row.session);
 			store.set(pageAtom, "sessions");
 		} else store.set(activeProjectIdAtom, row.id);
 	}

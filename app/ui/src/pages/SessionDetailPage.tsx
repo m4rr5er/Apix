@@ -9,7 +9,7 @@ import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { isLeader } from "./staffPolicy";
-import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, openSessionInTabsAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
+import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
 import { PortraitImage } from "../components/RoomPortrait";
@@ -1535,7 +1535,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // entryId from the branch-aware scan; freshly-sent rows resolve by text
   // match against the live runtime — v1's own fallback discipline.
   const [bubbleBusy, setBubbleBusy] = useState(false);
-  const openInTabs = useSetAtom(openSessionInTabsAtom);
 
   const resolveAnchor = async (entry: TimelineEntry): Promise<string | null> => {
     if (!session) return null;
@@ -1613,10 +1612,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       const anchorId = await resolveAnchor(entry);
       if (!anchorId) return;
       const result = await bridge.piForkSession(session.id, anchorId);
-      // open the forked session in a new tab — v1 fork-before semantics: the
-      // anchor text lands in the composer for editing, original untouched.
+      // open the forked session as the active session — v1 fork-before semantics:
+      // the anchor text lands in the composer for editing, original untouched.
       const now = Date.now();
-      openInTabs({
+      setOpenSession({
         id: result.forkedSessionId,
         path: result.path,
         cwd: session.cwd,

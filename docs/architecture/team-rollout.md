@@ -152,6 +152,16 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十六轮：取消会话标签页、标题栏双按钮、收起图标栏与全局对话搜索
+
+基线 `5d38877`。全新隔离 Tauri/WebView2 审计（PASS DESKTOP AUDIT 16，证据 C:/tmp/apix-joint75/trial-ILEZzU/shots 4 张、round5.log）：
+
+- 全面移除会话标签页：删除 SessionTabs 组件、openTabsAtom/openSessionInTabsAtom/closeSessionTabAtom、tab 颜色与拖拽/关闭状态、在标签中打开文案、设置里的“顶部会话标签”，以及全部 session-tab/tabs-drag-tail CSS；会话改为单一 active session，分叉直接切换当前会话，归档/删除只清理匹配的当前会话。
+- 标题栏左侧（原标签位置）改为两个按钮：收起/展开左侧栏、搜索对话内容（Ctrl+K）。
+- 收起左侧栏改为 56px 图标栏：保留品牌入口、5 个主导航图标（带 tooltip/aria-label、待我确认角标）、底部“今日用量”和“设置”；隐藏工作区列表与主题开关，展开按钮变为展开态。
+- 全局搜索弹窗：普通会话搜索复用 sessions_search（结果过滤 legacy_internal，摘要从 JSONL 提取可读文本），员工会话新增 Rust company_search_messages（SQLite 活跃房间正文/标题大小写不敏感搜索，snippet 预览，排除归档）；点击结果分别打开会话或房间。支持 2 字符门槛、220ms 防抖、取消过期请求、空/加载/失败态与 Esc/遮罩关闭。
+- 测试：新增 tests/ConversationSearch.test.mjs，更新 UiRestore/Navigation；新增 Rust message_search_matches_body_and_title_case_insensitively。全量 Node 179/179、Rust 280/280，typecheck/format/check:format/host 语法/Vite build 通过。
+
 ### S7-D 第十五轮：UI 外壳交互优化与本机部署
 
 基线 `4be5231`。全新隔离副本 C:/tmp/apix-joint75 真实 Tauri/WebView2 验收（PASS DESKTOP AUDIT 15，证据 trial-LYFn60/shots 4 张、round2.log）：

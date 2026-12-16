@@ -243,6 +243,18 @@ pub enum Mention {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageSearchHit {
+    pub room_id: String,
+    pub room_title: String,
+    pub message_id: String,
+    pub seq: i64,
+    pub author_kind: AuthorKind,
+    pub author_id: Option<String>,
+    pub snippet: String,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub proposal:Option<serde_json::Value>,

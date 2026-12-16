@@ -843,6 +843,15 @@ pub async fn company_list_messages(state: State<'_, Arc<AppState>>, room_id: Str
 }
 
 #[tauri::command]
+pub async fn company_search_messages(state: State<'_, Arc<AppState>>, query: String) -> Result<Value, String> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Err("query too short".into());
+    }
+    serde_json::to_value(state.company.search_messages(query, 40)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn company_list_turns(state: State<'_, Arc<AppState>>, room_id: String) -> Result<Value, String> {
     serde_json::to_value(state.company.list_turns(&room_id)?).map_err(|e| e.to_string())
 }

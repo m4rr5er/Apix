@@ -542,96 +542,6 @@ html[data-theme="light"] .nav-item-active::before {
    continuous with the content below; inactive recedes to transparent. The
    close button appears on hover only: stillness is the default, action on
    intent. ---- */
-.session-tabs {
-  display: flex;
-  align-items: flex-end;
-  overflow-x: auto;
-  flex-shrink: 1;
-  min-width: 0;
-  scrollbar-width: none;
-  align-self: stretch;
-  padding: 0 12px 0 0;
-}
-.session-tabs::-webkit-scrollbar { display: none; }
-
-.session-tab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 200px;
-  min-width: 0;
-  height: 32px;
-  margin-bottom: 0;
-  padding: 0 10px 0 12px;
-  border-radius: 10px 10px 0 0;
-  font-size: var(--font-size-control);
-  color: var(--fg-50);
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-
-.session-tab:hover {
-  color: var(--fg-100);
-}
-
-.session-tab.is-active {
-  background: var(--bg-2);
-  color: var(--fg-100);
-}
-/* chrome flares — quarter-circle cutouts let the content surface narrow into
-   the tab without a hard corner. radial-gradient centered on the outer top
-   corner: inside radius = transparent strip chrome, outside = surface. */
-.session-tab.is-active::before,
-.session-tab.is-active::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-}
-.session-tab.is-active::before {
-  left: -10px;
-  background: radial-gradient(circle at left top, transparent 9.5px, var(--bg-2) 10px);
-}
-.session-tab.is-active::after {
-  right: -10px;
-  background: radial-gradient(circle at right top, transparent 9.5px, var(--bg-2) 10px);
-}
-
-.session-tab-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.session-tab-close {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  font-size: 9px;
-  color: var(--fg-30);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-
-.session-tab:hover .session-tab-close,
-.session-tab.is-active .session-tab-close {
-  opacity: 1;
-}
-
-.session-tab-close:hover {
-  background: var(--bg-active);
-  color: var(--fg-100);
-}
-
 .detail-header {
   gap: 12px;
 }
@@ -6608,67 +6518,6 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   user-select: none;
 }
 
-/* ---- tab tint: the operator's color wash — 20% hue over the strip surface ---- */
-.session-tab.is-tinted {
-  background: color-mix(in srgb, var(--tab-tint) 22%, transparent);
-}
-.session-tab.is-tinted:hover {
-  background: color-mix(in srgb, var(--tab-tint) 32%, transparent);
-}
-.session-tab.is-tinted.is-active {
-  background: color-mix(in srgb, var(--tab-tint) 38%, var(--bg-1));
-}
-
-/* ---- right-click palette: quiet popover of swatches ---- */
-.tab-color-menu {
-  position: fixed;
-  z-index: 1000;
-  display: flex;
-  gap: 6px;
-  padding: 7px 9px;
-  background: var(--bg-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-  animation: pop-in 140ms var(--ease);
-}
-.tab-color-swatch {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.tab-color-swatch:hover { transform: scale(1.15); }
-.tab-color-swatch.is-current { border-color: var(--fg-50); }
-.tab-color-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: block;
-}
-.tab-color-none {
-  background: transparent;
-  border: 1.5px solid var(--fg-30);
-  position: relative;
-}
-.tab-color-none::after {
-  content: "";
-  position: absolute;
-  left: 1px;
-  top: 50%;
-  width: 12px;
-  height: 1.5px;
-  background: var(--fg-30);
-  transform: rotate(-45deg) translateY(-50%);
-}
-
 /* ---- round-4 fixes ---- */
 /* default-home logo joins the view-transition cast — unique name per spec,
    same reveal choreography as the sidebar brand */
@@ -6680,79 +6529,6 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   font-size: var(--font-size-body);
   color: var(--fg-70);
 }
-/* tinted active tab: the concave joints inherit the wash — the color wraps
-   the full tab silhouette instead of dropping straight down */
-.session-tab.is-tinted.is-active::before {
-  background: radial-gradient(circle at left top, transparent 9.5px, color-mix(in srgb, var(--tab-tint) 38%, var(--bg-1)) 10px);
-}
-.session-tab.is-tinted.is-active::after {
-  background: radial-gradient(circle at right top, transparent 9.5px, color-mix(in srgb, var(--tab-tint) 38%, var(--bg-1)) 10px);
-}
-
-/* ---- drag feedback: the source tab dims and lifts the instant drag starts —
-   without this the operator cannot tell drag initiation from a failed press ---- */
-
-/* ---- floating-follow drag: the tab rides the cursor elevated, no dimming —
-   movement itself is the feedback; others slide aside on compositor transforms ---- */
-.session-tab.is-shifting {
-  transition: transform 160ms var(--ease);
-}
-.session-tab.is-dragging {
-  z-index: 30;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
-  cursor: default;
-}
-
-/* ---- chrome anatomy: uniform tab widths — equal shares of the rail,
-   capped; few tabs wide, many tabs narrow, title length irrelevant ---- */
-.session-tabs {
-  flex: 1;
-  min-width: 0;
-}
-.session-tab {
-  flex: 1 1 0;
-  max-width: 200px;
-  min-width: 0;
-}
-/* user verdict: the arc silhouette wins — tinted active tabs keep their
-   concave joints, color washing the full contour (arcs use the same
-   color-mix tint as the body; see the is-tinted joint rules above) */
-
-/* ---- drag feel final mile, chromium-grade ---- */
-.session-tab:not(.is-dragging) {
-  transition: transform 170ms var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-.session-tab.is-dragging.is-settling {
-  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
-}
-.session-tab:not(.is-dragging):active {
-  filter: brightness(0.96);
-}
-
-/* ---- drag hardening round: commit-frame atomicity + opaque floater ---- */
-/* the reorder commit cancels shift transforms EXACTLY against the layout
-   jump — any residual tween reads as a full-width backward twitch. one
-   commit frame with transitions silenced makes the swap atomic */
-.session-tabs.is-committing .session-tab {
-  transition: none !important;
-}
-/* a floating tab hovers over its siblings — the inactive transparent
-   surface that blends into strip chrome when docked becomes a/x-ray
-   mid-flight. draggables are opaque surface, tinted ones keep their wash
-   baked into opacity */
-.session-tab.is-dragging {
-  background: var(--bg-2);
-}
-.session-tab.is-dragging.is-tinted {
-  background: color-mix(in srgb, var(--tab-tint) 22%, var(--bg-2));
-}
-
-/* label claims all free width so the close button pins to the tab's right
-   edge — dead chrome on the right of × was layout waste */
-.session-tab-label {
-  flex: 1;
-}
-
 /* ---- universal context menu — one anatomy, every surface. token-driven:
    zero hardcoded hues, both themes ride free ---- */
 .ctx-menu {
@@ -6987,9 +6763,52 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   transition: width 180ms var(--ease), opacity 180ms var(--ease);
 }
 .sidebar.is-collapsed {
-  opacity: 0;
-  pointer-events: none;
-  /* padding horizontal is already 0 — width 0 + overflow hidden folds clean */
+  align-items: center;
+  overflow: hidden;
+}
+.sidebar.is-collapsed .sidebar-brand {
+  padding: 12px 4px 8px;
+  align-items: center;
+  width: 100%;
+}
+.sidebar.is-collapsed .sidebar-brand-stack { width: 36px; }
+.sidebar.is-collapsed .sidebar-nav {
+  width: 100%;
+  align-items: center;
+  padding: 4px 8px;
+  gap: 4px;
+}
+.sidebar.is-collapsed .nav-item {
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sidebar.is-collapsed .nav-item::before { display: none; }
+.sidebar.is-collapsed .nav-label { display: none; }
+.sidebar.is-collapsed .nav-badge {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  margin: 0;
+  padding: 0 4px;
+  min-width: 16px;
+  line-height: 16px;
+  text-align: center;
+}
+.sidebar-bottom.is-collapsed {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: var(--s2) 0;
+}
+.sidebar-bottom.is-collapsed .sidebar-bottom-btn {
+  width: 40px;
+  height: 40px;
 }
 body.sidebar-resizing .sidebar {
   transition: none; /* the cursor is the clock during a drag, not the easing */
@@ -7022,10 +6841,6 @@ body.sidebar-resizing {
 body.sidebar-resizing .sidebar-resizer::after {
   background: color-mix(in srgb, var(--fg-100) 24%, transparent);
 }
-.titlebar-sidebar-toggle {
-  flex-shrink: 0;
-}
-
 /* ---- window resize handles: invisible frameless-edge strips ---- */
 .win-rz {
   position: fixed;
@@ -7033,18 +6848,25 @@ body.sidebar-resizing .sidebar-resizer::after {
   background: transparent;
 }
 
-/* sidebar toggle — tab-strip citizen: same height as tabs, bottom-docked
-   on the same baseline so it reads as the strip's leading glyph, not a
-   floating window control */
-.titlebar-sidebar-toggle {
-  align-self: flex-end;
-  height: 32px;
-  width: 30px;
-  border-radius: 7px 7px 0 0;
-  margin-right: 2px;
-  color: var(--fg-50);
+/* titlebar leading actions — quiet icon buttons at the page's left edge */
+.titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 6px;
+  flex-shrink: 0;
 }
-.titlebar-sidebar-toggle:hover {
+.titlebar-action {
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--fg-50);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.titlebar-action:hover {
   background: var(--bg-2);
   color: var(--fg-100);
 }
@@ -9348,12 +9170,6 @@ html[data-theme="light"] .md-code {
 /* drag tail: blank strip area after the last tab is pure window-drag surface —
    additive filler, tabs themselves never participate (the strip-wide drag
    experiment regressed even the proven areas and was reverted) */
-.tabs-drag-tail {
-  flex: 1;
-  min-width: 16px;
-  align-self: stretch;
-}
-
 /* context popup instrument panel upgrades */
 .csp-title {
   font-size: 12px;

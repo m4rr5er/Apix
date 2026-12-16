@@ -95,6 +95,10 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
+## No tab strip and global conversation search
+
+Session tabs were removed from the shell, atoms, menus and CSS; only the active session remains. The titlebar leading actions toggle the 56px sidebar rail or open global conversation search (Ctrl+K), which queries session JSONL content plus active company-room messages via `company_search_messages`.
+
 ## Shell view-state persistence
 
 Page, open session/tabs, notebook overlay, active room/open-room tabs and sidebar segment are persisted in localStorage and hydrated on first paint (`uiState.ts` validates legacy/unknown values). The main-menu collapse feature and preference were removed; hiding the sidebar lives in the top-right sidebar slot, and session tabs align with the chat surface left edge.

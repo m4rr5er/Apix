@@ -9,7 +9,6 @@ import { WindowResizeHandles } from "./components/WindowResizeHandles";
 let vtDepth = 0;
 import { Splash } from "./components/Splash";
 import { TitleBar } from "./components/TitleBar";
-import { SessionTabs } from "./components/SessionTabs";
 import { ExitGuard } from './components/ExitGuard';
 import { SecurityApprovalLayer } from "./components/SecurityApprovalLayer";
 import { TooltipLayer } from "./components/TooltipLayer";
@@ -203,7 +202,7 @@ export function App() {
       <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`} style={notebook ? {display:"none"} : undefined}>
         <Sidebar />
         <div className="app-col">
-          {!notebook && <TitleBar><SessionTabs /></TitleBar>}
+          {!notebook && <TitleBar />}
           <main className="app-main">
             {/* keep-alive: the session tree stays mounted once visited — jumping
                 away and back flips visibility instead of teardown+rescan+rerender */}

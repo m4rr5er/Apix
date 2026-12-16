@@ -1,6 +1,4 @@
-import type { PageId } from "../atoms";
-import type { Project, ScannedSession } from "../bridge";
-
+import type { Project } from "../bridge";
 /** Internal company/legacy machinery sessions never belong in the user's session lists. */
 export function visibleSessions<T extends { legacy_internal?: boolean }>(sessions: T[]): T[] {
 	return sessions.filter((s) => !s.legacy_internal);
@@ -20,18 +18,4 @@ export function ownerProjectId(sessionCwd: string, projects: Project[]): string 
     }
   }
   return best?.id ?? null;
-}
-
-
-/** Match the project tree, not the selected sidebar segment. Switching views never closes sessions. */
-export function showProjectTabs(
-  page: PageId,
-  session: Pick<ScannedSession, "cwd"> | null,
-  projects: Project[],
-  defaultId?: string | null,
-  overlay = false,
-) {
-  if (page !== "sessions" || overlay || !session) return false;
-  const owner = ownerProjectId(session.cwd, projects) ?? defaultId ?? "builtin-chat";
-  return projects.some((p) => p.id === owner && !p.archived);
 }

@@ -148,6 +148,8 @@ export const companyApi = {
 
 	listMessages: (roomId: string, beforeSeq?: number | null, limit = 60) =>
 		invoke<Message[]>("company_list_messages", { roomId, beforeSeq: beforeSeq ?? null, limit }),
+	searchMessages: (query: string) =>
+		invoke<Array<{ room_id: string; room_title: string; message_id: string; seq: number; author_kind: string; author_id: string | null; snippet: string; created_at: number }>>("company_search_messages", { query }),
 	listTurns: (roomId: string) => invoke<Turn[]>("company_list_turns", { roomId }),
 	listEmployeeTurns: (employeeId: string) => invoke<Turn[]>("company_list_employee_turns", { employeeId }),
 	retryTurn: (turnId: string) => invoke<string>("company_retry_turn", { turnId }),

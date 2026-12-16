@@ -430,6 +430,10 @@ impl CompanyService {
         self.lock().mark_room_read(room_id)
     }
 
+    pub fn search_messages(&self, query: &str, limit: i64) -> Result<Vec<MessageSearchHit>, String> {
+        self.lock().search_messages(query, limit)
+    }
+
     pub fn list_messages(&self, room_id: &str, before_seq: Option<i64>, limit: i64) -> Result<Vec<Message>, String> {
         let store=self.lock();
         let mut rows=store.list_messages(room_id, before_seq, limit)?;

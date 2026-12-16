@@ -338,6 +338,7 @@ pub fn run() {
             ipc::company_update_room,
             ipc::company_archive_room,
             ipc::company_list_messages,
+            ipc::company_search_messages,
             ipc::company_list_turns,
             ipc::company_list_employee_turns,
             outbox::drafts::draft_policy,

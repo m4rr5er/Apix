@@ -194,12 +194,6 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 							{field("motion", "减少设置中的动画。")}
 						</>,
 					)}
-					{section(
-						"导航",
-						<>
-							{fixed("顶部会话标签", "仅在项目聊天中显示。", "仅项目会话")}
-						</>,
-					)}
 				</>
 			)}
 			{page === "models" && (

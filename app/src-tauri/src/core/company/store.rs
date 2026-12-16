@@ -282,6 +282,31 @@ fn author_kind_str(k: &AuthorKind) -> &'static str {
     }
 }
 
+fn message_snippet(text: &str, query: &str) -> String {
+    let lower = text.to_lowercase();
+    let needle = query.to_lowercase();
+    let pos = lower.find(&needle).unwrap_or(0);
+    let mut start = pos.saturating_sub(48);
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (pos + needle.len() + 72).min(text.len());
+    while end < text.len() && !text.is_char_boundary(end) {
+        end += 1;
+    }
+    let mut snippet: String = text[start..end].chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if start > 0 {
+        snippet.insert_str(0, "…");
+    }
+    if end < text.len() {
+        snippet.push('…');
+    }
+    if snippet.chars().count() > 160 {
+        snippet = snippet.chars().take(159).collect::<String>() + "…";
+    }
+    snippet
+}
+
 fn author_kind_from(s: &str) -> AuthorKind {
     match s {
         "owner" => AuthorKind::Owner,
@@ -743,6 +768,41 @@ impl CompanyStore {
 
     pub fn recent_messages(&self, room_id: &str, limit: i64) -> Result<Vec<Message>, String> {
         self.list_messages(room_id, None, limit)
+    }
+
+    /// Case-insensitive content/title search over active rooms, newest first.
+    pub fn search_messages(&self, query: &str, limit: i64) -> Result<Vec<MessageSearchHit>, String> {
+        let needle = query.trim();
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 50);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT m.room_id, r.title, m.id, m.seq, m.author_kind, m.author_id, m.body, m.created_at
+                 FROM messages m JOIN rooms r ON r.id = m.room_id
+                 WHERE r.archived = 0
+                   AND (instr(lower(m.body), lower(?1)) > 0 OR instr(lower(r.title), lower(?1)) > 0)
+                 ORDER BY m.created_at DESC, m.seq DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![needle, limit], |r| {
+                let body: String = r.get(6)?;
+                Ok(MessageSearchHit {
+                    room_id: r.get(0)?,
+                    room_title: r.get(1)?,
+                    message_id: r.get(2)?,
+                    seq: r.get(3)?,
+                    author_kind: author_kind_from(&r.get::<_, String>(4)?),
+                    author_id: r.get(5)?,
+                    snippet: message_snippet(&body, needle),
+                    created_at: r.get::<_, i64>(7)? as u64,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     // ---------------- turns ----------------
@@ -1208,6 +1268,24 @@ mod tests {
         s.set_room_archived("r1", true).unwrap();
         assert_eq!(s.list_rooms(false).unwrap().len(), 0);
         assert_eq!(s.list_rooms(true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn message_search_matches_body_and_title_case_insensitively() {
+        let s = CompanyStore::open_memory().unwrap();
+        let mut r = room("r1");
+        r.title = "Release planning".into();
+        s.insert_room(&r).unwrap();
+        s.insert_message(&Message::new("r1", 1, AuthorKind::Owner, None, "Please check the Offline Report findings")).unwrap();
+        s.insert_message(&Message::new("r1", 2, AuthorKind::Employee, Some("e1"), "unrelated note")).unwrap();
+        let hits = s.search_messages("offline report", 40).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].room_title, "Release planning");
+        assert!(hits[0].snippet.contains("Offline Report"));
+        assert_eq!(s.search_messages("planning", 40).unwrap().len(), 2);
+        assert!(s.search_messages("", 40).unwrap().is_empty());
+        s.set_room_archived("r1", true).unwrap();
+        assert!(s.search_messages("offline report", 40).unwrap().is_empty());
     }
 
     #[test]

@@ -569,6 +569,16 @@ const chatEn: Record<string, string> = {
   "最小化": "Minimize",
   "还原": "Restore",
   "最大化": "Maximize",
+  // Shell actions and global conversation search
+  "收起左侧栏": "Collapse sidebar",
+  "展开左侧栏": "Expand sidebar",
+  "搜索对话内容": "Search conversations",
+  "输入至少 2 个字符搜索对话内容": "Type at least 2 characters to search conversations",
+  "搜索中…": "Searching…",
+  "没有匹配的对话内容": "No matching conversations",
+  "搜索失败，请重试": "Search failed. Please try again.",
+  "普通会话": "Chats",
+  "员工会话": "Team chats",
 };
 
 // 公司域（数字员工）文案：单独一文件维护，这里合并进来，缺 key 仍回落中文
