@@ -34,6 +34,12 @@ export function chatLines(body: string) {
 	return parts.length && parts.length <= 8 ? parts : [body];
 }
 
+/** Managed dispatch anchors stay durable for routing and idempotency, not as chat noise. */
+export function visibleChat(rows: Message[], turns: Turn[] = []) {
+	const anchors = new Set(turns.map((t) => t.trigger_message_id).filter(Boolean));
+	return rows.filter((m) => !(m.author_kind === "system" && anchors.has(m.id)));
+}
+
 /** Filter already loaded chat rows without mutating pagination or approvals. */
 export function filterChat(rows: Message[], sender: string, query: string, turns: Turn[] = []) {
 	const needle = query.trim().toLowerCase();

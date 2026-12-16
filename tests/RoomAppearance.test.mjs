@@ -3,7 +3,7 @@ import test from "node:test";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
 const { coverSource, cropSquare, avatarKey } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
-const { roleCard, rollPortrait, samplePortrait, uploadedPortrait, chatLines, filterChat } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
+const { roleCard, rollPortrait, samplePortrait, uploadedPortrait, chatLines, filterChat, visibleChat } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
 const hr = { id: "builtin-hr", avatar: { style: "personas", seed: "HR", options: { radius: 10 } } };
 const next = { ...hr, avatar: { ...hr.avatar, options: { radius: 20 } } };
 
@@ -55,6 +55,26 @@ test("chat renders separate conversational paragraphs and keeps fenced blocks to
 		{ author_id: "d", body: "draft" },
 	];
 	assert.deepEqual([...filterChat(rows, "e", " draft ")], [rows[0]]);
+});
+
+test("dispatch anchors leave chat, while user-visible system notices remain", () => {
+	const rows = [
+		{ id: "plan", author_kind: "system", body: "1 · 陈屿 · 确认范围" },
+		{ id: "reply", author_kind: "employee", body: "范围已确认", turn_id: "t1" },
+		{ id: "stop", author_kind: "system", body: "已请求停止，已发出的操作需核对。" },
+		{ id: "later", author_kind: "system", body: "v2 · 离线报表" },
+	];
+	const turns = [{ id: "t1", trigger_message_id: "plan", status: "done" }];
+	assert.deepEqual(
+		visibleChat(rows, turns).map((m) => m.id),
+		["reply", "stop", "later"],
+	);
+	assert.deepEqual(
+		visibleChat(rows).map((m) => m.id),
+		["plan", "reply", "stop", "later"],
+	);
+	assert.equal(rows.length, 4);
+	assert.equal(visibleChat(rows, [{ id: "t", trigger_message_id: "plan", status: "queued" }]).length, 3);
 });
 
 test("chat scopes preserve authored, linked, and employee collaboration rows", () => {

@@ -64,7 +64,7 @@ export function MessageRow({
 			<div style={{ paddingTop: 1 }}>
 				<Avatar avatar={emp?.avatar ?? null} name={emp?.name} size="s36" />
 			</div>
-			<div className="co-turn-main max-w-[82%]">
+			<div className={"co-turn-main " + (message.proposal ? "max-w-full" : "max-w-[82%]")}>
 				<div className="co-turn-head min-h-[18px] gap-2 pl-0 text-secondary">
 					<span className="co-turn-name text-secondary">{emp?.name ?? "员工"}</span>
 					{group && <small className="text-[11px] text-dim">{emp?.role}</small>}

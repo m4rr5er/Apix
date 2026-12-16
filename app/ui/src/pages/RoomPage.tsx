@@ -9,7 +9,7 @@ import { TeamSettings } from "./RoomTeam";
 import { isLeader } from "./staffPolicy";
 import { MessageRow, ApprovalCard, TypingRow, dayLabel, dayKey } from "../workbench/RoomMessages";
 import { RoomHeader, ChatFilter, ComposerTools, QuickActions } from "../workbench/RoomChrome";
-import { filterChat } from "../roomAppearance";
+import { filterChat, visibleChat } from "../roomAppearance";
 import { useRoomImage } from "../workbench/Pictures";
 import { Workbench, useRoomPlans } from "../workbench/Workbench";
 import { ProjectLead } from '../workbench/ProjectLead';
@@ -81,7 +81,8 @@ function RoomView() {
 	const [sender, filter] = useState(""),
 		[query, search] = useState(""),
 		[searching, showSearch] = useState(false);
-	const visible = useMemo(() => filterChat(messages, sender, query, turns), [messages, sender, query, turns]);
+	const conversation = useMemo(() => visibleChat(messages, turns), [messages, turns]);
+	const visible = useMemo(() => filterChat(conversation, sender, query, turns), [conversation, sender, query, turns]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [teamRoom,manage]=useState<string|null>(null);
  const [renaming,rename]=useState<string|null>(null);
@@ -96,7 +97,7 @@ function RoomView() {
 	const lastClearRef = useRef(0);
 	const [source,openSource]=useState<string|null>(null);
 	const lastSequence=useRef<number|null>(null);
-	const newest=messages.at(-1);
+	const newest=conversation.at(-1);
 	const fresh=lastSequence.current!==null && newest && newest.seq>lastSequence.current && !sender && !query && !document.hidden ? newest.id : null;
 	useLayoutEffect(()=>{ if(room)lastSequence.current=newest?.seq??0; },[room,newest]);
 	/** 已加载的最早一条 seq（用于「加载更早」） */
@@ -473,7 +474,7 @@ function RoomView() {
 					<div className="co-chat-body">
 						<div className="co-transcript" ref={scrollRef} onScroll={onScroll}>
 							<div
-								className={`co-tcol max-w-[900px] justify-start gap-[18px] px-[clamp(24px,3.5vw,60px)] pb-3 pt-5 [&_.co-day]:p-0 [&_.co-day]:text-caption [&_.co-day]:text-dim [&_.mention]:text-mark${messages.length === 0 && pendingTurns.length === 0 ? " is-empty" : ""}`}
+								className={`co-tcol max-w-[900px] justify-start gap-[18px] px-[clamp(24px,3.5vw,60px)] pb-3 pt-5 [&_.co-day]:p-0 [&_.co-day]:text-caption [&_.co-day]:text-dim [&_.mention]:text-mark${conversation.length === 0 && pendingTurns.length === 0 ? " is-empty" : ""}`}
 							>
 								{earliest !== null && earliest > 1 && (
 									<div style={{ display: "flex", justifyContent: "center" }}>
@@ -500,7 +501,7 @@ function RoomView() {
 										</button>
 									</div>
 								)}
-								{messages.length === 0 && pendingTurns.length === 0 && (
+								{conversation.length === 0 && pendingTurns.length === 0 && (
 									<>
 										<div style={{ fontSize: 13, fontWeight: 550, color: "var(--fg-70)" }}>{ct("这个房间还没有消息")}</div>
 										<div style={{ fontSize: 12, color: "var(--fg-50)" }}>
@@ -508,7 +509,7 @@ function RoomView() {
 										</div>
 									</>
 								)}
-								{!visible.length && messages.length > 0 && <p className="text-center text-caption text-dim">{ct("没有匹配的消息")}</p>}
+								{!visible.length && conversation.length > 0 && <p className="text-center text-caption text-dim">{ct("没有匹配的消息")}</p>}
 								{visible.map((m, i) => {
 									const prev = visible[i - 1];
 									const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
@@ -516,10 +517,10 @@ function RoomView() {
 										<div key={m.id} style={{ display: "contents" }}>
 											{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
                                             <MessageRow latest={newest?.id===m.id} live={fresh===m.id} read={()=>{openSource(m.id);setDrawer("timeline")}}
-                                                intake={group && m.proposal && m.author_id===leader?.id && <IntakeCard room={room} members={members} message={m} card={m.proposal} plans={board.plans} edit={openPlan} stale={room.archived||m.id!==messages.at(-1)?.id||!board.ready||!!board.error} reload={async()=>{board.refresh(n=>n+1);await load()}}/>}
-            canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===messages.at(-1)?.id}
+                                                intake={group && m.proposal && m.author_id===leader?.id && <IntakeCard room={room} members={members} message={m} card={m.proposal} plans={board.plans} edit={openPlan} stale={room.archived||m.id!==conversation.at(-1)?.id||!board.ready||!!board.error} reload={async()=>{board.refresh(n=>n+1);await load()}}/>}
+            canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===conversation.at(-1)?.id}
 												hrDraft={
-													hr && !occupied && !room.archived && !attachment.sending && !pendingTurns.length && m.id === messages.at(-1)?.id
+													hr && !occupied && !room.archived && !attachment.sending && !pendingTurns.length && m.id === conversation.at(-1)?.id
 														? (s) => {
 																setDraft(s);
 																taRef.current?.focus();

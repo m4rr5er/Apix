@@ -76,6 +76,11 @@ Company service progress remains in the ledger rather than being broadcast as ch
 
 The employee UI uses workbench/bubblePolicy.ts for Markdown syntax and presentation sequencing, ReplyBubbles.tsx for live reveal, BubbleContent.tsx for an explicit GFM node allowlist, and reply.css for scoped layouts. Reuse MarkdownCodeBlock, DiagramBlock and MermaidBlock without inheriting session file-link permissions. The timeline retains the original permitted reply. See tests/ReplyBubbles.test.mjs and the native intake and dialogue tests.
 
+## Visible chat projection
+
+Managed dispatch notes are stored as system messages anchored by turns.trigger_message_id because trigger lookup and retries depend on those rows. app/ui/src/roomAppearance.ts::visibleChat removes only those anchors from the rendered conversation. Stopping notices, revision notices and failures remain visible. Paging and persistence still use the full message list; see tests/RoomAppearance.test.mjs.
+
+
 ## Room planning
 
 **Next design, not yet shipped:** [Team organization and communication](team-collaboration.md) and [rollout and acceptance plan](team-rollout.md). The target replaces the optional planning mode with a persistent project lead, room-specific forms of address and a separate conversation layer. The description below is the current implementation.
