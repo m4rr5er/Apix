@@ -97,6 +97,8 @@ GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native compan
 
 ## Exit, tray and crash recovery
 
+The eleventh audit covered outbox corruption, recovery-time re-crash and file-level backup/restore. A corrupt outbox at startup fails closed and preserves the original bytes; runtime corruption blocks sends until the file is repaired and retried. A second forced kill while the interrupted banner is pending preserves the review hold; acknowledgement restores sending without replay. Backup and restore cover ApixData plus the pi agent directory while the app is stopped. corrupt_outbox_is_never_overwritten_or_unlocked_by_startup locks the fail-closed storage contract.
+
 Native exit remains a single gate shared by the OS close command, titlebar close and tray quit. The tenth isolated Windows audit covered idle quit, simultaneous ordinary and employee-room activity, background/restore, close-to-tray draft retention, notebook conflict veto, forced process-tree termination and restart acknowledgement with no model replay. Tray menu activation used an isolated test hook equivalent to the production tray show/quit handlers; OS-level tray icon clicking and system shutdown remain unverified.
 
 The Approval inbox uses the same company language switch as the roster and rooms; HR preset drafts build their separator through ct() so English uses ASCII punctuation while Chinese retains its full-width comma. No storage or IPC changes were needed for the pending-memory decision path.

@@ -152,6 +152,19 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十一轮：损坏存储、恢复中再次崩溃与备份还原
+
+基线 `6fe77e8`。从正式提交新建 C:/tmp/apix-joint71 隔离副本（com.apix.joint71、临时 AppData/WebView2、规范化笔记本目录、本机回环 fixture 模型、独立会话 fixture 与测试用故障注入驱动）；未调用付费模型、未操作安装版、真实数据、真实设备或外部消息。
+
+真实桌面流程全部通过，最终证据 C:/tmp/apix-joint71/trial-WBgYKg/shots/（6 张）与 round3.log：
+
+- P0 启动前损坏 chat-outbox.db：应用拒绝启动（退出码 101），crash-panics.log 明确记录 Outbox database 错误；原始损坏文件逐字节保留，不被覆盖或静默清空，保持未核对发送不重放的安全 fail-closed 行为。
+- P1 运行中损坏 chat-outbox.db：应用已正常打开后写坏 outbox，打开普通会话显示 “Could not verify interrupted sends. Retry.”，发送按钮保持禁用；删除损坏文件后点击 “Check records again” 错误消除、发送恢复可用。
+- P2/P3/P4 恢复期间二次强杀：普通会话发送挂起请求后强杀进程树；重启看到 “Unverified sends in this chat” 待核对横幅；在未点击解除前再次强杀进程树；再次重启横幅仍存在；点击 “Reviewed, allow new sends” 后清除，随后发送新消息正常收到本机回环回复并正常退出。回环 provider 全程仅两次调用（crash-hold、reply 各一次），二次强杀未导致重放或待核对记录丢失。
+- P5 备份还原：应用停止时备份 ApixData 与 pi agent 目录，随后把设置语言改为中文并删除 sessions 目录，再还原备份；重启后界面语言恢复英文、原会话重新可见并可正常打开，确认整套文件级备份还原流程可用。
+
+新增 Rust 回归测试 outbox::interruption::tests::corrupt_outbox_is_never_overwritten_or_unlocked_by_startup，锁定损坏 outbox 不被覆盖且不能绕过核对开始发送。验证边界：使用损坏文件和故障注入，不等同真实磁盘满；company.db 损坏、系统更新重启、真实 OS 托盘点击/Alt+F4 键盘与长稳压测仍未覆盖。回归：Node 172/172、Rust 277/277；typecheck、format、check:format、pi-host 语法检查、Vite 构建通过。
+
 ### S7-D 第十轮：系统级退出、托盘与强杀恢复
 
 基线 `e4145c7`。从正式提交新建 C:/tmp/apix-joint70 隔离副本（com.apix.joint70、临时 AppData/WebView2、规范化笔记本目录、本机回环 fixture 模型、可见但不抢焦点且不入任务栏的隔离窗口）；使用外部 Win32 `WM_SYSCOMMAND / SC_CLOSE` 发送真实系统关闭命令，并用隔离副本临时命令读取窗口可见状态、模拟托盘显示/退出处理路径。未调用付费模型、未操作安装版、真实数据、真实设备或外部消息。

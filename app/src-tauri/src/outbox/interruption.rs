@@ -180,6 +180,17 @@ createInterface({input:process.stdin}).on('line',line=>{
         assert!(host.call(json!({"cmd":"prompt"})).await.is_err());
     }
     #[test]
+    fn corrupt_outbox_is_never_overwritten_or_unlocked_by_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("chat-outbox.db");
+        let garbage = b"this is not a sqlite database";
+        std::fs::write(&path, garbage).unwrap();
+        assert!(recover(root).is_err());
+        assert!(begin(root, "chat", &op()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), garbage);
+    }
+    #[test]
     fn newer_outbox_is_never_initialized_or_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
