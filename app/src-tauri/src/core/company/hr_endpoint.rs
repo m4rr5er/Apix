@@ -206,7 +206,8 @@ fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
     let operation=if v.get("operationKey").is_some(){Some(field(&v,"operationKey",512)?)}else{None};
     let normalized=serde_json::to_vec(&(&name,&role,&purpose,&persona,&skills,&chain)).map_err(|e|e.to_string())?;
     let fingerprint=Sha256::digest(normalized).iter().map(|b|format!("{b:02x}")).collect::<String>();
-    let tx=store.conn.unchecked_transaction().map_err(|e|e.to_string())?;
+    // Acquire the write lock before reading receipts so a concurrent service write cannot turn this into a WAL busy-snapshot failure.
+    let tx=rusqlite::Transaction::new_unchecked(&store.conn,rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
     let mut operation=operation;
     let mut authorized=true;
     if v.get("turnId").is_some() {
@@ -417,6 +418,26 @@ mod tests {
         assert!(hire(&store, &body(json!({ "name": long, "role": "r", "purpose": "p" }))).is_err());
         let many: Vec<String> = (0..9).map(|i| format!("s{i}")).collect();
         assert!(hire(&store, &body(json!({ "name": "甲", "role": "r", "purpose": "p", "skills": many }))).is_err());
+    }
+
+    #[test]
+    fn concurrent_service_write_waits_for_immediate_hire_transaction() {
+        let dir=tempfile::tempdir().unwrap();
+        let db=dir.path().join("company.db");
+        let main=CompanyStore::open(&db).unwrap();
+        let endpoint=std::sync::Arc::new(std::sync::Mutex::new(CompanyStore::open_with_busy(&db).unwrap()));
+        main.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let worker={
+            let endpoint=std::sync::Arc::clone(&endpoint);
+            std::thread::spawn(move || {
+                let store=endpoint.lock().unwrap();
+                hire(&store,&body(json!({"operationKey":"standalone:concurrent","name":"Concurrent Hire","role":"editor","purpose":"fixture"})))
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        main.conn.execute_batch("COMMIT").unwrap();
+        let emp=worker.join().unwrap().expect("hire should wait for the write lock");
+        assert_eq!(emp.name,"Concurrent Hire");
     }
 
     #[test]

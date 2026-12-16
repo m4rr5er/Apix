@@ -152,6 +152,20 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十四轮（阶段 2）：群聊管理、笔记本永久删除、MCP/渠道、HR 招聘与并发写修复
+
+基线 `feeb4ea`。全新隔离副本 C:/tmp/apix-joint74 真实 Tauri/WebView2/Rust/SQLite/pi-host/SDK：
+
+- 群聊：创建项目群聊后通过界面改名 Ops renamed、修改接力上限 3/并发上限 2 并核对公司库，随后归档并从目录页核对 archived=true。
+- 笔记本：编辑标题正文、移入回收站、在回收站永久删除并核对 Apix.notebook.json 不再含该节点。
+- MCP：界面添加本地 fixture-mcp（stdio/node）、保存默认停用、打开详情并启用确认，IPC 回读配置 enabled=true。
+- 渠道：接入 Telegram，本地路由账号 QA Bot、负责员工 Chen Yu、保存并启用，channels_list 核对路由持久化；未发送任何外部消息。
+- HR 招聘：Recruitment 预设创建 HR 会话，本机回环模型返回真实 hire_employee tool_call；发现并修复 HR 端点在并发服务写入时因 deferred 事务升级写锁触发 WAL busy snapshot、返回 database is locked 的真实缺陷；改用 BEGIN IMMEDIATE 让 busy_timeout 生效。修复后 Riley 成功入职、角色/职责/技能核对正确，HR 回环两次调用并正常退出。
+- 新增 Rust 回归测试 hr_endpoint::tests::concurrent_service_write_waits_for_immediate_hire_transaction 锁定并发写等待。
+- 证据 C:/tmp/apix-joint74/trial-8aseVL/shots（6 张）与 round12.log（PASS DESKTOP AUDIT 14）。回归 Node 172/172、Rust 279/279，typecheck/format/check:format/host 语法/Vite 构建通过。
+
+阶段 2 仍保留边界：公司房间内审批卡与 5 分钟审批超时未单独实测；笔记本原生导出保存对话框/导入文本依赖系统文件对话框未自动化；群聊换负责人、群封面图片上传、拉人进群与 MCP 实际连接检测未逐项执行；GitPage/TerminalPage 仍不在主导航未审计。
+
 ### S7-D 第十三轮（阶段 1）：真实托盘点击、Alt+F4 按键消息、company.db 损坏与连续回合压力
 
 基线 `d287586`。从正式提交新建 C:/tmp/apix-joint73 隔离副本，运行真实 Tauri/WebView2/Rust/SQLite/pi-host/SDK；本机回环 fixture 仅回答文本，未调用付费模型/真实设备/生产数据/外部消息。
