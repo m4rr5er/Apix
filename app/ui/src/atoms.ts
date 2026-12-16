@@ -3,6 +3,7 @@ import { atom } from "jotai";
 import { sessionActivity } from "./workbench/exitPolicy";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
+import { readCurrentRoomId, readSidebarTab, writeCurrentRoomId, writeSidebarTab, type SidebarTabId } from "./uiState";
 import {
   cacheEmployee as cacheEmployeePure,
   employeeSpawnPrompt as spawnPromptFor,
@@ -13,13 +14,13 @@ import {
 
 export type PageId = "sessions" | "company" | "recruit" | "approvals" | "room" | "extensions" | "settings" | "docs" | "usage" | "terminal" | "git";
 
-export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions");
+export const pageAtom = atomWithStorage<PageId>("apix.ui.page", "sessions", undefined, { getOnInit: true });
 
 /// Settings is a modal overlay, not a page — the sidebar gear toggles this.
 export const settingsOpenAtom = atom(false);
 export const settingsRiskAtom=atom<{busy:boolean; dirty:boolean; volatile:boolean}|null>(null);
 // Overlay, not a navigation replacement: keep the previous route and unsent drafts mounted.
-export const notebookOpenAtom = atom(false);
+export const notebookOpenAtom = atomWithStorage<boolean>("apix.ui.notebookOpen", false, undefined, { getOnInit: true });
 
 // Transient global toast (e.g. "设置更新已保存") — ToastHost in App.tsx renders
 // and auto-dismisses it; null means idle.
@@ -167,7 +168,7 @@ export interface TimelineEntry {
 }
 
 /// The session open in the detail view; null = list view.
-export const openSessionAtom = atomWithStorage<ScannedSession | null>("apix.ui.active", null);
+export const openSessionAtom = atomWithStorage<ScannedSession | null>("apix.ui.active", null, undefined, { getOnInit: true });
 
 // ---- sidebar chrome: width + collapse, localStorage-persisted ---------------
 // same write-through pattern as apix-tab-colors: read once at module init,
@@ -221,7 +222,7 @@ export const sidebarCollapsedAtom = atom(
 // is additive state. Opening a session always goes through openSessionInTabsAtom
 // so the strip never misses a session.
 
-export const openTabsAtom = atomWithStorage<ScannedSession[]>("apix.ui.tabs", []);
+export const openTabsAtom = atomWithStorage<ScannedSession[]>("apix.ui.tabs", [], undefined, { getOnInit: true });
 
 /// Open a session: add to the tab strip if new, then activate. Dedup by id —
 /// clicking a session already open just switches to its tab.
@@ -498,10 +499,20 @@ export const splashPhaseAtom = atom<"enter" | "brand" | "exit" | "done">("enter"
 // active = living sessions + history below a divider
 // grouped by expert team; chats = the workspace folder tree.
 
-export type SidebarTabId = "active" | "messages" | "projects" | "teams" | "chats";
-/** A navigation preference, independent of the active room and whole-sidebar visibility. */
-export const coreNavCollapsedAtom = atomWithStorage("apix.ui.coreNavCollapsed", false, undefined, { getOnInit: true });
-export const sidebarTabAtom = atom<SidebarTabId>("messages");
+export type { SidebarTabId } from "./uiState";
+function localStore() {
+	try {
+		return typeof localStorage === "undefined" ? null : localStorage;
+	} catch {
+		return null;
+	}
+}
+const sidebarTabBase = atom<SidebarTabId>(readSidebarTab(localStore()));
+/** Last selected sidebar segment survives restarts; never resets to messages by default. */
+export const sidebarTabAtom = atom(
+	(get) => get(sidebarTabBase),
+	(_get, set, next: SidebarTabId) => set(sidebarTabBase, writeSidebarTab(localStore(), next)),
+);
 
 
 // ---- theme ----
@@ -660,6 +671,11 @@ export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.s
 /// 而员工缓存只在增删改员工时才需要刷新。
 export const employeesRevisionAtom = atom(0);
 /** 当前打开的房间（null = 没进房间） */
-export const currentRoomIdAtom = atom<string | null>(null);
+const currentRoomBase = atom<string | null>(readCurrentRoomId(localStore()));
+/** 当前打开的房间持久化，重启后回到同一会话而不是空白页。 */
+export const currentRoomIdAtom = atom(
+	(get) => get(currentRoomBase),
+	(_get, set, next: string | null) => set(currentRoomBase, writeCurrentRoomId(localStore(), next)),
+);
 /** 最近打开的员工会话，供标题栏下拉菜单切换。 */
-export const openRoomIdsAtom = atom<string[]>([]);
+export const openRoomIdsAtom = atomWithStorage<string[]>("apix.ui.openRoomIds", [], undefined, { getOnInit: true });

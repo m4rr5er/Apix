@@ -152,6 +152,16 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十五轮：UI 外壳交互优化与本机部署
+
+基线 `4be5231`。全新隔离副本 C:/tmp/apix-joint75 真实 Tauri/WebView2 验收（PASS DESKTOP AUDIT 15，证据 trial-LYFn60/shots 4 张、round2.log）：
+
+- 移除“收起主菜单/展开主菜单”功能与按钮，删除 `coreNavCollapsedAtom` 和设置里的对应项；旧 localStorage 开关不再影响主菜单，5 个导航入口始终完整显示。
+- 将“隐藏左侧栏”按钮移至原主菜单折叠按钮所在的侧栏右上角，底部栏只保留设置/用量/主题；隐藏后标题栏显示恢复按钮，位置靠近窗口控制区，不挤压会话标签。
+- 标题栏会话标签左缘与聊天页面（.app-main）左缘对齐，展开/收起侧栏均保持一致；拖拽分隔条改为贴合边框的单条 2px 竖线（替代填充色+内阴影双高亮），高度与侧栏一致，拖拽中同步显示。
+- 壳层状态持久化：新增 uiState.ts 纯策略并接入 atoms——page、openSession、openTabs、notebookOpen、sidebarTab、currentRoomId、openRoomIds 启用启动即读与写穿 localStorage；旧 `chats` 段归一为 messages，损坏/非法值回退；App 在 room 缺少房间 id 时回落 company。关闭重开后恢复同一页面、房间及侧栏分段（验收：关闭在 Persist Room + Projects 段，重开直接恢复）。
+- 新增 tests/UiRestore.test.mjs；SettingsCenter 更新断言旧 menu 偏好被忽略。全量 Node 176/176、Rust 279/279，typecheck/format/check:format/host 语法/Vite build 通过。
+
 ### S7-D 第十四轮（阶段 2）：群聊管理、笔记本永久删除、MCP/渠道、HR 招聘与并发写修复
 
 基线 `feeb4ea`。全新隔离副本 C:/tmp/apix-joint74 真实 Tauri/WebView2/Rust/SQLite/pi-host/SDK：

@@ -14,7 +14,7 @@
   position: relative;
   z-index: 50;
 }
-.titlebar-drag-lead { width: 12px; flex-shrink: 0; }
+.titlebar-drag-lead { width: 0; flex-shrink: 0; }
 .titlebar-drag-fill { flex: 1; min-width: 24px; }
 .titlebar-controls {
   display: flex;
@@ -550,7 +550,7 @@ html[data-theme="light"] .nav-item-active::before {
   min-width: 0;
   scrollbar-width: none;
   align-self: stretch;
-  padding: 0 12px;
+  padding: 0 12px 0 0;
 }
 .session-tabs::-webkit-scrollbar { display: none; }
 
@@ -7002,16 +7002,25 @@ body.sidebar-resizing {
   position: fixed;
   top: 0;
   bottom: 0;
-  width: 7px;
-  transform: translateX(-2px);
+  width: 12px;
+  transform: translateX(-50%);
   cursor: col-resize;
   z-index: 30;
-  /* invisible in repose — a hairline appears on hover so the affordance is
-     discoverable without permanently ringing the sidebar edge */
 }
-.sidebar-resizer:hover {
-  background: color-mix(in srgb, var(--fg-100) 14%, transparent);
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--fg-100) 30%, transparent);
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease);
+}
+.sidebar-resizer:hover::after,
+body.sidebar-resizing .sidebar-resizer::after {
+  background: color-mix(in srgb, var(--fg-100) 24%, transparent);
 }
 .titlebar-sidebar-toggle {
   flex-shrink: 0;

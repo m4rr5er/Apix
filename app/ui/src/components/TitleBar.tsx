@@ -45,11 +45,6 @@ export function TitleBar({ children, notebook = false, trailing }: { children?: 
         data-tauri-drag-region
         onDoubleClick={() => void win.toggleMaximize().catch(() => {})}
       />
-      {!notebook && collapsed && <button
-        className="titlebar-btn titlebar-sidebar-toggle"
-        data-tip={t('显示左侧栏')+' (Ctrl+B)'} aria-label={t('显示左侧栏')} onClick={()=>setCollapsed(false)}>
-        <MIcon name="left_panel_open" size={18}/>
-      </button>}
       <div hidden={notebook} id="room-title-slot" className="workbench-scope" />
       {children}
       <div
@@ -57,6 +52,11 @@ export function TitleBar({ children, notebook = false, trailing }: { children?: 
         data-tauri-drag-region
         onDoubleClick={() => void win.toggleMaximize().catch(() => {})}
       />
+      {!notebook && collapsed && <button
+        className="titlebar-btn titlebar-sidebar-toggle"
+        data-tip={t('显示左侧栏')+' (Ctrl+B)'} aria-label={t('显示左侧栏')} onClick={()=>setCollapsed(false)}>
+        <MIcon name="left_panel_open" size={18}/>
+      </button>}
       {trailing}
       <div className="titlebar-controls">
         <button className="titlebar-btn" data-tip={t("最小化")} onClick={() => void win.minimize().catch(() => {})}>

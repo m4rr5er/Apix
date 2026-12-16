@@ -95,6 +95,10 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
+## Shell view-state persistence
+
+Page, open session/tabs, notebook overlay, active room/open-room tabs and sidebar segment are persisted in localStorage and hydrated on first paint (`uiState.ts` validates legacy/unknown values). The main-menu collapse feature and preference were removed; hiding the sidebar lives in the top-right sidebar slot, and session tabs align with the chat surface left edge.
+
 ## Exit, tray and crash recovery
 
 The stage-two audit covered group rename/limits/archive, notebook permanent deletion, MCP config persistence and enable, local channel route persistence, and HR hire_employee. HR endpoint transactions now use BEGIN IMMEDIATE so busy_timeout waits for concurrent service writes instead of failing with a WAL busy-snapshot lock. Native file dialogs, in-room approval cards and leader transfer/cover upload remain manual verification boundaries.

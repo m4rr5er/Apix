@@ -5,7 +5,7 @@ import type { Page } from "./pages";
 // provider objects, headers, endpoints, project paths or connection responses.
 export const fields = {
 	general: ["autostart", "close_behavior", "language"],
-	appearance: ["theme", "font_scale", "compact", "motion", "menu"],
+	appearance: ["theme", "font_scale", "compact", "motion"],
 	chat: ["send_shortcut", "timestamps"],
 	notes: ["wide", "outline"],
 	staff: ["boundary_constraint"],
@@ -90,7 +90,7 @@ export function localWrite(key: string, value: string | null) {
 export function nativePatch(page: Page, values: Values): Partial<AppSettings> {
 	if (!editable(page)) return {};
 	return Object.fromEntries(
-		fields[page].filter((k) => !["menu", "model", "thinking", "timestamps", "wide", "outline", "workWidth"].includes(k)).map((k) => [k, values[k]]),
+		fields[page].filter((k) => !["model", "thinking", "timestamps", "wide", "outline", "workWidth"].includes(k)).map((k) => [k, values[k]]),
 	);
 }
 export function endpoint(raw: string) {

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { coreNavCollapsedAtom, projectsAtom, updateSettingsAtom } from "../../atoms";
+import { useAtomValue, useSetAtom } from "jotai";
+import { projectsAtom, updateSettingsAtom } from "../../atoms";
 import { useT, translate } from "../../i18n";
 import type { AppSettings } from "../../bridge";
 import { readModelPref, readThinkingPref, MODEL_STORAGE_KEY, THINKING_STORAGE_KEY } from "../modelPref";
@@ -11,7 +11,6 @@ import type { Page } from "./pages";
 export function usePreferences(settings: AppSettings, toast: (s: string) => void) {
 	const t = useT(),
 		write = useSetAtom(updateSettingsAtom),
-		[menu, fold] = useAtom(coreNavCollapsedAtom),
 		projects = useAtomValue(projectsAtom);
 	const [draft, stage] = useState<Draft>(() => decodeJournal(localRead(journal))),
 		[form, setForm] = useState(readConnection),
@@ -25,7 +24,6 @@ export function usePreferences(settings: AppSettings, toast: (s: string) => void
 		font_scale: settings.font_scale,
 		compact: !!settings.compact,
 		motion: !!settings.motion,
-		menu,
 		send_shortcut: settings.send_shortcut,
 		timestamps: localRead("apix.room.times") !== "0",
 		wide: localRead("apix.note.width") === "wide",
@@ -87,7 +85,6 @@ export function usePreferences(settings: AppSettings, toast: (s: string) => void
 				if (!localWrite("apix.work.width", values.workWidth === "auto" ? null : String(values.workWidth))) throw Error("storage");
 				window.dispatchEvent(new Event("apix-work-width"));
 			}
-			if (list.includes("menu")) fold(!!values.menu);
 			if (page === "models") {
 				if (!localWrite(MODEL_STORAGE_KEY, String(values.model))) throw Error("storage");
 				if (!localWrite(THINKING_STORAGE_KEY, String(values.thinking))) {

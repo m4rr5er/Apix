@@ -19,7 +19,6 @@ import {
   createDraftSessionAtom,
   openSessionAtom,
   openSessionInTabsAtom,
-  coreNavCollapsedAtom,
   sidebarCollapsedAtom,
   sidebarWidthAtom,
   loadSessionsAtom,
@@ -39,6 +38,7 @@ import {
   propagateSessionRenameAtom,
   currentRoomIdAtom,
   pinnedRoomsAtom,openRoomIdsAtom,companyActionAtom, companyAsksAtom, pendingMemoriesAtom, companyRevisionAtom,
+  type SidebarTabId,
 } from "../atoms";
 import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
@@ -67,9 +67,7 @@ export function Sidebar() {
   const openNotebook = useSetAtom(notebookOpenAtom);
   const createDraftHome = useSetAtom(createDraftInActiveProjectAtom);
   const [width, setWidth] = useAtom(sidebarWidthAtom);
-  const [collapsed] = useAtom(sidebarCollapsedAtom);
-  const [navCollapsed, collapseNav] = useAtom(coreNavCollapsedAtom);
-  const label = t(navCollapsed ? "展开主菜单" : "收起主菜单");
+  const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
   const inRoom = page === "room";
   const [query, search] = useState("");
   const setTab = useSetAtom(sidebarTabAtom);
@@ -110,7 +108,7 @@ export function Sidebar() {
       {!collapsed && (
         <div
           className="sidebar-resizer"
-          style={{ left: width - 3 }}
+          style={{ left: width }}
           onPointerDown={onResizeStart}
           aria-hidden
         />
@@ -125,12 +123,12 @@ export function Sidebar() {
         </span>
       </button>
 
-      <button type="button" aria-label={label} data-tip={label} aria-controls="core-navigation" aria-expanded={!navCollapsed}
-        onClick={() => collapseNav(!navCollapsed)} className="absolute right-3 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink">
-        <MIcon name={navCollapsed ? "menu" : "menu_open"} size={18} />
+      <button type="button" aria-label={t("隐藏左侧栏")} data-tip={`${t("隐藏左侧栏")} (Ctrl+B)`}
+        onClick={() => setCollapsed(true)} className="sidebar-collapse-btn absolute right-3 top-5 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:bg-muted hover:text-ink">
+        <MIcon name="left_panel_close" size={18} />
       </button>
       <nav id="core-navigation" aria-label={t("主菜单")} className="sidebar-nav shrink-0">
-        {NAV_ITEMS.filter(item => !navCollapsed || item.id === "approvals").map(item => (
+        {NAV_ITEMS.map(item => (
           <button
             key={item.id}
             aria-current={page === item.id ? "page" : undefined}
@@ -283,8 +281,7 @@ const TREE_PAGE = 40;
 
 // ---------- workspace section: three switchable lists ----------
 
-type SidebarTab = "active" | "messages" | "projects" | "chats";
-const SEGMENTS: Array<{ id: SidebarTab; label: string; title: string }> = [
+const SEGMENTS: Array<{ id: SidebarTabId; label: string; title: string }> = [
   { id: "messages", label: "消息", title: "群聊与私聊" },
   { id: "active", label: "进行中", title: "正在进行的会话与历史" },
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
@@ -294,12 +291,8 @@ function WorkspaceSection({query}:{query:string}) {
   const [tab, setTab] = useAtom(sidebarTabAtom);
   const translate=useT();
   const TAB_LABELS = SEGMENTS;
-  // 持久化的可能是旧 id（chats）——映射到「消息」段，否则渲染出空列表
-  const legacyMap: Record<string, SidebarTab> = { chats: "messages" };
-  const effectiveTab = legacyMap[tab] ?? tab;
-  useEffect(() => {
-    if (effectiveTab !== tab) setTab(effectiveTab);
-  }, [effectiveTab, tab, setTab]);
+  // 读取时已归一化旧 id；这里只渲染有效的三个分段。
+  const effectiveTab = tab;
   return (
     <div className="sidebar-workspace">
       <div className="sidebar-segment" role="tablist" data-active={TAB_LABELS.findIndex((t) => t.id === effectiveTab)}>
@@ -321,7 +314,6 @@ function WorkspaceSection({query}:{query:string}) {
         {effectiveTab === "active" && <ActiveList />}
         {effectiveTab === "messages" && <div className="workbench-scope"><MessagesList query={query}/></div>}
         {effectiveTab === "projects" && <ChatTree />}
-        {effectiveTab === "chats" && <ChatTree />}
       </div>
     </div>
   );
@@ -786,7 +778,7 @@ function ChatTree() {
 // ---------- bottom utility bar: icons only, tooltip carries the words ----------
 
 function BottomBar() {
-  const collapse=useSetAtom(sidebarCollapsedAtom),t=useT();
+  const t=useT();
   const setPage = useSetAtom(pageAtom);
   const [theme, setTheme] = useAtom(themeAtom);
   const setSettingsOpen = useSetAtom(settingsOpenAtom);
@@ -808,7 +800,6 @@ function BottomBar() {
         <span className="theme-switch-track" aria-hidden />
         <span className="theme-switch-thumb" aria-hidden />
       </button>
-      <button className="sidebar-bottom-btn" data-tip={t('隐藏左侧栏')+' (Ctrl+B)'} aria-label={t('隐藏左侧栏')} onClick={()=>collapse(true)}><MIcon name="left_panel_close" size={18}/></button>
     </div>
   );
 }

@@ -25,8 +25,9 @@ test("settings navigation resolves legacy links, preserves page names, and prefe
 test("journal accepts only typed, bounded preference fields and reverts one page at a time", () => {
 	const raw = { theme: "system", menu: true, autostart: true, agent_idle_timeout_secs: 59, autoPi: "yes", route: "untrusted", language: "fr", apiKey: "fixture", notebook_dir: "D:/private", default_workspace_id: "https://example.invalid/a" };
 	const draft = policy.decodeJournal(JSON.stringify(raw));
-	assert.deepEqual({ ...draft }, { theme: "system", menu: true, autostart: true });
-	const list = policy.changed(draft, { theme: "light", menu: false, autostart: false });
+	assert.deepEqual({ ...draft }, { theme: "system", autostart: true });
+	assert.equal("menu" in draft, false, "removed main-menu collapse preference is ignored");
+	const list = policy.changed(draft, { theme: "light", autostart: false });
 	assert.deepEqual({ ...policy.without(draft, policy.pageChanges("appearance", list)) }, { autostart: true });
 	const patch = policy.nativePatch("appearance", { ...draft, font_scale: "medium", compact: false, motion: false });
 	assert.deepEqual({ ...patch }, { theme: "system", font_scale: "medium", compact: false, motion: false });

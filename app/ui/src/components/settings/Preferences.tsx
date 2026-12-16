@@ -197,7 +197,6 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 					{section(
 						"导航",
 						<>
-							{field("menu", "折叠后保留待我确认入口，超过 1 项才显示数量。")}
 							{fixed("顶部会话标签", "仅在项目聊天中显示。", "仅项目会话")}
 						</>,
 					)}

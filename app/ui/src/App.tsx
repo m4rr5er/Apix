@@ -1,6 +1,6 @@
 import { useEffect , useRef} from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { notebookOpenAtom, loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
+import { currentRoomIdAtom, notebookOpenAtom, loadProjectsAtom, loadSessionsAtom, loadSettingsAtom, pageAtom, projectsAtom, settingsAtom, splashPhaseAtom, themeAtom, toastAtom, type PageId } from "./atoms";
 import { Sidebar } from "./components/Sidebar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 
@@ -61,6 +61,7 @@ function RoutePage({ page }: { page: PageId }) {
 
 export function App() {
   const page = useAtomValue(pageAtom);
+  const currentRoomId = useAtomValue(currentRoomIdAtom);
   const [notebook, setNotebook] = useAtom(notebookOpenAtom);
   const splashPhase = useAtomValue(splashPhaseAtom);
   const [, loadProjects] = useAtom(loadProjectsAtom);
@@ -79,7 +80,8 @@ export function App() {
     const legacy = (page as string) === "agents" || (page as string) === "fleet";
     if (legacy) setPage("company");
     if (page === "docs") { setPage("sessions"); setNotebook(true); }
-  }, [page, setPage, setNotebook]);
+    if (page === "room" && !currentRoomId) setPage("company");
+  }, [page, currentRoomId, setPage, setNotebook]);
 
   // 公司域用非 hook 翻译器（页面里 ct("文案")），语言变化从这里推一次
   const langSetting = useAtomValue(settingsAtom)?.language;
