@@ -222,6 +222,11 @@ export function readyToStart(plan: Plan, ids: string[]) {
 		plan.nodes.every((n, i) => n.title.trim() && ids.includes(n.owner) && n.owner !== "builtin-hr" && n.after.every((a) => Number.isInteger(a) && a >= 0 && a < i) && new Set(n.after).size === n.after.length)
 	);
 }
+/** Feature the main task while it is live or after completion; a live side task comes first only without a main. */
+export function primaryPlan(plans: BoardPlan[]) {
+	const live = (p: BoardPlan) => p.state === "active" || p.state === "paused";
+	return plans.find((p) => p.plan.kind === "main" && live(p)) ?? plans.find(live) ?? plans.find((p) => p.plan.kind === "main") ?? plans[0];
+}
 export function turnName(t: Turn | null) {
 	if (!t) return "等待前置节点";
 	return { running: "工作中", queued: "排队中", done: "已回复", failed: "执行失败", aborted: "已停止", blocked: "待核对" }[t.status];

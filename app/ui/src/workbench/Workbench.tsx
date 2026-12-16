@@ -9,7 +9,7 @@ import { MIcon } from "../components/MIcon";
 import { Input } from "../components/ui-shadcn/input";
 import { StaffMemory } from "../pages/StaffActivity";
 import { workApi } from "./api";
-import { type BoardPlan, type Panel, contextPercent, progress, turnName } from "./policy";
+import { type BoardPlan, type Panel, contextPercent, primaryPlan, progress, turnName } from "./policy";
 import { Tasks, type NewPlan } from "./Tasks";
 import { Versions } from "./Versions";
 import { AttemptEvidence } from "./Assistance";
@@ -194,7 +194,7 @@ export function useRoomPlans(roomId: string | null, turns: Turn[]) {
 	const [plans, set] = useState<BoardPlan[]>([]),
 		[error, fail] = useState(""),
 		[revision, refresh] = useState(0);
-	const primary = plans.find((x) => x.plan.kind === "main" && ["active", "paused"].includes(x.state)) ?? plans[0];
+	const primary = primaryPlan(plans);
 	useEffect(() => {
 		let live = true;
 		if (!roomId) return;

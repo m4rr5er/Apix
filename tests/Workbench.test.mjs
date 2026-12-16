@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
-const { progress, readyToStart, removeNode, contextPercent, mergeMessages } = loadTsCommonJs("app/ui/src/workbench/policy.ts");
+const { progress, readyToStart, removeNode, contextPercent, mergeMessages, primaryPlan } = loadTsCommonJs("app/ui/src/workbench/policy.ts");
 test("approval IDs match employee and room, never pieces of UUIDs", () => {
 	const { ownsApproval } = loadTsCommonJs("app/ui/src/workbench/policy.ts");
 	const match = (sid) => ownsApproval(sid, "team-alpha", "employee-1");
@@ -66,6 +66,17 @@ test("reject non members and forward edges", () => {
 });
 test("removing an earlier node renumbers retained edges", () => {
 	assert.equal(JSON.stringify(removeNode([...plan.nodes, node("a", [0, 1])], 0)[1].after), "[0]");
+});
+test("workbench features the main task after acceptance and only promotes a live side task", () => {
+	const row = (id, kind, state) => ({ plan: { id, kind }, state });
+	const acceptedMain = row("main", "main", "accepted");
+	const acceptedSide = row("side", "quick", "accepted");
+	const liveSide = row("live", "quick", "active");
+	assert.equal(primaryPlan([acceptedSide, acceptedMain])?.plan.id, "main");
+	assert.equal(primaryPlan([liveSide, acceptedMain])?.plan.id, "live");
+	assert.equal(primaryPlan([liveSide, row("paused", "main", "paused")])?.plan.id, "paused");
+	assert.equal(primaryPlan([acceptedSide])?.plan.id, "side");
+	assert.equal(primaryPlan([]), undefined);
 });
 test("context pending readback is not zero", () => {
 	assert.equal(contextPercent(null), null);

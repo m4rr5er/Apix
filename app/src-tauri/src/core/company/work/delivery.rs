@@ -194,7 +194,7 @@ impl CompanyStore {
         }
         let owner = p.plan.delivery_owner.as_deref().ok_or("Missing owner")?;
         let leader = packet["leader"].as_str();
-        let text=format!("交付包 {} · v{} · {} 个步骤已有候选。\n\n{}，{}。\n\n工具失败记录 {} 条，未验证实际环境，请核对后签收。",&digest[..10],p.rev,p.turns.len(),if p.review_passed==Some(true){"独立文本复核通过"}else{"未启用文本复核"},if quality.is_some(){"文件检查通过"}else{"未配置文件检查"},packet["failed"]);
+        let text=format!("交付包 {} · v{} · {} 个步骤已有候选，{}，{}，工具失败记录 {} 条，未验证实际环境，请核对后签收。",&digest[..10],p.rev,p.turns.len(),if p.review_passed==Some(true){"独立文本复核通过"}else{"未启用文本复核"},if quality.is_some(){"文件检查通过"}else{"未配置文件检查"},packet["failed"]);
         // Only public counts are projected to chat, never excerpts or paths.
         let msg = Message::new(
             room,

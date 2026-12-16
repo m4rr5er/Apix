@@ -212,6 +212,8 @@ async fn joint_report_from_clarification_to_rejected_and_revised_delivery() {
     let report = messages.last().unwrap();
     assert_eq!(report.author_id.as_deref(), Some(LEADER_ID));
     assert!(report.body.contains("未验证实际环境"));
+    assert!(!report.body.contains('\n'));
+    assert_eq!(report.body.matches('。').count(), 1, "delivery summary must stay one conversational bubble");
     // A restart between submission and sign-off must not grant or replay approval.
     let pending = dir.path().join("pending.db");
     svc.lock()
