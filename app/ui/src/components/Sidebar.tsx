@@ -100,57 +100,71 @@ export function Sidebar() {
     el.addEventListener("pointercancel", onUp);
   }, [width, setWidth]);
 
+  const brand = (
+    <button className="sidebar-brand" onClick={createDraftHome} data-tip={t("新建会话")} aria-label={"Apix — " + t("新建会话")}>
+      <span className="sidebar-brand-stack">
+        <img className="sidebar-brand-logo brand-for-dark" src={brandLogoDark} alt="" draggable={false} />
+        <img className="sidebar-brand-logo brand-for-light" src={brandLogoLight} alt="" draggable={false} />
+      </span>
+    </button>
+  );
+  const nav = (rail: boolean) => (
+    <nav id={rail ? undefined : "core-navigation"} aria-label={t("主菜单")} className="sidebar-nav shrink-0">
+      {NAV_ITEMS.map(item => (
+        <button
+          key={item.id}
+          aria-current={page === item.id ? "page" : undefined}
+          aria-label={t(item.label)}
+          data-tip={t(item.label)}
+          className={page === item.id ? "nav-item nav-item-active" : "nav-item"}
+          onClick={() => item.id === "docs" ? openNotebook(true) : setPage(item.id)}
+        >
+          {item.icon}
+          {!rail && <span className="nav-label">{t(item.label)}</span>}
+          {item.id === "approvals" && pendingCount > 1 && (
+            <span aria-live="polite" className="nav-badge ml-auto rounded-full bg-ink px-1.5 text-[11px] text-paper">{pendingCount}</span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
   return (
     <aside
       className={`sidebar workbench-scope${collapsed ? " is-collapsed" : ""}`}
       style={{ width: collapsed ? railWidth : width, position: "relative" }}
     >
-      {!collapsed && (
-        <div
-          className="sidebar-resizer"
-          style={{ left: width }}
-          onPointerDown={onResizeStart}
-          aria-hidden
-        />
-      )}
-      {/* the brand is the new-session trigger — home IS the start surface now */}
-      <button className="sidebar-brand" onClick={createDraftHome} data-tip={t("新建会话")} aria-label={"Apix — " + t("新建会话")}>
-        {/* both wordmarks stacked in one grid cell — theme change crossfades
-            them (white dims out as the blue inks in, and reverse) */}
-        <span className="sidebar-brand-stack">
-          <img className="sidebar-brand-logo brand-for-dark" src={brandLogoDark} alt="" draggable={false} />
-          <img className="sidebar-brand-logo brand-for-light" src={brandLogoLight} alt="" draggable={false} />
-        </span>
-      </button>
-
-      <nav id="core-navigation" aria-label={t("主菜单")} className="sidebar-nav shrink-0">
-        {NAV_ITEMS.map(item => (
-          <button
-            key={item.id}
-            aria-current={page === item.id ? "page" : undefined}
-            aria-label={t(item.label)}
-            data-tip={t(item.label)}
-            className={page === item.id ? "nav-item nav-item-active" : "nav-item"}
-            onClick={() => item.id === "docs" ? openNotebook(true) : setPage(item.id)}
-          >
-            {item.icon}
-            <span className="nav-label">{t(item.label)}</span>
-            {item.id === "approvals" && pendingCount > 1 && (
-              <span aria-live="polite" className="nav-badge ml-auto rounded-full bg-ink px-1.5 text-[11px] text-paper">{pendingCount}</span>
-            )}
-          </button>
-        ))}
-      </nav>
-      {inRoom && !collapsed && (
-        <label className="mx-3 mt-2 flex h-[34px] shrink-0 items-center gap-2 rounded-md border border-solid border-edge bg-paper px-2.5 text-dim focus-within:border-mark"><MIcon name="search"/><Input type="search" className="min-w-0 flex-1 border-0 bg-transparent text-control text-ink outline-none" placeholder={t('搜索会话或成员')} value={query} onFocus={()=>setTab('messages')} onChange={e=>{setTab('messages');search(e.target.value)}}/></label>
-      )}
-
-      {!collapsed && <WorkspaceSection query={inRoom?query:""} />}
-      <BottomBar collapsed={collapsed} />
+      <div className="sidebar-resizer" style={{ left: width }} onPointerDown={onResizeStart} aria-hidden />
+      {/* Fixed-width expanded layer clips cleanly while the outer width animates;
+          collapse hides it in one frame, expand reveals it after the rail has
+          finished expanding — no overlapping text ghosts during the transition. */}
+      <div
+        className={`sidebar-expanded-layer${collapsed ? " is-hidden" : ""}`}
+        style={{ width }}
+        aria-hidden={collapsed}
+        inert={collapsed || undefined}
+      >
+        {brand}
+        {nav(false)}
+        {inRoom && (
+          <label className="sidebar-search mx-3 mt-2 flex h-[34px] shrink-0 items-center gap-2 rounded-md border border-solid border-edge bg-paper px-2.5 text-dim focus-within:border-mark"><MIcon name="search"/><Input type="search" className="min-w-0 flex-1 border-0 bg-transparent text-control text-ink outline-none" placeholder={t('搜索会话或成员')} value={query} onFocus={()=>setTab('messages')} onChange={e=>{setTab('messages');search(e.target.value)}}/></label>
+        )}
+        <div className="sidebar-workspace-shell">
+          <WorkspaceSection query={inRoom ? query : ""} />
+        </div>
+        <BottomBar collapsed={false} />
+      </div>
+      <div
+        className={`sidebar-rail-layer${collapsed ? "" : " is-hidden"}`}
+        aria-hidden={!collapsed}
+        inert={!collapsed || undefined}
+      >
+        {brand}
+        {nav(true)}
+        <BottomBar collapsed={true} />
+      </div>
     </aside>
   );
 }
-
 
 // ---- 消息段：群聊 + 私聊（company 域）----
 
@@ -782,24 +796,23 @@ function BottomBar({ collapsed }: { collapsed: boolean }) {
   const setSettingsOpen = useSetAtom(settingsOpenAtom);
   return (
     <div className={`sidebar-bottom${collapsed ? " is-collapsed" : ""}`}>
-      <button className="sidebar-bottom-btn" data-tip={t("设置")} aria-label={t("设置")} onClick={() => setSettingsOpen(true)}>
+      <button className="sidebar-bottom-btn sidebar-settings-btn" data-tip={t("设置")} aria-label={t("设置")} onClick={() => setSettingsOpen(true)}>
         <MIcon name="apps" size={20} />
       </button>
-      <button className="sidebar-bottom-btn" data-tip={t("今日用量")} aria-label={t("今日用量")} onClick={() => setPage("usage")}>
+      <button className="sidebar-bottom-btn sidebar-usage-btn" data-tip={t("今日用量")} aria-label={t("今日用量")} onClick={() => setPage("usage")}>
         <MIcon name="battery_bolt" size={18} />
       </button>
-      {!collapsed && (
-        <button
-          className="theme-switch"
-          role="switch"
-          aria-checked={theme === "light"}
-          data-tip={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
-          onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-        >
-          <span className="theme-switch-track" aria-hidden />
-          <span className="theme-switch-thumb" aria-hidden />
-        </button>
-      )}
+      <button
+        className="theme-switch"
+        role="switch"
+        aria-checked={theme === "light"}
+        aria-label={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
+        data-tip={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
+        onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+      >
+        <span className="theme-switch-track" aria-hidden />
+        <span className="theme-switch-thumb" aria-hidden />
+      </button>
     </div>
   );
 }

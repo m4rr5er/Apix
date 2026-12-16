@@ -6,7 +6,7 @@ import { symbols } from "./icons";
 export const btn =
 	"inline-flex items-center justify-center gap-2 rounded-md h-8 px-2.5 text-control whitespace-nowrap hover:bg-muted disabled:opacity-40 disabled:cursor-default focus-visible:outline-mark";
 export const square = btn + " w-8 shrink-0 !px-0";
-export const primary = btn + " !bg-[var(--note-action)] text-white !px-4 !h-9 hover:opacity-90";
+export const primary = btn + " !bg-[var(--note-action)] !text-[var(--note-action-ink)] !px-4 !h-9 hover:opacity-90";
 export const row = btn + " w-full !justify-start !h-9 !gap-3 text-body";
 export const field = "w-full min-w-0 rounded-md border border-solid border-edge bg-paper px-3 py-2 text-body outline-none focus:border-mark";
 export function Icon({ name, size = 17 }: { name: string; size?: number }) {

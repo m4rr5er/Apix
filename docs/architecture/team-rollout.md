@@ -152,6 +152,15 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十七轮：侧栏收起/展开动画、深色强调色与拖拽边界高亮细化
+
+- 侧栏改为固定宽度双层（展开层 + 56px 图标层）保持常驻挂载：收起时展开内容一帧隐藏、图标层立即显示，再只过渡外层宽度，避免大量长会话名在动画中每帧重排和文字鬼影；展开恢复双层 160ms 透明度交叉过渡。
+- 收起图标栏：logo 居中；底部按钮顺序从上到下为设置、今日用量、主题切换。
+- 拖拽分隔条：高亮只从标题栏下方圆角起点开始，沿内容区 10px 左上圆角用 SVG mask 画弧线并渐隐接入下方竖线；深色白→暗，浅色黑→浅。
+- 深色模式设置页与笔记本页强调色改为中性灰/白（设置 --blue/--sel/--info 与硬编码蓝色控件，笔记本 action/link/folder/selection/tint 与空状态插图灰度），浅色保持蓝色。
+- 修复双层侧栏导致的重复 view-transition-name，仅可见层保留主题开关/品牌动画名，恢复左上到右下主题揭示与按钮滑动动画。
+- 新增 tests/DarkAccent.test.mjs 并更新 UiRestore；全量 Node 182/182、Rust 280/280，typecheck/format/format check/host 语法/Vite build 通过。
+
 ### S7-D 第十六轮：取消会话标签页、标题栏双按钮、收起图标栏与全局对话搜索
 
 基线 `5d38877`。全新隔离 Tauri/WebView2 审计（PASS DESKTOP AUDIT 16，证据 C:/tmp/apix-joint75/trial-ILEZzU/shots 4 张、round5.log）：

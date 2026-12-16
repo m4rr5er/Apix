@@ -4582,6 +4582,17 @@ html.theme-vt .theme-switch-ico,
 html.theme-vt .sidebar-brand-logo {
   transition: none !important;
 }
+/* Only the visible sidebar layer may own the View Transition elements; the
+   inactive layer is still laid out for the collapse crossfade, so duplicate
+   names would make startViewTransition skip the theme wipe entirely. */
+.sidebar-expanded-layer.is-hidden .sidebar-brand-stack,
+.sidebar-rail-layer.is-hidden .sidebar-brand-stack,
+.sidebar-expanded-layer.is-hidden .theme-switch-track,
+.sidebar-rail-layer.is-hidden .theme-switch-track,
+.sidebar-expanded-layer.is-hidden .theme-switch-thumb,
+.sidebar-rail-layer.is-hidden .theme-switch-thumb {
+  view-transition-name: none;
+}
 /* the glide KEEPS the UA-generated morph keyframes — overriding them with a
    custom animation strips the group's captured geometry and the thumb
    vanishes (hard-won knowledge). instead the longhands only retime the UA
@@ -6760,25 +6771,85 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
 
 /* ---- sidebar resize + collapse chrome ---- */
 .sidebar {
-  transition: width 180ms var(--ease), opacity 180ms var(--ease);
-}
-.sidebar.is-collapsed {
-  align-items: center;
+  display: block;
+  position: relative;
+  padding: 0;
   overflow: hidden;
+  transition: width 180ms var(--ease);
 }
-.sidebar.is-collapsed .sidebar-brand {
-  padding: 12px 4px 8px;
+.sidebar-expanded-layer,
+.sidebar-rail-layer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: var(--s3);
+}
+.sidebar-expanded-layer {
+  z-index: 2;
+  opacity: 1;
+  pointer-events: auto;
+  will-change: opacity;
+}
+.sidebar-rail-layer {
+  z-index: 1;
+  width: 56px;
   align-items: center;
-  width: 100%;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
 }
-.sidebar.is-collapsed .sidebar-brand-stack { width: 36px; }
-.sidebar.is-collapsed .sidebar-nav {
+/* Collapse: hide the expanded content in one frame, show the icon rail in one
+   frame, then only the outer width transitions. No overlapping text ghosts. */
+.sidebar.is-collapsed .sidebar-expanded-layer {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.sidebar.is-collapsed .sidebar-rail-layer {
+  opacity: 1;
+  pointer-events: auto;
+  transition: none;
+}
+/* Expand: restore the previous smooth crossfade while the outer width grows. */
+.sidebar:not(.is-collapsed) .sidebar-expanded-layer {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 160ms var(--ease);
+}
+.sidebar:not(.is-collapsed) .sidebar-expanded-layer.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.sidebar:not(.is-collapsed) .sidebar-rail-layer {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease);
+}
+.sidebar:not(.is-collapsed) .sidebar-rail-layer:not(.is-hidden) {
+  opacity: 1;
+  pointer-events: auto;
+  transition: none;
+}
+.sidebar-rail-layer .sidebar-brand {
+  padding: 0 0 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex-shrink: 0;
+}
+.sidebar-rail-layer .sidebar-brand-stack { width: 36px; }
+.sidebar-rail-layer .sidebar-nav {
   width: 100%;
   align-items: center;
   padding: 4px 8px;
   gap: 4px;
 }
-.sidebar.is-collapsed .nav-item {
+.sidebar-rail-layer .nav-item {
   width: 40px;
   min-height: 40px;
   height: 40px;
@@ -6787,9 +6858,9 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   justify-content: center;
   flex-shrink: 0;
 }
-.sidebar.is-collapsed .nav-item::before { display: none; }
-.sidebar.is-collapsed .nav-label { display: none; }
-.sidebar.is-collapsed .nav-badge {
+.sidebar-rail-layer .nav-item::before { display: none; }
+.sidebar-rail-layer .nav-label { display: none; }
+.sidebar-rail-layer .nav-badge {
   position: absolute;
   top: 3px;
   right: 2px;
@@ -6799,17 +6870,32 @@ html[data-theme="light"] .tl-markdown [data-streamdown="code-block-body"] code s
   line-height: 16px;
   text-align: center;
 }
+.sidebar-workspace-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  contain: layout paint style;
+}
 .sidebar-bottom.is-collapsed {
+  margin-top: auto;
   width: 100%;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: var(--s2) 0;
+  padding: var(--s2) 0 calc(var(--s2) + 4px);
 }
 .sidebar-bottom.is-collapsed .sidebar-bottom-btn {
   width: 40px;
   height: 40px;
 }
+.sidebar-bottom.is-collapsed .theme-switch {
+  order: 3;
+  margin-left: 0;
+  flex-shrink: 0;
+}
+.sidebar-bottom.is-collapsed .sidebar-usage-btn { order: 2; }
+.sidebar-bottom.is-collapsed .sidebar-settings-btn { order: 1; }
 body.sidebar-resizing .sidebar {
   transition: none; /* the cursor is the clock during a drag, not the easing */
 }
@@ -6825,21 +6911,57 @@ body.sidebar-resizing {
   transform: translateX(-50%);
   cursor: col-resize;
   z-index: 30;
+  opacity: 1;
+  transition: opacity 160ms var(--ease);
 }
+.sidebar.is-collapsed .sidebar-resizer {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.sidebar-resizer::before,
 .sidebar-resizer::after {
   content: "";
   position: absolute;
-  top: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+  pointer-events: none;
+}
+/* Quarter-circle highlight following the 10px top-left content radius.
+   Dark theme fades white into the dark corner; light theme fades black into
+   the light corner. Mask keeps the stroke geometry independent of theme. */
+.sidebar-resizer::before {
+  top: 40px;
+  left: 4px;
+  width: 14px;
+  height: 12px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--fg-100) 42%, transparent) 10px,
+    color-mix(in srgb, var(--fg-100) 42%, transparent) 100%
+  );
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 12'%3E%3Cpath d='M12 0A10 10 0 0 0 2 10' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 12'%3E%3Cpath d='M12 0A10 10 0 0 0 2 10' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+/* Straight edge begins where the rounded corner meets the sidebar boundary. */
+.sidebar-resizer::after {
+  top: 50px;
   bottom: 0;
   left: 50%;
   width: 2px;
   transform: translateX(-50%);
-  background: transparent;
-  transition: background var(--dur-fast) var(--ease);
+  background: color-mix(in srgb, var(--fg-100) 42%, transparent);
 }
+.sidebar-resizer:hover::before,
 .sidebar-resizer:hover::after,
+body.sidebar-resizing .sidebar-resizer::before,
 body.sidebar-resizing .sidebar-resizer::after {
-  background: color-mix(in srgb, var(--fg-100) 24%, transparent);
+  opacity: 1;
 }
 /* ---- window resize handles: invisible frameless-edge strips ---- */
 .win-rz {

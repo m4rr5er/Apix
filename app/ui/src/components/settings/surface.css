@@ -19,7 +19,7 @@
 .pref-center em{font-size:12px;font-style:normal;color:var(--sub);font-weight:500;font-variant-numeric:tabular-nums}
 .pref-center input::placeholder{color:var(--dim)}
 .pref-center{--paper:#fff;--rail:#f6f7f9;--ink:#1d2129;--sub:#666e7c;--dim:#818897;--edge:#e3e6ec;--soft:#f4f5f7;--hover:#151f3010;--blue:#155bdc;--sel:#e5edfc;--green:#107952;--good:#eaf8f1;--warn:#946119;--warm:#fff7e6;--red:#c7373d;--shadow:0 12px 40px #1722391c,0 1px 5px #17223912;--fs:14px;--pad:16px;position:relative;color:var(--ink);height:100dvh;width:100vw;display:grid;place-items:center;isolation:isolate;background:var(--rail);font-size:var(--fs);font-variant-numeric:tabular-nums;color-scheme:light}
-.pref-center.dark{--paper:#202124;--rail:#191a1d;--ink:#f3f4f6;--sub:#b1b5bf;--dim:#9399a4;--edge:#383b42;--soft:#2b2d32;--hover:#fff1;--blue:#8eb8ff;--sel:#23395b;--green:#63d7ab;--good:#1c3e33;--warn:#edc477;--warm:#423622;--red:#ff888a;--shadow:0 12px 40px #0004,0 1px 5px #0003;color-scheme:dark}
+.pref-center.dark{--paper:#202124;--rail:#191a1d;--ink:#f3f4f6;--sub:#b1b5bf;--dim:#9399a4;--edge:#383b42;--soft:#2b2d32;--hover:#fff1;--blue:#e5e7eb;--sel:#2f3136;--info:#e5e7eb;--green:#63d7ab;--good:#1c3e33;--warn:#edc477;--warm:#423622;--red:#ff888a;--shadow:0 12px 40px #0004,0 1px 5px #0003;color-scheme:dark}
 .pref-center.dark:after{background:#070b13c9}
 .pref-center.size-large{--fs:16px}
 .pref-center.size-small{--fs:13px}
@@ -150,7 +150,7 @@
 .pref-center .notice.warn{color:var(--warn);background:var(--warm)}
 .pref-center .modelitem{font-size:13px;width:100%;padding:11px 16px;border-radius:0;gap:10px}
 .pref-center .checkbox{display:grid;place-items:center;width:16px;height:16px;background:var(--paper);border:1px solid var(--edge);border-radius:5px}
-.pref-center .modelitem[aria-checked=true] .checkbox{color:#fff;background:#2465dc;border-color:#2465dc}
+.pref-center .modelitem[aria-checked=true] .checkbox{color:var(--paper);background:var(--blue);border-color:var(--blue)}
 .pref-center .result{padding:11px 16px;font-size:12px;color:var(--green)}
 .pref-center .manual{margin:14px 0;gap:10px}
 .pref-center .manual input{flex:1;min-width:0}
@@ -159,10 +159,10 @@
 .pref-center .empty{display:flex;flex-direction:column;align-items:center;gap:10px;overflow-wrap:anywhere}
 .pref-center .toggle{width:36px;height:21px;border-radius:20px;background:color-mix(in srgb,var(--sub) 38%,transparent);flex:none;padding:3px;display:flex;align-items:center}
 .pref-center .toggle i{display:block;width:15px;height:15px;background:white;border-radius:100%;transition:transform .16s;box-shadow:0 1px 3px #1113}
-.pref-center .toggle[aria-checked=true]{background:#2469ec}
+.pref-center .toggle[aria-checked=true]{background:var(--blue)}
 .pref-center .toggle[aria-checked=true] i{transform:translateX(15px)}
 .pref-center .toggle:hover:not(:disabled){background:color-mix(in srgb,var(--sub) 56%,transparent)}
-.pref-center .toggle[aria-checked=true]:hover:not(:disabled){background:#195edb}
+.pref-center .toggle[aria-checked=true]:hover:not(:disabled){background:color-mix(in srgb,var(--blue) 86%,black)}
 .pref-center .locked{font-size:12px;color:var(--sub);gap:5px;flex-shrink:0}
 .pref-center .select{justify-content:space-between;min-width:138px;width:100%;gap:12px;height:33px;padding:0 10px;border-radius:7px}
 .pref-center .select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -180,7 +180,7 @@
 .pref-center .mini i,.pref-center .mini b{height:6px;width:38%;position:absolute;top:18px;left:36%;background:var(--mini);border-radius:7px}
 .pref-center .mini i:nth-child(3){top:33px;width:56%}
 .pref-center .mini i:nth-child(4){top:48px;width:45%}
-.pref-center .mini b{background:#2469ec;top:62px;width:17%}
+.pref-center .mini b{background:var(--blue);top:62px;width:17%}
 .pref-center .m1{background:#27282c;--mini:#41434b}
 .pref-center .m2{background:linear-gradient(115deg,#fff 50%,#27282c 50%);--mini:#85899666}
 .pref-center .miniCaption{font-size:13px;padding:7px 3px 0;justify-content:space-between}
@@ -428,7 +428,7 @@
 .pref-center .restore:hover:not(:disabled){color:var(--blue);background:var(--sel);border-color:transparent}
 .pref-center .restore:hover svg{color:inherit}
 .pref-center .record.marked{background:var(--sel)}
-.pref-center .marked .checkbox{background:#2469ec;color:white;border-color:transparent}
+.pref-center .marked .checkbox{background:var(--blue);color:var(--paper);border-color:transparent}
 .pref-center .record .checkbox{flex-shrink:0}
 .pref-center .multi{padding:0 0 12px 4px;font-size:12px;gap:16px;color:var(--sub)}
 .pref-center .multi .btn{font-size:12px;min-height:30px}

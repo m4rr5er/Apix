@@ -6,17 +6,22 @@
   @apply flex min-h-0 flex-1 flex-col overflow-hidden;
   --note-width: 788px;
   --note-size: 16px;
-  --note-action: #3269e8;
-  --note-link: #90b5ff;
-  --note-folder: #daa44f;
-  --note-selection: color-mix(in srgb,var(--note-action) 24%,var(--bg-2));
-  --note-tint: color-mix(in srgb,var(--note-action) 13%,var(--bg-2));
+  --note-action: #e5e7eb;
+  --note-action-ink: #18181b;
+  --note-link: #e5e7eb;
+  --note-folder: #a1a1aa;
+  --note-selection: color-mix(in srgb,var(--note-link) 18%,var(--bg-2));
+  --note-tint: color-mix(in srgb,var(--note-link) 9%,var(--bg-2));
   --note-side: var(--bg-3);
   color: var(--fg-100);
   background: var(--bg-2);
 }
+html[data-theme="dark"] #notebook .notebook-empty-folder { filter: grayscale(1); opacity: 0.9; }
 html[data-theme="light"] #notebook {
+  --note-action: #3269e8;
+  --note-action-ink: #ffffff;
   --note-link: var(--note-action);
+  --note-folder: #daa44f;
   --note-selection: color-mix(in srgb,var(--note-link) 12%,var(--bg-2));
   --note-tint: color-mix(in srgb,var(--note-link) 7%,var(--bg-2));
   --note-side: color-mix(in srgb,var(--bg-0) 80%,var(--note-tint));

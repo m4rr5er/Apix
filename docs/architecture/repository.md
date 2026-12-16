@@ -95,6 +95,10 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
+## Sidebar motion and monochrome dark accents
+
+The sidebar keeps both expanded and 56px rail layers mounted at fixed widths; collapse hides the expanded content immediately before width transition, while expand crossfades both layers. Hidden layer View Transition names are cleared to keep the theme wipe unique. Dark settings/notebook accents use neutral gray/white; resizer highlight follows the content top-left radius.
+
 ## No tab strip and global conversation search
 
 Session tabs were removed from the shell, atoms, menus and CSS; only the active session remains. The titlebar leading actions toggle the 56px sidebar rail or open global conversation search (Ctrl+K), which queries session JSONL content plus active company-room messages via `company_search_messages`.

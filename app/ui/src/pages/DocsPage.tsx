@@ -151,7 +151,7 @@ export function DocsPage() {
 			<div className="flex min-h-0 flex-1 bg-paper text-ink print:block" inert={locked}>
 				{!book ? (
 					<div className="relative flex flex-1 flex-col items-center justify-center gap-4 pb-[8vh] text-center">
-						<img className="mb-2 w-52" alt="" src={folder} />
+						<img className="notebook-empty-folder mb-2 w-52" alt="" src={folder} />
 						<h1 className="text-2xl font-semibold">{t(loading ? "正在打开笔记本…" : loadError ? "无法打开笔记本" : "选择笔记本的存储位置")}</h1>
 						{!loading && (
 							<>

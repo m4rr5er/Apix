@@ -33,7 +33,7 @@
 .pref-center .pref-book .settings-row-hint{color:var(--sub)}
 .pref-center .toggle{width:36px;min-width:36px}
 .pref-progress{position:fixed;left:50%;transform:translateX(-50%);bottom:7vh;max-width:90vw;z-index:195;display:flex;align-items:center;gap:14px;padding:12px 18px;border-radius:12px;background:var(--bg-popover);color:var(--fg-100);box-shadow:0 8px 24px #0002;border:1px solid var(--line)}
-.pref-progress button{flex-shrink:0; color:var(--info)}
+.pref-progress button{flex-shrink:0; color:var(--blue)}
 .pref-room-item{position:relative}
 .pref-room-item .co-room-row {padding-right:28px; width:100%}
 .pref-room-more{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:5px 2px;color:var(--fg-50);border-radius:6px}
