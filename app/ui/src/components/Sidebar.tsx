@@ -263,7 +263,7 @@ function RoomRow({
 			<span className="row-main">
 				<span className="row-top">
 					<span className="row-name">{room.title}</span>{pinned&&<MIcon name="keep" size={14}/>}
-					<span className="row-time">{room.last_message_at && new Date(room.last_message_at).toDateString()===new Date().toDateString()?new Date(room.last_message_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false}):relativeTime(room.last_message_at)}</span>
+					<span className="row-time">{room.last_message_at && new Date(room.last_message_at).toDateString()===new Date().toDateString()?new Date(room.last_message_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false}):relativeTime(room.last_message_at, t)}</span>
 				</span>
 				<span className="row-sub">
 					<span className="txt">{room.last_preview ?? t("还没有消息")}</span>
@@ -794,7 +794,7 @@ function BottomBar() {
       <button className="sidebar-bottom-btn" data-tip={t("设置")} aria-label={t("设置")} onClick={() => setSettingsOpen(true)}>
         <MIcon name="apps" size={20} />
       </button>
-      <button className="sidebar-bottom-btn" data-tip="今日用量" aria-label="今日用量" onClick={() => setPage("usage")}>
+      <button className="sidebar-bottom-btn" data-tip={t("今日用量")} aria-label={t("今日用量")} onClick={() => setPage("usage")}>
         <MIcon name="battery_bolt" size={18} />
       </button>
       <button

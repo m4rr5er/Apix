@@ -97,6 +97,8 @@ GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native compan
 
 ## Settings center
 
+UsagePage.tsx uses useT for its header, totals, model/day sections and empty states; English pluralization is handled per count. Relative activity time lives in companyTime.ts::relativeTime(ms, tr) so company pages, staff records and Sidebar share one formatter with the active translator. Directory/grid header labels stay single-line when English copy is longer. No IPC or storage schema changes are added by these presentation fixes.
+
 The usage preview pads the last 14 UTC calendar days with zero bars and formats estimates below one cent with four decimals (components/settings/policy.ts). Welcome backdrop rotation defaults to colored variants; the binary dither variant remains available only through an explicit localStorage pin. Memory UI calls staffPolicy.memoryFactText for display while core.md keeps its prompt-ready "- fact" lines.
 
 The sidebar opens `app/ui/src/components/SettingsModal.tsx`. Its three groups, searchable pages and typed drafts live in `components/settings/`. Settings are edited per page. The native store confirms an atomic replacement before the renderer publishes it; notebook directory grants and migration state remain native-owned. The notebook picker, chat draft policy, provider writes and archive commands retain their own confirmation and persistence boundaries. General preferences, hidden model IDs and runtime check preferences are backward-compatible additions. Unapplied settings and in-flight saves participate in the global exit check.

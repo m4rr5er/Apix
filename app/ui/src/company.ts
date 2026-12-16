@@ -288,14 +288,7 @@ export function statusDotClass(status: EmployeeStatus): string {
 	return status === "working" ? "is-work" : status === "ask" ? "is-ask" : "";
 }
 
-export function relativeTime(ms: number | null): string {
-	if (!ms) return "";
-	const diff = Date.now() - ms;
-	if (diff < 60_000) return "刚刚";
-	if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-	if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-	return `${Math.floor(diff / 86_400_000)} 天前`;
-}
+export { relativeTime } from "./companyTime";
 
 // ---------------- style schema（编辑器参数面板用） ----------------
 

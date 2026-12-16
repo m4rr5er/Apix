@@ -179,7 +179,7 @@ export function Runs({ p, rooms, enter }: { p: Employee; rooms: Room[]; enter: (
 						<B c="area" key={t.id} disabled={!r} onClick={() => r && enter(r)}>
 							<div className="grow cut">
 								<small>
-									{r?.title ?? ct("归档")} · {t.status} · {relativeTime(t.created_at)}
+									{r?.title ?? ct("归档")} · {t.status} · {relativeTime(t.created_at, ct)}
 								</small>
 								{t.output || t.error || p.task || "—"}
 							</div>

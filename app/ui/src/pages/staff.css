@@ -63,8 +63,9 @@
 .staff .filters small { padding:0 4px }
 .staff .sort { position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:8px;border:1px solid var(--line) }
 .staff .sort select { position:absolute;inset:0;opacity:0;width:100% }
-.staff .grid { display:grid;align-items:center;grid-template-columns:minmax(186px,1.6fr) minmax(74px,.68fr) minmax(140px,1.46fr) 48px minmax(74px,.7fr) 32px;gap:8px;padding:0 12px }
+.staff .grid { display:grid;align-items:center;grid-template-columns:minmax(186px,1.6fr) minmax(74px,.68fr) minmax(140px,1.46fr) 60px minmax(74px,.7fr) 32px;gap:8px;padding:0 12px }
 .staff .head { height:40px;background:var(--bg);border-radius:8px;flex:none }
+.staff .grid.head span { white-space:nowrap }
 .staff .emp { height:clamp(64px,8.2vh,80px);cursor:pointer;border-bottom:1px solid var(--line);transition:background .16s }
 .staff .rows { padding:4px 0 }
 .staff .ident { gap:12px }
@@ -86,7 +87,9 @@
 .staff .photo i { position:absolute;bottom:0;right:0;background:var(--paper);border-radius:50%;padding:5px }
 .staff .personName { position:relative;padding:2px 4px }
 .staff .personName svg { position:absolute;left:100%;color:var(--sub) }
+.staff .split { gap:6px }
 .staff .split>* { flex:1 }
+.staff .split button { padding-inline:8px;white-space:nowrap }
 .staff .tabs { border-bottom:1px solid var(--line);gap:18px;margin:16px 0 0 }
 .staff .tabs button { min-height:42px;padding:0 2px;color:var(--sub);border-radius:0;border-bottom:2px solid transparent;background:none }
 .staff .tabs button.chosen { border-bottom-color:var(--fg);color:var(--fg) }

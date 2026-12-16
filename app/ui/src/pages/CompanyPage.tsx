@@ -256,7 +256,7 @@ function Directory({
 								<div className="cut" title={x.name}>
 									<b>{x.name}</b>
 									{x.builtin && <em>{ct("内置")}</em>}
-									<small className="cut">{x.role}</small>
+									<small className="cut">{ct(x.role)}</small>
 								</div>
 							</div>
 							<Status p={x} />
@@ -271,7 +271,7 @@ function Directory({
 							>
 								{String(counts[x.id] ?? 0)}
 							</B>
-							<small className="last">{relativeTime(x.updated_at)}</small>
+							<small className="last">{relativeTime(x.updated_at, ct)}</small>
 							<B
 								i="more_vert"
 								t={ct("员工操作")}
@@ -434,7 +434,7 @@ function Recruit({ hr, rooms, enter }: { hr?: Employee; rooms: Room[]; enter: En
 						<b>{r.title}</b>
 						<small className="cut">{r.last_preview || ct("还没有消息")}</small>
 					</div>
-					<small>{relativeTime(r.last_message_at ?? r.created_at)}</small>
+					<small>{relativeTime(r.last_message_at ?? r.created_at, ct)}</small>
 					<MIcon name="chevron_right" />
 				</B>
 			))}
