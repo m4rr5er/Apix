@@ -4,10 +4,18 @@
 // invokes the existing visible context-handoff action (never fakes a lower
 // context count).
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../i18n";
 import { contextPercentText, formatContextTokens, type ContextExtraRow, type ContextKind, type ContextKindId } from "./contextMeterModel";
 
 const COLS = 20;
 const ROWS = 10;
+const KIND_LABELS: Record<ContextKindId, string> = {
+  sys: "系统",
+  tools: "工具",
+  files: "文件",
+  chat: "聊天",
+  mem: "记忆",
+};
 
 interface Props {
   tokens: number | null;
@@ -20,6 +28,7 @@ interface Props {
 }
 
 export function ContextMeter({ tokens, contextWindow, kinds, extras, compactDisabled, compactTip, onCompact }: Props) {
+  const t = useT();
   const [hot, setHot] = useState<ContextKindId | null>(null);
   const [pinned, setPinned] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
@@ -97,7 +106,7 @@ export function ContextMeter({ tokens, contextWindow, kinds, extras, compactDisa
       className={`composer-stats-ringwrap ctx-anchor${pinned ? " pinned" : ""}`}
       tabIndex={0}
       role="button"
-      aria-label="Context meter"
+      aria-label={t("上下文计量")}
       onClick={(e) => {
         e.stopPropagation();
         setPinned((v) => !v);
@@ -128,10 +137,10 @@ export function ContextMeter({ tokens, contextWindow, kinds, extras, compactDisa
           />
         )}
       </svg>
-      <div className="ctx-pop" role="dialog" aria-label="Context meter" onClick={(e) => e.stopPropagation()}>
+      <div className="ctx-pop" role="dialog" aria-label={t("上下文计量")} onClick={(e) => e.stopPropagation()}>
         <div className="ctx">
           <div className="ctx-head">
-            <span className="ctx-title">Context</span>
+            <span className="ctx-title">{t("上下文")}</span>
             <button
               type="button"
               className="ctx-act"
@@ -145,12 +154,12 @@ export function ContextMeter({ tokens, contextWindow, kinds, extras, compactDisa
                 onCompact();
               }}
             >
-              Compact
+              {t("压缩")}
             </button>
           </div>
           <div className="ctx-figure" aria-live="polite">
             <span ref={wrapRef} className="ctx-num">{formatContextTokens(shown)}</span>
-            <span className="ctx-of">{hotKind ? hotKind.name : `of ${formatContextTokens(contextWindow)}`}</span>
+            <span className="ctx-of">{hotKind ? t(KIND_LABELS[hotKind.id]) : `${t("总量")} ${formatContextTokens(contextWindow)}`}</span>
             <span className="ctx-pct">{pct === null ? "—" : `${(pct * 100).toFixed(1)}%`}</span>
           </div>
           <div
@@ -187,7 +196,7 @@ export function ContextMeter({ tokens, contextWindow, kinds, extras, compactDisa
                 onBlur={() => setHot(null)}
               >
                 <i className="ctx-swatch" data-kind={kind.id} />
-                {kind.name}
+                {t(KIND_LABELS[kind.id])}
               </button>
             ))}
           </div>

@@ -28,6 +28,14 @@ test("context kinds preserve the real total while giving every meter category a 
 	assert.deepEqual(kinds.map((k) => k.name).join(","), "System,Tools,Files,Chat,Memory");
 	assert.ok(kinds.find((k) => k.id === "chat").tokens > 0);
 	assert.ok(kinds.find((k) => k.id === "mem").tokens > 0);
+	const huge = meterModel.buildContextKinds([{ text: "x".repeat(2_000_000) }], 524600);
+	assert.equal(
+		huge.reduce((n, k) => n + k.tokens, 0),
+		524600,
+	);
+	for (const kind of huge) assert.ok(kind.tokens > 0, kind.id);
+	assert.ok(huge.find((k) => k.id === "chat").tokens < 524600);
+	assert.ok(meterModel.buildContextKinds([], 0).every((k) => k.tokens === 0));
 	assert.equal(meterModel.contextPercentText(0.878), "88%");
 	assert.equal(meterModel.contextPercentText(null), "—");
 });
@@ -46,7 +54,14 @@ test("composer context meter, percentage trigger and extras replace the old popu
 	assert.match(contextMeter, /className="ctx-grid"/);
 	assert.match(contextMeter, /ctx-stat/);
 	assert.match(contextMeter, /ctx-trigger-pct/);
-	assert.match(contextMeter, /Compact/);
+	assert.match(contextMeter, /useT\(\)/);
+	assert.match(contextMeter, /t\("上下文"\)/);
+	assert.match(contextMeter, /t\("压缩"\)/);
+	assert.match(contextMeter, /KIND_LABELS/);
+	assert.match(contextMeter, /chat: "聊天"/);
+	assert.match(contextMeter, /files: "文件"/);
+	assert.doesNotMatch(contextMeter, />\s*Context\s*</);
+	assert.doesNotMatch(contextMeter, />\s*Compact\s*</);
 	assert.doesNotMatch(contextMeter, /csp-compact-btn/);
 });
 

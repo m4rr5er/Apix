@@ -25,9 +25,11 @@ export function runActivity(receipt = () => {}) {
 		},
 		observe(event) {
 			// A known tool error/denial and a model error/retry frame are recorded
-			// outcomes, not an unknown delivery. Only missing/duplicate tool
-			// boundaries, an unfinished tool at settlement, an aborted run or host
-			// loss leave the accepted prompt genuinely unverified.
+			// outcomes, not an unknown delivery. A terminal abort is also known:
+			// the operator stopped the turn, or pi's own compaction called abort
+			// before summarizing. Only a malformed settlement, missing/duplicate
+			// tool boundaries, an unfinished tool or host loss leave the accepted
+			// prompt unverified.
 			if (event.type === "tool_execution_start") {
 				if (!event.toolCallId || tools.has(event.toolCallId)) uncertain = true;
 				else tools.add(event.toolCallId);
@@ -37,7 +39,7 @@ export function runActivity(receipt = () => {}) {
 			if (["agent_start", "turn_start", "auto_retry_start"].includes(event.type)) running = true;
 			if (event.type === "agent_settled") {
 				running = false;
-				const clean = event.aborted === false && !uncertain && !tools.size;
+				const clean = typeof event.aborted === "boolean" && !uncertain && !tools.size;
 				for (const id of accepted) receipt(id, clean ? "settled" : "unknown");
 				accepted.clear();
 				tools.clear();

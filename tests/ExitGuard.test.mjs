@@ -22,7 +22,7 @@ test("host snapshots cover simultaneous sessions, planning and approvals without
 	assert.notDeepEqual(first.operations, snapshot().operations);
 	for (const property of ["isCompacting", "isRetrying", "pendingMessageCount"]) assert.ok(runActivity().snapshot({ ...idle, [property]: 1 }));
 });
-test("only a final settlement clears accepted operation IDs, interruptions stay uncertain", () => {
+test("terminal settlements clear accepted operation IDs; destroyed or malformed operations stay uncertain", () => {
 	const events = [];
 	const a = runActivity((id, phase) => events.push([id, phase]));
 	const idle = { isIdle: true };
@@ -43,9 +43,37 @@ test("only a final settlement clears accepted operation IDs, interruptions stay 
 	assert.deepEqual(events, [
 		["a", "settled"],
 		["b", "settled"],
-		["c", "unknown"],
+		["c", "settled"],
 		["d", "unknown"],
 	]);
+});
+test("operator stops and pi compaction aborts settle when tool receipts are balanced", () => {
+	const stopped = [];
+	const a = runActivity((id, phase) => stopped.push([id, phase]));
+	a.accept("stop", "started");
+	a.observe({ type: "tool_execution_start", toolCallId: "one" });
+	a.observe({ type: "tool_execution_end", toolCallId: "one", isError: true });
+	a.observe({ type: "agent_settled", aborted: true });
+	assert.deepEqual(stopped, [["stop", "settled"]]);
+
+	const compacted = [];
+	const b = runActivity((id, phase) => compacted.push([id, phase]));
+	b.accept("compact", "started");
+	b.observe({ type: "agent_settled", aborted: true });
+	assert.deepEqual(compacted, [["compact", "settled"]]);
+
+	const malformed = [];
+	const c = runActivity((id, phase) => malformed.push([id, phase]));
+	c.accept("bad", "started");
+	c.observe({ type: "agent_settled" });
+	assert.deepEqual(malformed, [["bad", "unknown"]]);
+
+	const unfinished = [];
+	const d = runActivity((id, phase) => unfinished.push([id, phase]));
+	d.accept("tool", "started");
+	d.observe({ type: "tool_execution_start", toolCallId: "pending" });
+	d.observe({ type: "agent_settled", aborted: true });
+	assert.deepEqual(unfinished, [["tool", "unknown"]]);
 });
 import assert from "node:assert/strict";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";

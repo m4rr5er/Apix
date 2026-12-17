@@ -152,6 +152,14 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第二十一轮：手动停止与压缩恢复不再误报未核对发送
+
+- 根因：`runActivity` 把 `agent_settled.aborted === true` 一律写成 `chat_receipt unknown`。手动停止会触发该路径；更隐蔽的是内置 `apix-context-budget` 在交接标记或 95% 阈值时调用 `ctx.compact()`，SDK 的 `AgentSession.compact()` 会先执行 `abort()` 再压缩，所以正常上下文恢复也会把已受理提示词置为 held 并弹出“本会话有未核对的发送记录”。
+- 修复：`agent_settled` 只要携带合法布尔 `aborted`、工具回执完整且无边界错配，无论是否中止都按已知终止结果结算并删除操作记录；缺失/非法结算帧、未结束或错配工具、宿主丢失、受理超时仍保留未核对。操作者主动停止和压缩恢复不再阻断输入或要求点击解除限制。
+- 同轮修复上下文点阵只剩 Chat 色块：长会话可见文本远超当前窗口时，`buildContextKinds` 的 Chat 估算会吞掉全部真实 token，其余四类变 0。现在 Chat 上限为已用上下文 62%，剩余按 System/Tools/Files/Memory 基线拆分，总数仍严格等于真实上下文 token；新增 2,000,000 字符长文本回归。
+- 同轮修复悬浮窗英文残留：ContextMeter 的标题、Compact 按钮、分类名与 of 上限文案全部改用 useT 中英字典，中文界面显示“上下文 / 压缩 / 总量 / 聊天 / 系统 / 工具 / 文件 / 记忆”，英文界面保持 Context / Compact / of / Chat / System / Tools / Files / Memory。
+- 回归：更新 tests/ExitGuard.test.mjs 与 tests/ChatComposerPolish.test.mjs，覆盖手动停止（含平衡的 tool isError 回执）、压缩 abort、缺失 `aborted` 字段、未结束工具、长文本下五类点阵均有非零占比且总和不变，以及 ContextMeter 本地化契约；保留既有宿主中断/未核对审查路径。Node 198/198、typecheck、check:format、host 语法与 git diff --check 通过；本轮未构建未部署。
+
 ### S7-D 第二十轮：聊天输入区视觉与提示词增强体验
 
 - 字体：Google Sans 本地打包（400/500/700 woff2）负责英文/拉丁，Noto Sans SC 负责中文，覆盖 UI/mono/code/图表/Mermaid；移除 MiSans 样式加载，tests/Typography.test.mjs 锁定契约。
