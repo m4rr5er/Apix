@@ -24,12 +24,15 @@ export function runActivity(receipt = () => {}) {
 			accepted.clear();
 		},
 		observe(event) {
+			// A known tool error/denial and a model error/retry frame are recorded
+			// outcomes, not an unknown delivery. Only missing/duplicate tool
+			// boundaries, an unfinished tool at settlement, an aborted run or host
+			// loss leave the accepted prompt genuinely unverified.
 			if (event.type === "tool_execution_start") {
 				if (!event.toolCallId || tools.has(event.toolCallId)) uncertain = true;
 				else tools.add(event.toolCallId);
 			}
-			if (event.type === "tool_execution_end" && (!tools.delete(event.toolCallId) || event.isError !== false)) uncertain = true;
-			if (event.type === "message_end" && event.message?.role === "assistant" && ["aborted", "error"].includes(event.message.stopReason)) uncertain = true;
+			if (event.type === "tool_execution_end" && !tools.delete(event.toolCallId)) uncertain = true;
 			if (["agent_start", "turn_start", "tool_execution_start", "compaction_start", "auto_retry_start"].includes(event.type)) operation = randomUUID();
 			if (["agent_start", "turn_start", "auto_retry_start"].includes(event.type)) running = true;
 			if (event.type === "agent_settled") {

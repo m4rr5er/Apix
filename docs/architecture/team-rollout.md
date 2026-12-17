@@ -152,6 +152,12 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十八轮：已完成的工具/模型错误不再误判为未核对发送
+
+- 根因：`app/pi-host/exit-activity.mjs` 的 `runActivity` 把 `tool_execution_end.isError === true`（包括正常的文件不存在、命令非零退出、策略拒绝/阻断）以及 `message_end` 的 assistant error/aborted 帧标记为 `uncertain`，在 `agent_settled` 时把已受理且已完成的用户提示词写成 `chat_receipt unknown`，Rust 随即把操作置为 held 并在输入框上方显示“本会话有未核对的发送记录 · 1 / 已收到受理回执 · 1”。
+- 修复：已知工具失败与模型 error/retry 帧属于历史中已记录的结果，不再令操作 uncertain；仅在工具开始后没有结束回执、tool 边界缺失/重复错配、`agent_settled.aborted === true`、宿主丢失/进程中断/受理超时等真正未知路径保持 unknown。
+- 回归：更新 tests/ExitGuard.test.mjs 覆盖 tool isError true/false 均 settled，未完成或未匹配 tool 边界仍 unknown；真实 pi-host + SDK 回环复现 read missing file error 验证输出 chat_receipt settled。全量 Node 182/182、Rust 280/280，typecheck/format/format check/host 语法/Vite build 通过；已预构建 release，未部署。
+
 ### S7-D 第十七轮：侧栏收起/展开动画、深色强调色与拖拽边界高亮细化
 
 - 侧栏改为固定宽度双层（展开层 + 56px 图标层）保持常驻挂载：收起时展开内容一帧隐藏、图标层立即显示，再只过渡外层宽度，避免大量长会话名在动画中每帧重排和文字鬼影；展开恢复双层 160ms 透明度交叉过渡。
@@ -217,7 +223,7 @@
 - 在普通会话通过安全模式菜单切到“严格”，本机回环模型返回真实 tool_calls 调用 bash。SecurityApprovalLayer 全局浮层显示工具名、级别与待执行命令；点击标题栏关闭后 ExitGuard 显示“普通聊天及其他运行实例 · 1”和“等待审批 · 1”，取消退出后浮层仍在，证明审批不丢失。
 - 允许执行后命令运行并写入 approval-probe.txt（内容 approved），模型生成最终回复；拒绝的 echo denied > denied-probe.txt 未执行且没有生成 denied-probe.txt。
 - 审批等待期间通过 security_set_level 将默认级别改为 off，再点击允许；gate 重新核对策略后阻止执行，stale-probe.txt 未生成，证明待审批授权不能跨策略变更继承。
-- 被拒绝或被策略阻止的工具结果按既有契约进入“未核对发送记录”待核对状态，发送暂时禁用；人工点击“已核对，解除发送限制”后横幅清除并恢复发送；最终 app_exit_inspect 无待审批项并正常退出。
+- 被拒绝或被策略阻止的工具结果按当时契约进入“未核对发送记录”待核对状态（第十八轮已修正：已知工具失败/拒绝不再进入未核对，仅保留真正的工具无回执、中止与宿主中断路径）；人工点击“已核对，解除发送限制”后横幅清除并恢复发送；最终 app_exit_inspect 无待审批项并正常退出。
 - 回环模型共 6 次调用（A/B/C 三组各一次 tool_calls 与一次后续文本回复），无额外工具执行或审批重放。
 
 本轮未发现需要修改正式源码的安全审批缺陷；无生产代码变更。边界：仅验证普通会话的 bash 工具审批浮层，未单独覆盖公司房间内审批卡和 5 分钟超时/过期路径；安全模式级别名称来自策略文件，当前策略名称为中文；真实模型/真实外部工具、真实设备、生产迁移与部署仍未授权。

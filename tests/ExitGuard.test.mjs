@@ -61,15 +61,35 @@ test("a tool boundary or retry must not retire activity before settlement", () =
 	assert.equal(sessionActivity(active, "agent_settled"), false);
 	assert.equal(sessionActivity(false, "turn_end"), false);
 });
-test("an incomplete or failed tool is uncertain even after a non-aborted settlement", () => {
-	for (const end of [null, true, false]) {
+test("known tool errors and model retry errors settle; unfinished or unmatched tools stay uncertain", () => {
+	for (const end of [false, true]) {
 		const receipts = [];
 		const a = runActivity((id, phase) => receipts.push([id, phase]));
 		a.accept("request", "started");
 		a.observe({ type: "tool_execution_start", toolCallId: "one" });
-		if (end !== null) a.observe({ type: "tool_execution_end", toolCallId: "one", isError: end });
+		a.observe({ type: "tool_execution_end", toolCallId: "one", isError: end });
+		if (end === true) {
+			// transient provider error before a successful retry is a known frame
+			a.observe({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
+			a.observe({ type: "auto_retry_start" });
+		}
 		a.observe({ type: "agent_settled", aborted: false });
-		assert.deepEqual(receipts, [["request", end === false ? "settled" : "unknown"]]);
+		assert.deepEqual(receipts, [["request", "settled"]]);
+	}
+	for (const events of [
+		[{ type: "tool_execution_start", toolCallId: "one" }],
+		[{ type: "tool_execution_end", toolCallId: "missing", isError: false }],
+		[
+			{ type: "tool_execution_start", toolCallId: "one" },
+			{ type: "tool_execution_end", toolCallId: "wrong", isError: false },
+		],
+	]) {
+		const receipts = [];
+		const a = runActivity((id, phase) => receipts.push([id, phase]));
+		a.accept("request", "started");
+		for (const event of events) a.observe(event);
+		a.observe({ type: "agent_settled", aborted: false });
+		assert.deepEqual(receipts, [["request", "unknown"]]);
 	}
 });
 const idle = { normal: 0, rooms: 0, pending: 0, unknown: false };
