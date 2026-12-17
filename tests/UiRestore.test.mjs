@@ -94,7 +94,9 @@ test("collapsed sidebar keeps the five navigation icons plus usage and settings"
 	assert.match(sidebar, /sidebar-workspace-shell/);
 	assert.match(sidebar, /<BottomBar collapsed=\{false\} \/>/);
 	assert.match(sidebar, /<BottomBar collapsed=\{true\} \/>/);
-	assert.match(sidebar, /className="theme-switch"/);
+	assert.match(sidebar, /<LiquidThemeToggle/);
+	const liqToggle = readFileSync(new URL("../app/ui/src/components/LiquidThemeToggle.tsx", import.meta.url), "utf8");
+	assert.match(liqToggle, /className="theme-switch liq-sw"/);
 	assert.match(sidebar, /sidebar-usage-btn/);
 	assert.match(sidebar, /sidebar-settings-btn/);
 	assert.match(css, /\.sidebar-rail-layer \.sidebar-brand \{[^}]*justify-content: center;/s);

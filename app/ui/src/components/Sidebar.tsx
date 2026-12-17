@@ -49,6 +49,7 @@ import { forgetDraft } from './DraftRecovery';
 import { retireOutbox } from './queuePersistence';
 import { companyApi, relativeTime, type Employee, type Room } from "../company";
 import { MIcon } from "./MIcon";
+import { LiquidThemeToggle } from "./LiquidThemeToggle";
 import { ContextMenu, useContextMenuState, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -794,17 +795,12 @@ function BottomBar({ collapsed }: { collapsed: boolean }) {
       <button className="sidebar-bottom-btn sidebar-usage-btn" data-tip={t("今日用量")} aria-label={t("今日用量")} onClick={() => setPage("usage")}>
         <MIcon name="battery_bolt" size={18} />
       </button>
-      <button
-        className="theme-switch"
-        role="switch"
-        aria-checked={theme === "light"}
-        aria-label={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
-        data-tip={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
-        onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-      >
-        <span className="theme-switch-track" aria-hidden />
-        <span className="theme-switch-thumb" aria-hidden />
-      </button>
+      <LiquidThemeToggle
+        on={theme === "light"}
+        onChange={(light) => setTheme(light ? "light" : "dark")}
+        label={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
+        tip={theme === "light" ? t("切换到深色主题") : t("切换到浅色主题")}
+      />
     </div>
   );
 }

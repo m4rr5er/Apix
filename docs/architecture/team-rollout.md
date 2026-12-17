@@ -152,6 +152,15 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第二十轮：聊天输入区视觉与提示词增强体验
+
+- 字体：Google Sans 本地打包（400/500/700 woff2）负责英文/拉丁，Noto Sans SC 负责中文，覆盖 UI/mono/code/图表/Mermaid；移除 MiSans 样式加载，tests/Typography.test.mjs 锁定契约。
+- 上下文：底部成本改为圆环左侧百分比；悬浮窗改为 Bencho ContextMeter Field 点阵（分类占比为可见文本/基线估算，总量与窗口、输入输出、缓存命中/平均、缓存读写、费用来自真实 stats）；Compact 仍走既有 send 压缩交接指令。
+- 图片：ComposerImageDeck 改为输入框外部左侧 CardSwap；单图拖拽回位；插入/删除与布局过渡；超过 3 张显示 +N 并可通过计数打开缩略图托盘置顶/删除；支持批量粘贴与拖入、上限 12 张提示；卡片不再显示“粘贴图片”。
+- 主题：Sidebar 底部替换为本地 LiquidThemeToggle（50×25、拖拽拉伸、弹簧回弹、点击/键盘切换）。
+- 增强提示词：单图标 auto_awesome 按钮 +  particles；隐藏草稿显示 MessageLoading 三圆点；piEnhance 成功后 streaming-text 逐词展示，失败/切会话保留或取消且不丢原草稿；BorderBeam 环绕 composer card；图标/粒子/CSS 全部本地。
+- 回归：新增 tests/ChatComposerPolish.test.mjs；Node 197/197、typecheck、format/check:format 通过（按要求不运行构建/部署）。
+
 ### S7-D 第十九轮：输入框高度、最近会话列表与工作区归属修复
 
 - 输入框高度：SessionDetailPage 去掉恢复草稿时的 rAF 测量，改为在 `[sessionId, composerOwner, draft]` 布局阶段（DOM 值已提交）统一测量 scrollHeight，切换会话后长草稿高度会正确还原。

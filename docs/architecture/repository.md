@@ -141,6 +141,12 @@ The archive uses the company room list, session archive scan and project store, 
 
 The runtime check and install contracts are documented in [provider contracts](providers.md). The product label is Apix-beta, separate from build metadata. App updates remain unavailable until releases are enabled.
 
+## Typography and composer polish contract
+
+- UI typography is Google Sans (bundled latin woff2 weights under app/ui/public/fonts/google-sans) for English/Latin and Noto Sans SC for Chinese across --font-ui, --font-mono, --font-code, --font-pixel, diagram SVG and Mermaid output. The MiSans stylesheet is no longer loaded.
+- Chat composer presentation is local-only: ContextMeter and buildContextKinds (app/ui/src/components/ContextMeter.tsx, contextMeterModel.ts), external CardSwap deck and multi-image tray (ComposerImageDeck.tsx, MAX_DECK_IMAGES=12), LiquidThemeToggle.tsx, PromptEnhanceStage.tsx + promptEnhance.ts and BorderBeam CSS embedded in app.css. No registry/CDN asset is fetched at runtime; piEnhance remains the only model call and failures preserve the original draft.
+- Context meter category shares are explicitly estimates derived from visible conversation text and baseline remainder; the total context usage, window, hit-rate snapshots, cache read/write and cost come from existing session stats. Compact continues to send the existing visible context-handoff instruction through normal send/approval paths.
+
 ## Verify from the repository root
 
 ```powershell

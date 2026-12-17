@@ -16,7 +16,11 @@ import { PortraitImage } from "../components/RoomPortrait";
 import { MIcon } from "../components/MIcon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { UserBubble } from "../components/UserBubble";
-import { ComposerImageDeck, type DeckImage } from "../components/ComposerImageDeck";
+import { ComposerImageDeck, MAX_DECK_IMAGES, type DeckImage } from "../components/ComposerImageDeck";
+import { ContextMeter } from "../components/ContextMeter";
+import { buildContextKinds, type ContextExtraRow } from "../components/contextMeterModel";
+import { EnhanceIcon, PromptEnhanceStage } from "../components/PromptEnhanceStage";
+import { burstEnhanceParticles } from "../components/promptEnhance";
 import { PasteChips, type PasteChipData } from "../components/PasteChips";
 import { WorkingIndicator } from "../components/WorkingIndicator";
 import { ThinkingControl } from "../components/ThinkingControl";
@@ -57,6 +61,11 @@ type LiveRun = {
   rows?: AssistantRows;
   lastAssistant?: Record<string, unknown>;
 };
+
+type EnhanceState =
+  | { phase: "loading"; sessionId: string }
+  | { phase: "streaming"; text: string; runId: number; sessionId: string }
+  | null;
 
 // Per-session composer state — switching tabs must not destroy half-written
 // thoughts (v1 law), and must never show them in ANOTHER session's box. The
@@ -286,7 +295,11 @@ export function SessionDetailPage() {
     const t = setInterval(() => setSendTick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [sendStatus]);
-  const [enhancing, setEnhancing] = useState(false);
+  const [enhanceState, setEnhanceState] = useState<EnhanceState>(null);
+  const [beamPhase, setBeamPhase] = useState<"idle" | "active" | "fading">("idle");
+  const enhanceRunRef = useRef(0);
+  const enhanceBtnRef = useRef<HTMLButtonElement | null>(null);
+  const beamFadeTimerRef = useRef<number | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const markDraft=useSetAtom(ordinaryDraftsAtom);
   const moveDraft=(from:string,to:string,hasDraft:boolean)=>markDraft(prev=>{
@@ -414,6 +427,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     [session, patchOpenSession],
   );
   const sessionId = session?.id;
+  const activeEnhance = enhanceState && enhanceState.sessionId === sessionId ? enhanceState : null;
+  const enhancing = activeEnhance !== null;
   const [reviewedSession, setReviewedSession] = useState<string | null>(null);
   const sessionPath = session?.path;
   const sessionCwd = session?.cwd;
@@ -1275,24 +1290,82 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     switchLiveModel(displayModel, level);
   };
 
-  // prompt enhance — one-shot completion through pi-host; the rough draft
-  // leaves, a sharper one returns. Failure whispers in the error line, the
-  // original draft is never destroyed.
+  // prompt enhance — one-shot completion through pi-host, presented as a
+  // visible loading → streaming process. The draft stays in state while the
+  // editor is hidden so switching sessions or closing the app can never lose
+  // the operator's original prompt; a failure simply reveals it again.
+  const fadeEnhanceBeam = () => {
+    setBeamPhase("fading");
+    if (beamFadeTimerRef.current !== undefined) window.clearTimeout(beamFadeTimerRef.current);
+    beamFadeTimerRef.current = window.setTimeout(() => {
+      beamFadeTimerRef.current = undefined;
+      setBeamPhase("idle");
+    }, 560);
+  };
+  const cancelEnhance = useCallback(() => {
+    enhanceRunRef.current++;
+    if (beamFadeTimerRef.current !== undefined) {
+      window.clearTimeout(beamFadeTimerRef.current);
+      beamFadeTimerRef.current = undefined;
+    }
+    setEnhanceState(null);
+    setBeamPhase("idle");
+  }, []);
+  useEffect(() => {
+    cancelEnhance();
+    return () => {
+      enhanceRunRef.current++;
+      if (beamFadeTimerRef.current !== undefined) {
+        window.clearTimeout(beamFadeTimerRef.current);
+        beamFadeTimerRef.current = undefined;
+      }
+    };
+  }, [sessionId, cancelEnhance]);
+  const completeEnhance = (runId: number, finalText: string) => {
+    if (enhanceRunRef.current !== runId) return;
+    setDraft(finalText);
+    setErrorText("");
+    setEnhanceState(null);
+    fadeEnhanceBeam();
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (!el) return;
+      el.focus();
+      try { el.setSelectionRange(finalText.length, finalText.length); } catch { /* not focusable */ }
+    });
+  };
+  const failEnhance = (runId: number, message: string) => {
+    if (enhanceRunRef.current !== runId) return;
+    setEnhanceState(null);
+    setErrorText(`${queueT("优化失败：")}${message}`);
+    fadeEnhanceBeam();
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
   const runEnhance = async () => {
     const text = draftRef.current.trim();
     if (!text || enhancing) return;
-    setEnhancing(true);
+    const runId = ++enhanceRunRef.current;
+    if (beamFadeTimerRef.current !== undefined) {
+      window.clearTimeout(beamFadeTimerRef.current);
+      beamFadeTimerRef.current = undefined;
+    }
+    setErrorText("");
+    const ownerSession = sessionId ?? "";
+    setEnhanceState({ phase: "loading", sessionId: ownerSession });
+    setBeamPhase("active");
+    burstEnhanceParticles(enhanceBtnRef.current, theme === "light");
     try {
       const res = await bridge.piEnhance(text, readModelPref() || undefined);
+      if (enhanceRunRef.current !== runId) return;
       if (res?.text?.trim()) {
-        const replacement = res.text.trim();
-        if (!nativeInsert(replacement, 0, draftRef.current.length)) setDraft(replacement);
+        setEnhanceState({ phase: "streaming", text: res.text.trim(), runId, sessionId: ownerSession });
+      } else if (res?.error) {
+        failEnhance(runId, res.error);
+      } else {
+        failEnhance(runId, queueT("未知"));
       }
-      else if (res?.error) setErrorText(`${queueT("优化失败：")}${res.error}`);
     } catch (e) {
-      setErrorText(`${queueT("优化失败：")}${String(e).slice(0, 80)}`);
-    } finally {
-      setEnhancing(false);
+      failEnhance(runId, String(e).slice(0, 80));
     }
   };
 
@@ -1645,6 +1718,40 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const PASTE_TRANSCRIBE_CHARS = 1500;
   const PASTE_TRANSCRIBE_LINES = 30;
 
+  const readImageFile = (file: File, fallbackMime: string) => new Promise<DeckImage | null>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const base64 = result.includes(",") ? result.split(",")[1] : result;
+      if (!base64) {
+        resolve(null);
+        return;
+      }
+      resolve({
+        id: crypto.randomUUID(),
+        data: base64,
+        mimeType: file.type || fallbackMime || "image/png",
+        preview: result,
+      });
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+
+  const addImageFiles = (files: File[]) => {
+    if (files.length === 0) return;
+    const room = Math.max(0, MAX_DECK_IMAGES - imagesRef.current.length);
+    if (files.length > room) notify(queueT("最多添加 12 张图片"));
+    const accepted = files.slice(0, room);
+    if (accepted.length === 0) return;
+    void Promise.all(accepted.map((file) => readImageFile(file, file.type))).then((list) => {
+      const valid = list.filter((img): img is DeckImage => img !== null);
+      if (valid.length === 0) return;
+      setImages((prev) => [...prev, ...valid.slice(0, Math.max(0, MAX_DECK_IMAGES - prev.length))]);
+      composerRef.current?.focus();
+    });
+  };
+
   const handlePaste = (e: React.ClipboardEvent) => {
     const items = Array.from(e.clipboardData.items).filter((item) => item.type.startsWith("image/"));
     if (items.length === 0) {
@@ -1670,17 +1777,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       return;
     }
     e.preventDefault();
-    for (const item of items) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result || "");
-        const base64 = result.includes(",") ? result.split(",")[1] : result;
-        setImages((prev) => [...prev, { id: crypto.randomUUID(), data: base64, mimeType: item.type, preview: result }]);
-      };
-      reader.readAsDataURL(file);
-    }
+    const files = items
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (files.length > 0) addImageFiles(files);
   };
 
   const abort = async () => {
@@ -2316,10 +2416,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         </div>
       </div>
 
-      {/* deck gap — pasted images lift the conversation: the spacer inflates
-          between timeline and composer, so the floating poker hand gets clean
-          page background instead of overlapping the chat */}
-      <div className={images.length > 0 ? "deck-gap is-open" : "deck-gap"} />
       {sendStatus && (() => {
         const elapsedSec = Math.max(0, Math.floor((Date.now() - sendStatus.since) / 1000));
         void sendTick; // tick state exists purely to re-render the clock each second
@@ -2394,7 +2490,18 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           </div>
         );
       })()}
-      <div className="composer">
+      <div
+        className={`composer${images.length > 0 ? " has-images" : ""}`}
+        onDragOver={(e) => {
+          if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+          if (files.length === 0) return;
+          e.preventDefault();
+          addImageFiles(files);
+        }}
+      >
         {/* scroll-to-bottom fab: anchored to the composer's own top edge so it
             floats over the timeline regardless of how tall the input grows.
             it appears only when unseen content exists below — a button that
@@ -2446,6 +2553,13 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             </div>
           );
         })()}
+        <ComposerImageDeck images={images} onRemove={(id) => setImages((prev) => prev.filter((img) => img.id !== id))} />
+        <div
+          className="composer-beam"
+          data-beam={beamPhase !== "idle" ? (theme === "light" ? "apixbeaml" : "apixbeamd") : undefined}
+          data-active={beamPhase === "active" ? "" : undefined}
+          data-fading={beamPhase === "fading" ? "" : undefined}
+        >
         <div className="composer-card">
           {session && sessionEmployeeBindings.get(session.id) && (() => {
             const bound = sessionEmployeeBindings.get(session.id);
@@ -2509,7 +2623,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
              setDraft(item.text);setImages(item.images);setPasteChips(item.pastes??[]);return true;
           }}/>}
           <QueueStrip items={queue} working={working} onInsert={(item) => void queueInsert(item)} onEdit={queueEdit} onRemove={queueRemove} onReorder={queueReorder} />
-          <ComposerImageDeck images={images} onRemove={(id) => setImages((prev) => prev.filter((img) => img.id !== id))} />
           <PasteChips
             chips={pasteChips}
             onRestore={(chip) => {
@@ -2523,7 +2636,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
               void bridge.pasteFileDelete(chip.path).catch(() => {});
             }}
           />
-          <div className="composer-editor">
+          <div className={`composer-editor${enhancing ? " is-enhancing" : ""}`}>
             {/* chip backdrop — textarea text is transparent; this layer renders
                 the visible text with @mention tokens as entity chips. Width is
                 preserved exactly (chip padding compensated by negative margin)
@@ -2709,6 +2822,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             }}
             rows={2}
             />
+            {activeEnhance && (
+              <PromptEnhanceStage
+                phase={activeEnhance.phase}
+                text={activeEnhance.phase === "streaming" ? activeEnhance.text : undefined}
+                onComplete={() => {
+                  if (activeEnhance.phase !== "streaming") return;
+                  completeEnhance(activeEnhance.runId, activeEnhance.text);
+                }}
+              />
+            )}
           </div>
           {/* 三段式：左（加号/安全/常用语）· 中（模型+思考，真正居中）· 右（优化/发送）。
               中段用 auto 列、两侧 1fr，无论左右的宽度怎么变，中段始终在卡片正中。 */}
@@ -2981,16 +3104,19 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             </div>
 
             <div className="composer-zone is-right">
-            {/* prompt enhance — the rough draft leaves, a sharper one returns.
-                Backend: pi-host one-shot completion through the same SDK */}
+            {/* prompt enhance — icon only; loading dots → streaming text, with
+                BorderBeam around the composer card and a particle click burst */}
             <button
-              className={`composer-ctl composer-enhance composer-ctl-icononly${enhancing ? " is-busy" : ""}`}
+              ref={enhanceBtnRef}
+              type="button"
+              className={`composer-ctl composer-enhance${enhancing ? " is-busy" : ""}`}
               disabled={!draft.trim() || enhancing}
-              data-tip={enhancing ? queueT("优化中…") : queueT("提示词优化——把粗糙的草稿改写成更清晰的指令")}
+              data-tip={enhancing ? queueT("优化中…") : queueT("增强提示词——把粗糙的草稿改写成更清晰的指令")}
+              aria-label={queueT("增强提示词——把粗糙的草稿改写成更清晰的指令")}
               onClick={() => void runEnhance()}
             >
-              <svg className={`composer-ctl-icon${enhancing ? " composer-enhance-spin" : ""}`} width="18" height="18" viewBox="0 -960 960 960" fill="currentColor"><path d="m375-120 13-82h93l89-556H439l-33 200h-85l46-282h518l-46 282h-85l32-200H655l-89 556h93l-13 82H375ZM154-700l10-60h129l-10 60H154Zm-26 165 10-60h129l-10 60H128ZM75-205l10-60h229l-9 60H75Zm27-165 10-60h229l-10 60H102Z"/></svg>
-                          </button>
+              <EnhanceIcon />
+            </button>
 
             {working ? (
               <button className="composer-send is-stop" onClick={() => void abort()} data-tip={queueT("中断")} aria-label={queueT("中断")}>
@@ -2998,104 +3124,59 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 <MIcon name="stop" size={16} />
               </button>
             ) : (
-              <button className="composer-send" onClick={() => void send()} disabled={reviewedSession !== session.id || (!draft.trim() && images.length === 0)} data-tip={queueT("发送")} aria-label={queueT("发送")}>
+              <button className="composer-send" onClick={() => void send()} disabled={reviewedSession !== session.id || enhancing || (!draft.trim() && images.length === 0)} data-tip={queueT("发送")} aria-label={queueT("发送")}>
                 <svg width="17" height="17" viewBox="0 -960 960 960" fill="currentColor"><path d="M433-135v-510L201-413l-66-67 345-346 346 346-67 67-232-232v510h-94Z"/></svg>
               </button>
             )}
             </div>
           </div>
         </div>
-              {stats?.tokens && railTurns.length > 0 && (
-          <div className="composer-stats num-mono">
-            <span>{railTurns.length} {queueT("轮")}</span>
-            <span className="composer-stats-sep">|</span>
-            <span>{queueT("缓存命中")} {Math.round(((stats.tokens.cacheRead ?? 0) / Math.max((stats.tokens.input ?? 0) + (stats.tokens.cacheRead ?? 0), 1)) * 100)}%</span>
-            <span className="composer-stats-sep">|</span>
-            <span>{queueT("输入")} {formatTokens(stats.tokens.input ?? 0)} tok · {queueT("输出")} {formatTokens(stats.tokens.output ?? 0)} tok</span>
-            {typeof stats.cost === "number" && stats.cost > 0 && (
-              <>
-                <span className="composer-stats-sep">|</span>
-                <span>${stats.cost.toFixed(3)}</span>
-              </>
-            )}
-            {(() => {
-              const cu = stats.contextUsage;
-              const pct = cu && typeof cu.tokens === "number" && cu.contextWindow > 0 ? cu.tokens / cu.contextWindow : null;
-              const ringCls = pct === null ? "" : pct >= 0.85 ? " is-hot" : pct >= 0.6 ? " is-mid" : "";
-              const C = 2 * Math.PI * 5.5;
-              return (
-                <span className="composer-stats-ringwrap">
-                  <svg className={`composer-stats-ring${ringCls}`} width="14" height="14" viewBox="0 0 14 14">
-                    <circle cx="7" cy="7" r="5.5" fill="none" className="ring-track" />
-                    {pct !== null && (
-                      <circle cx="7" cy="7" r="5.5" fill="none" className="ring-fill"
-                        strokeDasharray={`${(pct * C).toFixed(2)} ${C.toFixed(2)}`}
-                        transform="rotate(-90 7 7)" strokeLinecap="round" />
-                    )}
-                  </svg>
-                  <span className="composer-stats-pop">
-                    <span className="csp-row csp-titleline">
-                      <span>{queueT("上下文已用")} {pct === null ? "" : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`}</span>
-                      <span>~{formatTokens(cu!.tokens!)} / {formatTokens(cu!.contextWindow)}</span>
-                    </span>
-                    {(() => {
-                      // composition estimate, operator-sanctioned: conversation
-                      // share from visible entry text (CJK ≈ 0.7 tok/char); the
-                      // remainder is baseline, split system/tools 6:4 — pi does
-                      // not expose the breakdown, every figure wears "~"
-                      const convChars = entries.reduce((n, e) => n + (e.text?.length ?? 0), 0);
-                      const convTok = Math.round(convChars * 0.7);
-                      const base = Math.max(cu!.tokens! - convTok, 0);
-                      const sysTok = Math.round(base * 0.6);
-                      const toolTok = base - sysTok;
-                      const sum = Math.max(base + convTok, 1);
-                      return (
-                        <>
-                          <span className="csp-compose">
-                            <span className="csp-seg csp-seg-sys" style={{ width: `${(sysTok / sum) * 100}%` }} />
-                            <span className="csp-seg csp-seg-tool" style={{ width: `${(toolTok / sum) * 100}%` }} />
-                            <span className="csp-seg csp-seg-conv" style={{ width: `${(convTok / sum) * 100}%` }} />
-                          </span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-sys" />{queueT("系统")}</span><span>~{formatTokens(sysTok)}</span></span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-tool" />{queueT("工具")}</span><span>~{formatTokens(toolTok)}</span></span>
-                          <span className="csp-row csp-sub"><span><i className="csp-dot csp-dot-conv" />{queueT("对话")}</span><span>~{formatTokens(convTok)}</span></span>
-                        </>
-                      );
-                    })()}
-                    <span className="csp-gap" />
-                    <span className="csp-row"><span>{queueT("上下文占用")}</span><span>{pct === null ? queueT("未知") : `${pct < 0.1 ? (pct * 100).toFixed(1) : Math.round(pct * 100)}%`} / {formatTokens(cu!.tokens!)} / {formatTokens(cu!.contextWindow)}</span></span>
-                    <span className="csp-row"><span>{queueT("输入/输出 tokens")}</span><span>{formatTokens(stats.tokens.input ?? 0)} / {formatTokens(stats.tokens.output ?? 0)}</span></span>
-                    <span className="csp-row"><span>{queueT("缓存读/写")}</span><span>{queueT("读")} {formatTokens(stats.tokens.cacheRead ?? 0)} / {queueT("写")} {formatTokens(stats.tokens.cacheWrite ?? 0)}</span></span>
-                    <span className="csp-row"><span>{queueT("缓存总量")}</span><span>{formatTokens((stats.tokens.cacheRead ?? 0) + (stats.tokens.cacheWrite ?? 0))}</span></span>
-                    {(stats.hitRateSnapshots ?? 0) > 0 && (
-                      <>
-                        <span className="csp-row"><span>{queueT("最新命中率")}</span><span>{Math.round((stats.latestHitRate ?? 0) * 100)}%</span></span>
-                        <span className="csp-row"><span>{queueT("会话平均命中率")}</span><span>{Math.round((stats.avgHitRate ?? 0) * 100)}% ({stats.hitRateSnapshots} {queueT("次快照")})</span></span>
-                      </>
-                    )}
-                    {/* manual compaction: the button sends a VISIBLE instruction
-                        prompt — transparency principle, the operator watches the
-                        handoff unfold as an ordinary turn. the skill's terminal
-                        marker is detected in-process by the context-budget
-                        extension, which triggers compaction mechanically. */}
-                    <button
-                      type="button"
-                      className="csp-compact-btn"
-                      disabled={working}
-                      onClick={() =>
+        <div data-beam-bloom />
+        </div>
+              {stats?.tokens && railTurns.length > 0 && (() => {
+                const tk = stats.tokens;
+                if (!tk) return null;
+                const cu = stats.contextUsage;
+                const ctxTokens = cu && typeof cu.tokens === "number" ? cu.tokens : null;
+                const contextWindow = cu && cu.contextWindow > 0 ? cu.contextWindow : 0;
+                const kinds = buildContextKinds(entries, ctxTokens ?? 0);
+                const cacheRead = tk.cacheRead ?? 0;
+                const cacheWrite = tk.cacheWrite ?? 0;
+                const hitRate = Math.round((cacheRead / Math.max((tk.input ?? 0) + cacheRead, 1)) * 100);
+                const snapshots = stats.hitRateSnapshots ?? 0;
+                const extras: ContextExtraRow[] = [
+                  { label: queueT("输入 / 输出"), value: `${formatTokens(tk.input ?? 0)} / ${formatTokens(tk.output ?? 0)} tok` },
+                  {
+                    label: queueT("缓存命中率"),
+                    value: snapshots > 0 ? `${Math.round((stats.latestHitRate ?? 0) * 100)}%` : `${hitRate}%`,
+                    meta: snapshots > 0 ? `${queueT("会话平均")} ${Math.round((stats.avgHitRate ?? 0) * 100)}%` : undefined,
+                  },
+                  { label: queueT("缓存读 / 写"), value: `${formatTokens(cacheRead)} / ${formatTokens(cacheWrite)} tok` },
+                  { label: queueT("会话费用"), value: typeof stats.cost === "number" ? `$${stats.cost.toFixed(3)}` : "—" },
+                ];
+                return (
+                  <div className="composer-stats num-mono">
+                    <span>{railTurns.length} {queueT("轮")}</span>
+                    <span className="composer-stats-sep">|</span>
+                    <span>{queueT("缓存命中")} {hitRate}%</span>
+                    <span className="composer-stats-sep">|</span>
+                    <span>{queueT("输入")} {formatTokens(tk.input ?? 0)} tok · {queueT("输出")} {formatTokens(tk.output ?? 0)} tok</span>
+                    <ContextMeter
+                      tokens={ctxTokens}
+                      contextWindow={contextWindow}
+                      kinds={kinds}
+                      extras={extras}
+                      compactDisabled={working}
+                      compactTip={queueT("压缩上下文")}
+                      onCompact={() =>
                         void send(
                           queueT("请执行上下文交接流程：严格按照 apix-context-handoff skill 的四步走完——整理工作区文件、更新交接文档、确认无遗漏后，在回复末尾输出 [[APIX-HANDOFF-READY]] 标记。压缩会由系统自动触发，你不要自己发起压缩。"),
                         )
                       }
-                    >
-                      {queueT("压缩上下文")}
-                    </button>
-                  </span>
-                </span>
-              );
-            })()}
-          </div>
-        )}
+                    />
+                  </div>
+                );
+              })()}
               </div>
       {dialOpen && railTurns.length >= 2 && (
         <SessionDial
