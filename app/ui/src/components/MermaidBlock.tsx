@@ -184,7 +184,7 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
         m.initialize({
           startOnLoad: false,
           securityLevel: "strict",
-          fontFamily: "MiSans VF, Segoe UI, Microsoft YaHei, sans-serif",
+          fontFamily: "Google Sans, Noto Sans SC, sans-serif",
           ...config,
           ...(compact ? {xyChart:{width:640,height:284,titleFontSize:18},themeVariables:{...config.themeVariables,xyChart:{...axis,backgroundColor:"transparent",titleColor:fg,plotColorPalette:[accent,fg,cssVar("--ok",fg)].join(",")}}}:{}),
         });

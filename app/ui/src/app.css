@@ -8671,7 +8671,7 @@ html[data-theme="light"] .md-code {
 }
 .tp-last-text {
   color: color-mix(in srgb, var(--fg-100) 60%, transparent);
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

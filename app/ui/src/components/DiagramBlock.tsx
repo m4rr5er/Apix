@@ -74,7 +74,7 @@ let measureCtx: CanvasRenderingContext2D | null = null;
 function measure(label: string): { w: number; h: number } {
   if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
   if (!measureCtx) return { w: 120, h: 40 };
-  measureCtx.font = '500 13.5px "MiSans VF", "Segoe UI", "Microsoft YaHei", sans-serif';
+  measureCtx.font = '500 13.5px "Google Sans", "Noto Sans SC", sans-serif';
   const tw = measureCtx.measureText(label).width;
   return { w: Math.ceil(tw) + 28, h: 40 };
 }
@@ -449,7 +449,7 @@ async function renderDiagram(dsl: Dsl): Promise<string> {
   parts.push(...labelParts);
   parts.push(...captionParts);
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="MiSans VF, Segoe UI, Microsoft YaHei, sans-serif">${parts.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Google Sans, Noto Sans SC, sans-serif">${parts.join("")}</svg>`;
 }
 
 export function DiagramBlock({ source }: { source: string }) {

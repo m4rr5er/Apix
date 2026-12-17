@@ -95,15 +95,21 @@
      fall to SimSun bitmaps) ---- */
   /* MiSans VF leads — geometric modern UI face where Latin, digits and CJK are
      one family's design (no patchwork feel); system stacks stay as fallback */
+  /* Apix typography contract: all English/Latin copy speaks Google Sans,
+     all Chinese copy speaks Noto Sans SC. Google Sans is a latin subset, so
+     CJK codepoints fall through to the installed/system Noto family. Mono and
+     pixel roles still point at the same two families — full replacement is
+     intentional, no surface keeps MiSans or system Segoe for Latin. */
   --font-ui:
-    "MiSans VF", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+    "Google Sans", "Noto Sans SC", "Noto Sans Simplified Chinese",
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
     "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC",
-    "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
-  --font-brand: "ApixPlantin", Georgia, "Times New Roman", serif;
+    "Hiragino Sans GB", sans-serif;
+  --font-brand: "Google Sans", "Noto Sans SC", "Noto Sans Simplified Chinese", Georgia, "Times New Roman", serif;
   --font-mono:
-    ui-monospace, SFMono-Regular, Menlo, Consolas,
-    "MiSans VF", "PingFang SC", monospace;
-  --font-pixel: "ApixDepartureMono", var(--font-mono);  /* brand/data display only */
+    "Google Sans", "Noto Sans SC", "Noto Sans Simplified Chinese",
+    ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-pixel: "Google Sans", "Noto Sans SC", var(--font-mono);
 
   /* ---- font ladder (v1's 9-level semantic system; hierarchy through SIZE,
      not color noise). Legacy v2 aliases kept at bottom for migration. ---- */
@@ -303,6 +309,34 @@ input:focus, textarea:focus { border-color: var(--accent-line); }
    system-default cheapness; a real coding font carries the code surface's
    professionalism. Latin-only subset: CJK in comments falls back to the
    system mono stack, acceptable inside code. */
+/* Google Sans — English / Latin UI face (bundled offline, latin subset).
+   Chinese glyphs are not present in this subset and fall through to the
+   Noto Sans SC family next in every stack. */
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans/GoogleSans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans/GoogleSans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans/GoogleSans-500.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Google Sans";
+  src: url("/fonts/google-sans/GoogleSans-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 @font-face {
   font-family: "JetBrains Mono";
   src: url("/fonts/JetBrainsMono-400.woff2") format("woff2");
@@ -323,5 +357,5 @@ input:focus, textarea:focus { border-color: var(--accent-line); }
 }
 
 :root {
-  --font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-code: "Google Sans", "Noto Sans SC", "Noto Sans Simplified Chinese", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
