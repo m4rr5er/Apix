@@ -490,23 +490,24 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     setPasteChips(restored.pastes);
     setHistoryIndex(-1);
     savedDraftRef.current = null;
-    // programmatic restore bypasses the textarea's onChange autogrow — measure
-    // once the restored value has been committed, or a long draft reappears in
-    // a one-line box
-    const frame = window.requestAnimationFrame(() => {
-      const el = composerRef.current;
-      if (!el) return;
-      el.style.height = "0px";
-      el.style.height = `${el.scrollHeight}px`;
-    });
     return () => {
-      window.cancelAnimationFrame(frame);
       const stash = makeComposerStash(draftRef.current, imagesRef.current, pastesRef.current);
       if (stash) sessionDrafts.set(sessionId, stash);
       else sessionDrafts.delete(sessionId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+
+  // Auto-grow after the committed DOM value matches the current session draft.
+  // Measuring on the session-change frame could read the previous session's
+  // long text before React commits the restored value and leave the box tall.
+  useLayoutEffect(() => {
+    if (!sessionId || composerOwner !== sessionId) return;
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [sessionId, composerOwner, draft]);
 
   // shift-enter-send: Enter newlines, Shift+Enter sends. enter-send: inverse.
   // ctrl/meta participate in neither — the domain collapsed to shift after
@@ -2594,13 +2595,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   : queueT("输入消息，Enter 发送，Shift+Enter 换行")
             }
             value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              // auto-grow: collapse then expand to content, capped by CSS max-height
-              const el = e.target;
-              el.style.height = "0px";
-              el.style.height = `${el.scrollHeight}px`;
-            }}
+            onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               // slash-command popup owns navigation keys while open — Enter/Tab
               // accept the selection, arrows move, Escape dismisses; send keys

@@ -95,6 +95,10 @@ GroupSetup and RoomTeam select a persistent lead separately from execution membe
 
 GroupSetup and RenameGroup in app/ui/src/pages use company.ts. The native company_pick_group_folder command returns a preview with a one-use ticket. The company_create_room command validates the selected folder and writes a local Git identity only for a new repository. See app/src-tauri/src/core/company/group_folder.rs and [workbench contracts](workbench.md). No new agent tool or general host channel is exposed.
 
+## Session recency, workspace ownership and composer sizing
+
+Recent clicked real sessions persist (max 10 visible after filtering removed/legacy entries). Workspace grouping uses only matching cwd prefixes; unmatched sessions stay in the orphan bucket instead of falling into the default workspace. Composer auto-grow measures after the restored session draft commits via a layout effect.
+
 ## Known failures versus uncertain sends
 
 A recorded tool failure (`isError:true`), policy denial, or transient model error/retry frame settles the accepted prompt; only missing tool completion, unmatched/duplicate tool boundaries, an aborted settlement, host loss, or an unconfirmed acknowledgement leave an operation quarantined for review.

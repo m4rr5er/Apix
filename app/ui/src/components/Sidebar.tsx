@@ -28,7 +28,8 @@ import {
   securityAsksAtom,
   sessionActivityAtom,
   sessionsAtom,
-  settingsAtom,
+  recentSessionsAtom,
+  recordRecentSessionAtom,
   sidebarTabAtom,
   themeAtom,
   settingsOpenAtom,
@@ -41,7 +42,7 @@ import {
 } from "../atoms";
 import { bridge, type ScannedSession } from "../bridge";
 import "../workbench/utilities.css";
-import { ownerProjectId, visibleSessions } from "./navigationPolicy";
+import { groupSessionsByProject, visibleSessions } from "./navigationPolicy";
 import {RenameGroup} from '../pages/RenameGroup';
 import { RoomPortrait } from "./RoomPortrait";
 import { forgetDraft } from './DraftRecovery';
@@ -71,6 +72,11 @@ export function Sidebar() {
   const inRoom = page === "room";
   const [query, search] = useState("");
   const setTab = useSetAtom(sidebarTabAtom);
+  const openSession = useAtomValue(openSessionAtom);
+  const recordRecent = useSetAtom(recordRecentSessionAtom);
+  useEffect(() => {
+    if (openSession?.path) recordRecent(openSession.path);
+  }, [openSession?.path, recordRecent]);
   useEffect(() => {
     if (!inRoom) search("");
   }, [inRoom]);
@@ -295,7 +301,7 @@ const TREE_PAGE = 40;
 
 const SEGMENTS: Array<{ id: SidebarTabId; label: string; title: string }> = [
   { id: "messages", label: "消息", title: "群聊与私聊" },
-  { id: "active", label: "进行中", title: "正在进行的会话与历史" },
+  { id: "active", label: "最近", title: "最近点击过的会话" },
   { id: "projects", label: "项目", title: "工作区文件夹与会话" },
 ];
 
@@ -331,46 +337,56 @@ function WorkspaceSection({query}:{query:string}) {
   );
 }
 
-// ---- list A: living sessions, then a divider, then history ----
+// ---- list A: the 10 most recently clicked sessions ----
 
 function ActiveList() {
   const t = useT();
   const sessions = useAtomValue(sessionsAtom);
   const activity = useAtomValue(sessionActivityAtom);
   const asks = useAtomValue(securityAsksAtom);
+  const recent = useAtomValue(recentSessionsAtom);
   const openSession = useAtomValue(openSessionAtom);
   const setOpenSession = useSetAtom(openSessionAtom);
   const setPage = useSetAtom(pageAtom);
+  const recordRecent = useSetAtom(recordRecentSessionAtom);
 
-  // Internal company/legacy sessions stay out of both lists; active is the
-  // user's live sessions plus history (5 most recent).
+  // Internal company/legacy sessions stay out; deleted or archived sessions
+  // disappear from the clicked-history even if their old key is persisted.
   const userSessions = useMemo(() => visibleSessions(sessions), [sessions]);
-  const { live, history } = useMemo(() => {
-    const sorted = [...userSessions].sort((a, b) => b.modified_ms - a.modified_ms);
-    const isLive = (s: ScannedSession) => activity[s.id] === true || asks.some((a) => a.sessionId === s.id);
-    return { live: sorted.filter(isLive), history: sorted.filter((s) => !isLive(s)).slice(0, 5) };
-  }, [userSessions, activity, asks]);
+  const recentSessions = useMemo(() => {
+    const byKey = new Map<string, ScannedSession>();
+    for (const s of userSessions) {
+      if (s.path) byKey.set(s.path, s);
+      byKey.set(s.id, s);
+    }
+    const out: ScannedSession[] = [];
+    const seen = new Set<string>();
+    for (const key of recent) {
+      const s = byKey.get(key);
+      if (!s || seen.has(s.id)) continue;
+      seen.add(s.id);
+      out.push(s);
+      if (out.length === 10) break;
+    }
+    return out;
+  }, [userSessions, recent]);
 
   const open = (s: ScannedSession) => {
+    if (s.path) recordRecent(s.path);
     setOpenSession(s);
     setPage("sessions");
   };
 
   if (userSessions.length === 0) return <div className="sidebar-empty">无会话</div>;
+  if (recentSessions.length === 0) return <div className="sidebar-empty">{t("暂无最近会话")}</div>;
   return (
     <div className="sidebar-flat-list">
-      {live.length === 0 && <div className="sidebar-empty sidebar-empty-quiet">{t("暂无活跃会话")}</div>}
-      {live.map((s, i) => (
-        <ActiveRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => open(s)} live index={i} />
-      ))}
-      {history.length > 0 && (
-        <div className="sidebar-history">
-          <div className="sidebar-divider" aria-hidden />
-          {history.map((s, i) => (
-            <ActiveRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => open(s)} live={false} index={live.length + i} />
-          ))}
-        </div>
-      )}
+      {recentSessions.map((s, i) => {
+        const live = activity[s.id] === true || asks.some((a) => a.sessionId === s.id);
+        return (
+          <ActiveRow key={s.id} session={s} isOpen={openSession?.id === s.id} onOpen={() => open(s)} live={live} index={i} />
+        );
+      })}
     </div>
   );
 }
@@ -551,35 +567,11 @@ function ChatTree() {
 
   // legacy machinery sessions are hidden in the folder tree
   const userSessions = useMemo(() => visibleSessions(sessions), [sessions]);
-  const settings = useAtomValue(settingsAtom);
 
-  const tree = useMemo(() => {
-    const defaultId = settings?.default_workspace_id ?? "builtin-chat";
-    const defaultExists = projects.some((p) => p.id === defaultId);
-    const archivedIds = new Set(projects.filter((p) => p.archived).map((p) => p.id));
-    const byProject = new Map<string, ScannedSession[]>();
-    const orphans: ScannedSession[] = [];
-    const hiddenCount = new Map<string, number>();
-    for (const s of userSessions) {
-      const owner = ownerProjectId(s.cwd, projects) ?? (defaultExists ? defaultId : null);
-      if (!owner) {
-        orphans.push(s);
-        continue;
-      }
-      if (archivedIds.has(owner)) {
-        // archived workspace sessions hide with their workspace — falling into
-        // the orphans bucket instead would make archive pointless
-        hiddenCount.set(owner, (hiddenCount.get(owner) ?? 0) + 1);
-        continue;
-      }
-      const list = byProject.get(owner) ?? [];
-      list.push(s);
-      byProject.set(owner, list);
-    }
-    for (const list of byProject.values()) list.sort((a, b) => b.modified_ms - a.modified_ms);
-    orphans.sort((a, b) => b.modified_ms - a.modified_ms);
-    return { byProject, orphans, hiddenCount };
-  }, [userSessions, projects, settings]);
+  // A workspace shows only sessions whose authoritative header cwd matches its
+  // folder prefix. Unmatched sessions stay in the explicit orphans bucket and
+  // never migrate into the configured default workspace.
+  const tree = useMemo(() => groupSessionsByProject(userSessions, projects), [userSessions, projects]);
 
   const openInMain = (s: ScannedSession) => {
     setOpenSession(s);

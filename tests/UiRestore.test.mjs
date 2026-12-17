@@ -105,3 +105,34 @@ test("collapsed sidebar keeps the five navigation icons plus usage and settings"
 	assert.match(css, /\.sidebar-bottom\.is-collapsed \.sidebar-usage-btn \{ order: 2; \}/);
 	assert.match(css, /\.sidebar-bottom\.is-collapsed \.sidebar-settings-btn \{ order: 1; \}/);
 });
+
+test("recent session history dedupes, caps persistence and tolerates corrupt storage", () => {
+	const storage = memory();
+	assert.equal(state.rememberRecentSession([], "a").join(","), "a");
+	assert.equal(state.rememberRecentSession(["a", "b", "c"], "c", 3).join(","), "c,a,b");
+	assert.equal(state.rememberRecentSession(["a", "b"], "x", 2).join(","), "x,a");
+	assert.equal(state.rememberRecentSession(["a"], "  ", 5).join(","), "a");
+	storage.setItem(state.RECENT_SESSIONS_KEY, JSON.stringify(["p1", "p2", "p1", 42, "", "p3"]));
+	assert.equal(state.readRecentSessions(storage).join(","), "p1,p2,p3");
+	assert.equal(state.writeRecentSessions(storage, ["x", "x", "y"]).join(","), "x,y");
+	assert.equal(state.readRecentSessions(storage).join(","), "x,y");
+	storage.setItem(state.RECENT_SESSIONS_KEY, "{broken");
+	assert.equal(state.readRecentSessions(storage).length, 0);
+	assert.equal(state.normalizeRecentSessions("not-array").length, 0);
+});
+
+test("composer auto-grow measures after the restored session draft commits", () => {
+	const detail = readFileSync(new URL("../app/ui/src/pages/SessionDetailPage.tsx", import.meta.url), "utf8");
+	assert.match(detail, /useLayoutEffect\(\(\) => \{\s*if \(!sessionId \|\| composerOwner !== sessionId\) return;[\s\S]*?el\.style\.height = "0px";[\s\S]*?el\.style\.height = `\$\{el\.scrollHeight\}px`;[\s\S]*?\}, \[sessionId, composerOwner, draft\]\);/);
+	assert.doesNotMatch(detail, /requestAnimationFrame\(\(\) => \{[\s\S]{0,160}?el\.style\.height = "0px";/);
+});
+
+test("sidebar recent list shows ten clicked records and workspace grouping has no default fallback", () => {
+	const sidebar = readFileSync(new URL("../app/ui/src/components/Sidebar.tsx", import.meta.url), "utf8");
+	assert.match(sidebar, /label: "最近"/);
+	assert.match(sidebar, /recentSessionsAtom/);
+	assert.match(sidebar, /if \(out\.length === 10\) break;/);
+	assert.match(sidebar, /recordRecent\(openSession\.path\)/);
+	assert.match(sidebar, /groupSessionsByProject\(userSessions, projects\)/);
+	assert.doesNotMatch(sidebar, /defaultExists \? defaultId/);
+});

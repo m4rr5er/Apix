@@ -3,7 +3,7 @@ import { atom } from "jotai";
 import { sessionActivity } from "./workbench/exitPolicy";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
-import { readCurrentRoomId, readSidebarTab, writeCurrentRoomId, writeSidebarTab, type SidebarTabId } from "./uiState";
+import { readCurrentRoomId, readRecentSessions, readSidebarTab, rememberRecentSession, writeCurrentRoomId, writeRecentSessions, writeSidebarTab, type SidebarTabId } from "./uiState";
 import {
   cacheEmployee as cacheEmployeePure,
   employeeSpawnPrompt as spawnPromptFor,
@@ -596,6 +596,23 @@ export const companyAsksAtom = atom(get => get(securityAsksAtom).filter(a => a.s
 /// 而员工缓存只在增删改员工时才需要刷新。
 export const employeesRevisionAtom = atom(0);
 /** 当前打开的房间（null = 没进房间） */
+const recentSessionsBase = atom<string[]>(readRecentSessions(localStore()));
+/** Recently clicked real sessions, newest first (persisted paths). */
+export const recentSessionsAtom = atom(
+	(get) => get(recentSessionsBase),
+	(get, set, update: string[] | ((prev: string[]) => string[])) => {
+		const prev = get(recentSessionsBase);
+		const next = writeRecentSessions(localStore(), typeof update === "function" ? update(prev) : update);
+		set(recentSessionsBase, next);
+	},
+);
+export const recordRecentSessionAtom = atom(null, (get, set, key: string | null | undefined) => {
+	const prev = get(recentSessionsBase);
+	const next = rememberRecentSession(prev, key);
+	if (next.every((x, i) => x === prev[i]) && next.length === prev.length) return;
+	const saved = writeRecentSessions(localStore(), next);
+	set(recentSessionsBase, saved);
+});
 const currentRoomBase = atom<string | null>(readCurrentRoomId(localStore()));
 /** 当前打开的房间持久化，重启后回到同一会话而不是空白页。 */
 export const currentRoomIdAtom = atom(

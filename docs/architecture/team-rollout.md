@@ -152,6 +152,13 @@
 
 <a id="s7-d"></a>
 
+### S7-D 第十九轮：输入框高度、最近会话列表与工作区归属修复
+
+- 输入框高度：SessionDetailPage 去掉恢复草稿时的 rAF 测量，改为在 `[sessionId, composerOwner, draft]` 布局阶段（DOM 值已提交）统一测量 scrollHeight，切换会话后长草稿高度会正确还原。
+- 最近会话：侧栏分段“进行中”改名“最近”，持久化最近点击会话路径（uiState.ts：normalize/read/remember/write，atom 记录 openSession 打开路径），最多展示 10 个仍存在且非 legacy 的会话，删除/归档自动过滤。
+- 工作区归属：ChatTree 用 navigationPolicy.groupSessionsByProject 严格按 longest folder prefix 分组，不再使用 default_workspace_id 兜底；无匹配 cwd 的会话进入“工作区之外的会话”，默认工作区只显示该文件夹下真实会话。
+- 测试：UiRestore/Navigation 增加最近会话存储、工作区分组、输入框高度 effect 断言；全量 Node、Rust、typecheck/format/format check/host 语法/Vite build 通过。
+
 ### S7-D 第十八轮：已完成的工具/模型错误不再误判为未核对发送
 
 - 根因：`app/pi-host/exit-activity.mjs` 的 `runActivity` 把 `tool_execution_end.isError === true`（包括正常的文件不存在、命令非零退出、策略拒绝/阻断）以及 `message_end` 的 assistant error/aborted 帧标记为 `uncertain`，在 `agent_settled` 时把已受理且已完成的用户提示词写成 `chat_receipt unknown`，Rust 随即把操作置为 held 并在输入框上方显示“本会话有未核对的发送记录 · 1 / 已收到受理回执 · 1”。
