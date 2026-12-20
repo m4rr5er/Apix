@@ -44,14 +44,14 @@ injecting faults.
 
 ## GitHub publication
 
-1. The repository is public: `https://github.com/m4rr5er/APIX`.
+1. The repository is public: `https://github.com/m4rr5er/Apix`.
 2. Push the release commit to `publish-clean` (and keep the public default
    branch/release tag consistent with the published build).
 3. Create a GitHub Release with tag `v<version>` and title `Apix <version>`.
    Upload `Apix_<version>_x64-setup.exe` as the Windows x64 asset. Include
    release notes describing user-visible changes and runtime requirements.
 4. The update checker reads
-   `https://api.github.com/repos/m4rr5er/APIX/releases/latest` (without
+   `https://api.github.com/repos/m4rr5er/Apix/releases/latest` (without
    credentials, bounded response, fixed URL allowlist), compares semver with
    the installed version, and only shows a link to the release/download page.
    It never installs, restarts or downloads an executable automatically.

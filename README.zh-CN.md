@@ -79,10 +79,10 @@
 
 准备 Git、Node.js 22.22.2 或兼容版本、Rust stable MSVC 工具链、Visual Studio C++ Build Tools 和 WebView2。AI 会话另需 pi 运行时和已配置的模型。首次运行前请阅读 [Windows 设置指南](docs/guides/start.md)。
 
-从 [GitHub Releases](https://github.com/m4rr5er/APIX/releases) 下载 `Apix_0.1.0_x64-setup.exe` 安装。**请发送/运行安装包，不要只复制 `apix.exe`**：安装包会同时安装 `pi-host` 资源。设置页显示 Apix 版本并可检查 GitHub 新版本，不会自动安装或重启。
+从 [GitHub Releases](https://github.com/m4rr5er/Apix/releases) 下载 `Apix_0.1.0_x64-setup.exe` 安装。**请发送/运行安装包，不要只复制 `apix.exe`**：安装包会同时安装 `pi-host` 资源。设置页显示 Apix 版本并可检查 GitHub 新版本，不会自动安装或重启。
 
 ```powershell
-git clone --branch publish-clean https://github.com/m4rr5er/APIX.git
+git clone --branch publish-clean https://github.com/m4rr5er/Apix.git
 cd Apix
 npm ci --prefix app/ui
 npm install -g @earendil-works/pi-coding-agent@1.6.0

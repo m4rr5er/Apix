@@ -223,7 +223,7 @@ export function Runtime({ network }: { network: boolean }) {
 							<h2>Apix</h2>
 							<span className="pill">v{appVersion}</span>
 						</div>
-						<small>GitHub Releases · m4rr5er/APIX</small>
+						<small>GitHub Releases · m4rr5er/Apix</small>
 					</div>
 					<button className="btn" disabled={appChecking} onClick={() => void checkApp()}>
 						<MIcon name="refresh" />

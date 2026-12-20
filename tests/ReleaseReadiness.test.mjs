@@ -24,8 +24,8 @@ test("release manifests consistently identify Apix 0.1.0", () => {
 });
 
 test("settings expose version and check GitHub Releases without auto-installing", () => {
-	assert.match(appUpdate, /const RELEASES_PAGE: &str = "https:\/\/github\.com\/m4rr5er\/APIX\/releases"/);
-	assert.match(appUpdate, /api\.github\.com\/repos\/m4rr5er\/APIX\/releases\/latest/);
+	assert.match(appUpdate, /const RELEASES_PAGE: &str = "https:\/\/github\.com\/m4rr5er\/Apix\/releases"/);
+	assert.match(appUpdate, /api\.github\.com\/repos\/m4rr5er\/Apix\/releases\/latest/);
 	assert.match(appUpdate, /pub fn app_version\(\) -> String/);
 	assert.match(appUpdate, /pub async fn app_update_check\(route: String, online: bool\)/);
 	assert.match(appUpdate, /pub fn app_open_release\(url: String\)/);

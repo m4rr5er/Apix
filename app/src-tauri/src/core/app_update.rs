@@ -9,10 +9,10 @@ use semver::Version;
 use serde::Serialize;
 use std::{process::Command, time::Duration};
 
-const RELEASES_PAGE: &str = "https://github.com/m4rr5er/APIX/releases";
-const LATEST_API: &str = "https://api.github.com/repos/m4rr5er/APIX/releases/latest";
-const RELEASE_PREFIX: &str = "https://github.com/m4rr5er/APIX/releases/";
-const DOWNLOAD_PREFIX: &str = "https://github.com/m4rr5er/APIX/releases/download/";
+const RELEASES_PAGE: &str = "https://github.com/m4rr5er/Apix/releases";
+const LATEST_API: &str = "https://api.github.com/repos/m4rr5er/Apix/releases/latest";
+const RELEASE_PREFIX: &str = "https://github.com/m4rr5er/Apix/releases/";
+const DOWNLOAD_PREFIX: &str = "https://github.com/m4rr5er/Apix/releases/download/";
 const LIMIT: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -35,14 +35,16 @@ fn current_version() -> Version {
 }
 
 fn valid_release_url(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
     raw.len() <= 400
-        && (raw == RELEASES_PAGE || raw.starts_with(RELEASE_PREFIX))
+        && (lower == RELEASES_PAGE.to_ascii_lowercase() || lower.starts_with(&RELEASE_PREFIX.to_ascii_lowercase()))
         && raw.chars().all(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\'))
 }
 
 fn valid_download_url(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
     raw.len() <= 500
-        && raw.starts_with(DOWNLOAD_PREFIX)
+        && lower.starts_with(&DOWNLOAD_PREFIX.to_ascii_lowercase())
         && raw.chars().all(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\'))
 }
 
@@ -234,12 +236,12 @@ mod tests {
             "name": "Apix 0.2.0",
             "draft": draft,
             "prerelease": prerelease,
-            "html_url": "https://github.com/m4rr5er/APIX/releases/tag/v0.2.0",
+            "html_url": "https://github.com/m4rr5er/Apix/releases/tag/v0.2.0",
             "published_at": "2026-12-21T00:00:00Z",
             "body": "Release notes",
             "assets": [{
                 "name": "Apix_0.2.0_x64-setup.exe",
-                "browser_download_url": "https://github.com/m4rr5er/APIX/releases/download/v0.2.0/Apix_0.2.0_x64-setup.exe"
+                "browser_download_url": "https://github.com/m4rr5er/Apix/releases/download/v0.2.0/Apix_0.2.0_x64-setup.exe"
             }]
         })
         .to_string()
@@ -267,14 +269,15 @@ mod tests {
 
     #[test]
     fn rejects_foreign_urls_and_shell_metacharacters() {
-        assert!(valid_release_url("https://github.com/m4rr5er/APIX/releases/tag/v0.2.0"));
+        assert!(valid_release_url("https://github.com/m4rr5er/Apix/releases/tag/v0.2.0"));
+        assert!(valid_release_url("https://github.com/M4RR5ER/APIX/releases/tag/v0.2.0"));
         assert!(!valid_release_url("https://github.com/other/repo/releases/tag/v0.2.0"));
         assert!(!valid_release_url("javascript:alert(1)"));
-        assert!(!valid_release_url("https://github.com/m4rr5er/APIX/releases/tag/a b"));
-        assert!(valid_download_url("https://github.com/m4rr5er/APIX/releases/download/v0.2.0/Apix_0.2.0_x64-setup.exe"));
+        assert!(!valid_release_url("https://github.com/m4rr5er/Apix/releases/tag/a b"));
+        assert!(valid_download_url("https://github.com/m4rr5er/Apix/releases/download/v0.2.0/Apix_0.2.0_x64-setup.exe"));
         assert!(!valid_download_url("https://evil.example/Apix_0.2.0_x64-setup.exe"));
         assert!(launch_url("https://evil.example/x").is_err());
-        assert!(launch_url("https://github.com/m4rr5er/APIX/releases/tag/v0.2.0&calc").is_err());
+        assert!(launch_url("https://github.com/m4rr5er/Apix/releases/tag/v0.2.0&calc").is_err());
     }
 
     #[test]
@@ -284,7 +287,7 @@ mod tests {
         value["assets"][0]["browser_download_url"] = serde_json::json!("https://evil.example/setup.exe");
         let status = parse_release(serde_json::to_vec(&value).unwrap().as_slice(), &current).unwrap();
         assert!(status.download.is_none());
-        assert_eq!(status.url.as_deref(), Some("https://github.com/m4rr5er/APIX/releases/tag/v0.2.0"));
+        assert_eq!(status.url.as_deref(), Some("https://github.com/m4rr5er/Apix/releases/tag/v0.2.0"));
     }
 
     #[test]
