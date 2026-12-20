@@ -21,6 +21,8 @@ export interface TodoItem {
 	id: number;
 	text: string;
 	status: TodoStatus;
+	/** Optional parent item id for a hierarchical plan (subtask / grand-subtask). */
+	parentId?: number;
 }
 
 export interface TodoPlan {
@@ -100,9 +102,15 @@ function decodeTodoItem(value: unknown): TodoItem | undefined {
 	const id = positiveSafeInteger(value.id);
 	const text = nonEmptyString(value.text);
 	const status = isTodoStatus(value.status) ? value.status : undefined;
-	return id !== undefined && text !== undefined && status !== undefined
-		? { id, text, status }
-		: undefined;
+	if (id === undefined || text === undefined || status === undefined) return undefined;
+	// parentId is additive (old v3 snapshots omit it). If present it must be a
+	// positive id; link validity is checked against the whole plan below.
+	let parentId: number | undefined;
+	if (value.parentId !== undefined) {
+		parentId = positiveSafeInteger(value.parentId);
+		if (parentId === undefined) return undefined;
+	}
+	return parentId !== undefined ? { id, text, status, parentId } : { id, text, status };
 }
 
 function decodeTodoPlan(value: unknown): TodoPlan | undefined {
@@ -115,6 +123,18 @@ function decodeTodoPlan(value: unknown): TodoPlan | undefined {
 		// 全量合法才接受：坏项整体拒绝，而不是丢项后继续（旧数据不静默截断）。
 		if (!item) return undefined;
 		todos.push(item);
+	}
+	const ids = new Set(todos.map((item) => item.id));
+	for (const item of todos) {
+		if (item.parentId === undefined) continue;
+		if (!ids.has(item.parentId) || item.parentId === item.id) return undefined;
+		// reject cycles: walk up at most todos.length steps
+		let cursor: TodoItem | undefined = item;
+		for (let steps = 0; cursor?.parentId !== undefined && steps <= todos.length; steps += 1) {
+			cursor = todos.find((candidate) => candidate.id === cursor?.parentId);
+			if (!cursor) return undefined;
+		}
+		if (cursor?.parentId !== undefined) return undefined;
 	}
 	return { id, todos };
 }
@@ -157,6 +177,67 @@ function cloneTodoPlan(plan: TodoPlan): TodoPlan {
 	return { id: plan.id, todos: plan.todos.map((item) => ({ ...item })) };
 }
 
+/**
+ * Keep parent/child status coherent so the sidebar can be trusted without the
+ * model repeatedly restating every ancestor:
+ * - a completed parent completes its whole subtree;
+ * - an in-progress parent with no active child starts its first pending child;
+ * - an active child makes its parent in-progress;
+ * - when every child is complete, the parent is complete.
+ * Returns fresh item objects; validation/cycle guards run before this helper.
+ */
+export function normalizeTodoPlan(todos: readonly TodoItem[]): TodoItem[] {
+	const next = todos.map((item) => ({ ...item }));
+	const childrenOf = new Map<number, TodoItem[]>();
+	for (const item of next) {
+		if (item.parentId === undefined) continue;
+		const children = childrenOf.get(item.parentId) ?? [];
+		children.push(item);
+		childrenOf.set(item.parentId, children);
+	}
+
+	const completeSubtree = (item: TodoItem): void => {
+		for (const child of childrenOf.get(item.id) ?? []) {
+			if (child.status !== "completed") child.status = "completed";
+			completeSubtree(child);
+		}
+	};
+	for (const item of next) {
+		if (item.status === "completed") completeSubtree(item);
+	}
+
+	const visit = (item: TodoItem): void => {
+		const children = childrenOf.get(item.id) ?? [];
+		for (const child of children) visit(child);
+		if (children.length === 0) return;
+		if (item.status === "in_progress" && !children.some((child) => child.status === "in_progress")) {
+			const firstPending = children.find((child) => child.status === "pending");
+			if (firstPending) firstPending.status = "in_progress";
+		}
+		if (children.every((child) => child.status === "completed") && item.status !== "completed") {
+			item.status = "completed";
+		} else if (children.some((child) => child.status === "in_progress") && item.status === "pending") {
+			item.status = "in_progress";
+		}
+	};
+	for (const item of next) {
+		if (item.parentId === undefined) visit(item);
+	}
+	// Advance top-level work in order: when the active big item has just been
+	// completed, the next pending big item starts automatically (and its first
+	// pending child is started by visit()). Status-only completes at the end of
+	// a plan therefore leave the final row green, not a dead active spinner.
+	const roots = next.filter((item) => item.parentId === undefined);
+	for (let step = 0; step < roots.length + 1; step += 1) {
+		if (roots.some((item) => item.status === "in_progress")) break;
+		const nextRoot = roots.find((item) => item.status === "pending");
+		if (!nextRoot) break;
+		nextRoot.status = "in_progress";
+		visit(nextRoot);
+	}
+	return next;
+}
+
 // ---------------------------------------------------------------------------
 // 操作 reducer（纯函数，失败不改变输入）
 // ---------------------------------------------------------------------------
@@ -180,7 +261,9 @@ export interface TodoMutation {
 	status?: unknown;
 	/** update / delete 用的目标 ID */
 	id?: unknown;
-	/** replace 用的完整新计划 */
+	/** add 用父项 ID，用于在现有条目下追加子任务 */
+	parentId?: unknown;
+	/** replace 用的完整新计划（有序，支持 depth 构建层级） */
 	items?: unknown;
 }
 
@@ -241,31 +324,48 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 			}
 			const statusCheck = checkedTodoStatus(mutation.status, "status", "pending");
 			if (!statusCheck.ok) return statusCheck;
-			const item: TodoItem = { id: current.nextTodoId, text: textCheck.text, status: statusCheck.status };
 			const activePlan = current.activePlan;
+			let parentId: number | undefined;
+			if (mutation.parentId !== undefined) {
+				if (typeof mutation.parentId !== "number" || !Number.isSafeInteger(mutation.parentId) || mutation.parentId <= 0) {
+					return { ok: false, error: "parentId must be a positive safe integer" };
+				}
+				if (!activePlan || !activePlan.todos.some((candidate) => candidate.id === mutation.parentId)) {
+					return { ok: false, error: formatUnknownIdError(mutation.parentId, activePlan) };
+				}
+				parentId = mutation.parentId;
+			}
+			const item: TodoItem = {
+				id: current.nextTodoId,
+				text: textCheck.text,
+				status: statusCheck.status,
+				...(parentId !== undefined ? { parentId } : {}),
+			};
 			if (activePlan) {
 				if (activePlan.todos.length >= MAX_TODO_COUNT) {
 					return { ok: false, error: `todo plan is full (max ${MAX_TODO_COUNT} items)` };
 				}
+				const todos = normalizeTodoPlan([...activePlan.todos, item]);
+				const addedItem = todos.find((candidate) => candidate.id === item.id) ?? item;
 				return {
 					ok: true,
 					state: {
 						version: 3,
-						activePlan: { id: activePlan.id, todos: [...activePlan.todos, item] },
+						activePlan: { id: activePlan.id, todos },
 						...(current.previousPlan ? { previousPlan: cloneTodoPlan(current.previousPlan) } : {}),
 						nextPlanId: current.nextPlanId,
 						nextTodoId: current.nextTodoId + 1,
 					},
 					changed: true,
-					addedItem: item,
-					todoCount: activePlan.todos.length + 1,
+					addedItem,
+					todoCount: todos.length,
 				};
 			}
 			return {
 				ok: true,
 				state: {
 					version: 3,
-					activePlan: { id: current.nextPlanId, todos: [item] },
+					activePlan: { id: current.nextPlanId, todos: normalizeTodoPlan([item]) },
 					...(current.previousPlan ? { previousPlan: cloneTodoPlan(current.previousPlan) } : {}),
 					nextPlanId: current.nextPlanId + 1,
 					nextTodoId: current.nextTodoId + 1,
@@ -314,7 +414,12 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 				changedText = nextText !== target.text;
 			}
 
-			const updatedItem: TodoItem = { id: target.id, text: nextText, status: nextStatus };
+			const updatedItem: TodoItem = {
+				id: target.id,
+				text: nextText,
+				status: nextStatus,
+				...(target.parentId !== undefined ? { parentId: target.parentId } : {}),
+			};
 			if (!changedStatus && !changedText) {
 				return {
 					ok: true,
@@ -325,7 +430,8 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 					todoCount: activePlan.todos.length,
 				};
 			}
-			const todos = activePlan.todos.map((item) => (item.id === id ? updatedItem : { ...item }));
+			const todos = normalizeTodoPlan(activePlan.todos.map((item) => (item.id === id ? updatedItem : { ...item })));
+			const normalizedTarget = todos.find((item) => item.id === id) ?? updatedItem;
 			return {
 				ok: true,
 				state: {
@@ -336,7 +442,7 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 					nextTodoId: current.nextTodoId,
 				},
 				changed: true,
-				updatedItem,
+				updatedItem: normalizedTarget,
 				updatedFields: { status: changedStatus, text: changedText },
 				todoCount: todos.length,
 			};
@@ -351,7 +457,19 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 			const activePlan = current.activePlan;
 			const target = activePlan?.todos.find((item) => item.id === id);
 			if (!target || !activePlan) return { ok: false, error: formatUnknownIdError(id, activePlan) };
-			const todos = activePlan.todos.filter((item) => item.id !== id);
+			// Deleting a parent removes its whole subtree so no orphaned grandchildren linger.
+			const remove = new Set<number>([id]);
+			let grew = true;
+			while (grew) {
+				grew = false;
+				for (const item of activePlan.todos) {
+					if (item.parentId !== undefined && remove.has(item.parentId) && !remove.has(item.id)) {
+						remove.add(item.id);
+						grew = true;
+					}
+				}
+			}
+			const todos = normalizeTodoPlan(activePlan.todos.filter((item) => !remove.has(item.id)));
 			return {
 				ok: true,
 				state: {
@@ -377,6 +495,8 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 			}
 			const todos: TodoItem[] = [];
 			let candidateId = current.nextTodoId;
+			// depth 0 = top-level task, 1 = subtask, 2 = grand-subtask; items are preorder.
+			const stack: number[] = [];
 			for (let index = 0; index < items.length; index += 1) {
 				const item = items[index];
 				if (!isRecord(item)) {
@@ -397,22 +517,42 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 				}
 				const statusCheck = checkedTodoStatus(item.status, `items[${index}].status`, "pending");
 				if (!statusCheck.ok) return statusCheck;
-				todos.push({ id: candidateId, text: textCheck.text, status: statusCheck.status });
+				let depth = 0;
+				if (item.depth !== undefined) {
+					if (typeof item.depth !== "number" || !Number.isSafeInteger(item.depth) || item.depth < 0 || item.depth > 10) {
+						return { ok: false, error: `items[${index}].depth must be an integer between 0 and 10` };
+					}
+					depth = item.depth;
+				}
+				const parentId = depth > 0 ? stack[depth - 1] : undefined;
+				if (depth > 0 && parentId === undefined) {
+					return { ok: false, error: `items[${index}].depth ${depth} requires a parent item at depth ${depth - 1}` };
+				}
+				const newItem: TodoItem = {
+					id: candidateId,
+					text: textCheck.text,
+					status: statusCheck.status,
+					...(parentId !== undefined ? { parentId } : {}),
+				};
+				todos.push(newItem);
+				stack[depth] = candidateId;
+				stack.length = depth + 1;
 				candidateId += 1;
 			}
 			const previousPlan = current.activePlan ? cloneTodoPlan(current.activePlan) : undefined;
 			const planId = current.nextPlanId;
+			const normalized = normalizeTodoPlan(todos);
 			return {
 				ok: true,
 				state: {
 					version: 3,
-					activePlan: { id: planId, todos },
+					activePlan: { id: planId, todos: normalized },
 					...(previousPlan ? { previousPlan } : {}),
 					nextPlanId: current.nextPlanId + 1,
 					nextTodoId: current.nextTodoId + todos.length,
 				},
 				changed: true,
-				todoCount: todos.length,
+				todoCount: normalized.length,
 			};
 		}
 
@@ -422,6 +562,7 @@ export function reduceTodoState(current: TodoState, mutation: TodoMutation): Tod
 			}
 			const outgoingPlan = current.activePlan ? cloneTodoPlan(current.activePlan) : undefined;
 			const restoredPlan = cloneTodoPlan(current.previousPlan);
+			restoredPlan.todos = normalizeTodoPlan(restoredPlan.todos);
 			return {
 				ok: true,
 				state: {
@@ -466,14 +607,51 @@ export function formatTodoStatusMarker(status: TodoStatus): string {
 	return status === "completed" ? "☑" : status === "in_progress" ? "◐" : "☐";
 }
 
+/**
+ * First depth-0 item that has no depth-1 child. The UI treats each top-level
+ * item as a collapsible section, so a bare top-level item renders as a dead end.
+ * The extension enforces this only while the first-plan gate is active; later
+ * updates/replacements stay flexible.
+ */
+export function firstBareTopLevel(plan: TodoPlan): TodoItem | undefined {
+	const parents = new Set<number>();
+	for (const item of plan.todos) {
+		if (item.parentId !== undefined) parents.add(item.parentId);
+	}
+	return plan.todos.find((item) => item.parentId === undefined && !parents.has(item.id));
+}
+
 /** widget 行：`☑/◐/☐ #id text`（apix-todo 私有行契约，首行必须是元数据行）。 */
 export function formatTodoWidgetLine(item: TodoItem): string {
 	return `${formatTodoStatusMarker(item.status)} #${item.id} ${item.text}`;
 }
 
-/** 模型可见行：`[status] #id: text` — 编号与状态显式给出，不依赖 details 猜 id。 */
-export function formatTodoModelLine(item: TodoItem): string {
-	return `[${item.status}] #${item.id}: ${item.text}`;
+function todoDepthMap(todos: readonly TodoItem[]): Map<number, number> {
+	const byId = new Map(todos.map((item) => [item.id, item]));
+	const depths = new Map<number, number>();
+	const depthOf = (item: TodoItem): number => {
+		const known = depths.get(item.id);
+		if (known !== undefined) return known;
+		let depth = 0;
+		let cursor: TodoItem | undefined = item;
+		const seen = new Set<number>();
+		while (cursor?.parentId !== undefined && !seen.has(cursor.id)) {
+			seen.add(cursor.id);
+			const parent = byId.get(cursor.parentId);
+			if (!parent) break;
+			depth += 1;
+			cursor = parent;
+		}
+		depths.set(item.id, depth);
+		return depth;
+	};
+	for (const item of todos) depthOf(item);
+	return depths;
+}
+
+/** 模型可见行：`  [status] #id: text`（子任务按层级缩进） — 编号与状态显式给出，不依赖 details 猜 id。 */
+export function formatTodoModelLine(item: TodoItem, depth = 0): string {
+	return `${"  ".repeat(depth)}[${item.status}] #${item.id}: ${item.text}`;
 }
 
 export function countTodoStatuses(todos: readonly TodoItem[]): {
@@ -500,8 +678,9 @@ export function formatTodoPlanModelText(plan: TodoPlan | undefined): string {
 	if (!plan) return "No todos";
 	const counts = countTodoStatuses(plan.todos);
 	const header = `Todo plan #${plan.id}: ${counts.completed} completed, ${counts.inProgress} in progress, ${counts.pending} pending (${plan.todos.length} items)`;
+	const depths = todoDepthMap(plan.todos);
 	const visible = plan.todos.slice(0, MAX_MODEL_VISIBLE_ITEMS);
-	const lines = visible.map((item) => formatTodoModelLine(item));
+	const lines = visible.map((item) => formatTodoModelLine(item, depths.get(item.id) ?? 0));
 	if (plan.todos.length > visible.length) {
 		lines.push(`… ${plan.todos.length - visible.length} more items (output truncated)`);
 	}

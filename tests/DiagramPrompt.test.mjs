@@ -11,29 +11,34 @@ test("diagram prompt makes implicit branching structures diagram-first", () => {
 	assert.match(DIAGRAM_APPEND, /even if the user did not explicitly ask/i);
 	assert.match(DIAGRAM_APPEND, /如果\/否则\/成功\/失败\/重试\/回退/);
 	assert.match(DIAGRAM_APPEND, /NEVER flatten[\s\S]*inline-code chain/i);
-	assert.match(DIAGRAM_APPEND, /ordinary flowcharts, branching logic and architecture diagrams, do not use Mermaid/i);
+	assert.match(DIAGRAM_APPEND, /Do not use Mermaid/i);
 });
 
-test("diagram prompt embeds a valid renderer-compatible JSON example", () => {
+test("diagram prompt embeds the diagram-design HTML fence contract", () => {
 	const fence = DIAGRAM_APPEND.match(/```diagram\s*([\s\S]*?)```/);
 	assert.ok(fence, "prompt must show the exact diagram fence shape");
-	const example = JSON.parse(fence[1]);
-	assert.ok(Array.isArray(example.nodes) && example.nodes.length >= 2);
-	assert.ok(Array.isArray(example.edges) && example.edges.length >= 1);
-	const ids = new Set(example.nodes.map((node) => node.id));
-	for (const node of example.nodes) {
-		assert.match(node.id, /^[A-Za-z0-9]+$/, "example node ids must follow the renderer-safe ASCII contract");
-		assert.equal(typeof node.label, "string");
-	}
-	for (const edge of example.edges) {
-		assert.ok(ids.has(edge.from), `edge references missing source ${edge.from}`);
-		assert.ok(ids.has(edge.to), `edge references missing target ${edge.to}`);
-		assert.equal(typeof edge.label, "string", "branch examples should label their condition");
-	}
+	assert.match(fence[1], /<!DOCTYPE html>/i);
+	assert.match(fence[1], /<svg>/i);
+	assert.match(DIAGRAM_APPEND, /diagram-design\*\* skill|diagram-design skill/i);
+	assert.match(DIAGRAM_APPEND, /54 types/);
+	assert.match(DIAGRAM_APPEND, /NO <script>/);
+	assert.match(DIAGRAM_APPEND, /sandboxed frame/);
 });
 
 test("pi-host wires the shared diagram append into interactive session prompts", () => {
 	const source = readFileSync(new URL("../app/pi-host/host.mjs", import.meta.url), "utf8");
 	assert.match(source, /import\s*\{\s*DIAGRAM_APPEND\s*\}\s*from\s*["']\.\/prompts\/diagram-append\.mjs["']/);
 	assert.match(source, /const\s+appends\s*=\s*\[[^\]]*\bDIAGRAM_APPEND\b[^\]]*\]/);
+});
+
+test("host injects the exact bundled skill path and blocks whole-disk searches", () => {
+	const host = readFileSync(new URL("../app/pi-host/host.mjs", import.meta.url), "utf8");
+	assert.match(host, /Bundled diagram-design skill path/);
+	assert.match(host, /diagram-design", "SKILL\.md"/);
+	assert.match(host, /Do NOT run find \//);
+	assert.match(host, /const bundledSkills = noSkills \? null : bundledSkillsPath\(\);\s*if \(typeof systemPrompt/);
+	const shell = readFileSync(new URL("../app/pi-host/extensions/apix-shell-proxy.ts", import.meta.url), "utf8");
+	assert.match(shell, /DEFAULT_SHELL_TIMEOUT_SECONDS = 180/);
+	assert.match(shell, /ROOT_SCAN/);
+	assert.match(shell, /Root-wide filesystem search blocked/);
 });

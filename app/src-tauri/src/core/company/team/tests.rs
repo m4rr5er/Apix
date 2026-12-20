@@ -168,3 +168,29 @@ fn v2_open_classifies_groups_without_replaying_work() {
         }
     }
 }
+
+
+#[test]
+fn address_change_updates_the_room_preview_prefix() {
+    assert_eq!(readdress_preview("@林总 任务完成。", Some("林总"), Some("Boss"), &[]), "@Boss 任务完成。");
+    assert_eq!(readdress_preview("@林总 任务完成。", Some("林总"), None, &[]), "@老板 任务完成。");
+    assert_eq!(readdress_preview("@Boss yes.", Some("Boss"), Some("林总"), &[]), "@林总 yes.");
+    assert_eq!(readdress_preview("老板，收到。", Some("Boss"), Some("林总"), &[]), "林总，收到。");
+    assert_eq!(readdress_preview("@项目经理 做好了", Some("林总"), Some("Boss"), &["项目经理".into()]), "@项目经理 做好了");
+    let s = setup();
+    s.conn
+        .execute("UPDATE rooms SET last_preview='@林总 任务完成。' WHERE id='r'", [])
+        .unwrap();
+    s.team_action(
+        "r",
+        TeamAction::Address {
+            revision: 1,
+            value: "Boss".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.get_room("r").unwrap().unwrap().last_preview.as_deref(),
+        Some("@Boss 任务完成。")
+    );
+}

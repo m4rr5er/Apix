@@ -1,6 +1,6 @@
 // UserBubble — the chat user's message card. Shared verbatim between ordinary
 // sessions and Nuwa's forge lanes so the two surfaces cannot drift apart again.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { MIcon } from "./MIcon";
 import { needsExpand } from "./userBubbleClamp";
@@ -38,58 +38,86 @@ function formatBubbleTime(iso?: string): string {
 /// (the byte itself is the recognition cue), pastes are document cards with
 /// size meta + first-line preview. both open their own viewing stage;
 /// neither ever degenerates into bracket-litter inside the prose.
-function AttachmentZone({ attachments }: { attachments: import("../atoms").BubbleAttachment[] }) {
+type BubbleAttachment = import("../atoms").BubbleAttachment;
+
+/// Attachments live below the bubble, never inside it. Images use the same
+/// CardSwap stack language as the composer deck; pasted long text becomes a
+/// collapsible card with size meta and preview.
+function UserAttachments({
+  attachments,
+  onZoom,
+  onViewPaste,
+}: {
+  attachments: BubbleAttachment[];
+  onZoom: (att: BubbleAttachment) => void;
+  onViewPaste: (att: BubbleAttachment) => void;
+}) {
   const t = useT();
-  const [zoomImg, setZoomImg] = useState<import("../atoms").BubbleAttachment | null>(null);
-  const [viewPaste, setViewPaste] = useState<import("../atoms").BubbleAttachment | null>(null);
-  useEffect(() => {
-    if (!zoomImg && !viewPaste) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setZoomImg(null); setViewPaste(null); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomImg, viewPaste]);
+  const images = attachments.filter((a) => a.kind === "image");
+  const pastes = attachments.filter((a) => a.kind === "paste");
+  if (images.length === 0 && pastes.length === 0) return null;
   return (
-    <>
-      <div className="att-zone">
-        {attachments.map((att, i) => att.kind === "image" ? (
-          <button key={i} className="att-img" onClick={(e) => { e.stopPropagation(); setZoomImg(att); }}>
-            <img src={`data:${att.mimeType};base64,${att.data}`} alt={t("粘贴的图片")} />
-          </button>
-        ) : (
-          <button key={i} className="att-paste" onClick={(e) => { e.stopPropagation(); setViewPaste(att); }}>
-            <span className="att-paste-tile"><MIcon name="article" size={16} /></span>
-            <span className="att-paste-meta">
-              <span className="att-paste-title">{t("粘贴文本")} · {(att.chars ?? 0).toLocaleString()} {t("字")}</span>
-              <span className="att-paste-preview">{att.preview}</span>
+    <div className="tl-user-attachments">
+      {pastes.map((att, i) => (
+        <button
+          key={i}
+          type="button"
+          className="tl-user-paste-card"
+          onClick={(e) => {
+            e.stopPropagation();
+            onViewPaste(att);
+          }}
+        >
+          <span className="tl-user-paste-head">
+            <span className="tl-user-paste-icon">
+              <MIcon name="article" size={14} />
             </span>
-          </button>
-        ))}
-      </div>
-      {zoomImg && createPortal(
-        <div className="img-lightbox" onClick={() => setZoomImg(null)}>
-          <img className="img-lightbox-img" src={`data:${zoomImg.mimeType};base64,${zoomImg.data}`} alt={t("粘贴的图片")} />
-        </div>,
-        document.body,
-      )}
-      {viewPaste && createPortal(
-        <div className="paste-preview-stage" onClick={() => setViewPaste(null)}>
-          <div className="paste-preview-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="paste-preview-head">
-              <span className="paste-preview-title">
-                {t("粘贴文本")} · {(viewPaste.chars ?? 0).toLocaleString()} {t("字")} · {(viewPaste.lines ?? 0).toLocaleString()} {t("行")}
-              </span>
-              <button className="paste-preview-close" onClick={() => setViewPaste(null)}>
-                <MIcon name="close" size={15} />
+            <span className="tl-user-paste-title">{t("长文本附件")}</span>
+            <span className="tl-user-paste-meta">
+              {(att.chars ?? 0).toLocaleString()} {t("字")} · {(att.lines ?? 0).toLocaleString()} {t("行")}
+            </span>
+            <span className="tl-user-paste-chev">
+              <MIcon name="keyboard_arrow_right" size={14} />
+            </span>
+          </span>
+          <span className="tl-user-paste-preview">{att.preview}</span>
+        </button>
+      ))}
+      {images.length > 0 && (
+        <div className="tl-user-deck">
+          <div className="tl-user-deck-stage">
+            {images.slice(0, 3).map((att, i) => (
+              <button
+                key={i}
+                type="button"
+                className="tl-user-deck-card"
+                style={{
+                  "--t": images.length > 1
+                    ? `translate3d(${i * 15}px, ${-i * 11}px, ${-i * 28}px) skewY(5deg)`
+                    : "translate3d(0, 0, 0)",
+                  zIndex: 200 - i,
+                } as CSSProperties}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onZoom(att);
+                }}
+                title={t("图片")}
+              >
+                <img
+                  className="tl-user-deck-photo"
+                  src={`data:${att.mimeType};base64,${att.data}`}
+                  alt={t("粘贴的图片")}
+                  draggable={false}
+                />
               </button>
-            </div>
-            <pre className="paste-preview-body">{viewPaste.content}</pre>
+            ))}
           </div>
-        </div>,
-        document.body,
+          <div className="tl-user-deck-cap">
+            {images.length} {t("张图片")}
+          </div>
+        </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -176,15 +204,25 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
     };
   }, [text, expanded, attachments]);
   const [copied, setCopied] = useState(false);
+  const [zoomImg, setZoomImg] = useState<BubbleAttachment | null>(null);
+  const [viewPaste, setViewPaste] = useState<BubbleAttachment | null>(null);
+  useEffect(() => {
+    if (!zoomImg && !viewPaste) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setZoomImg(null); setViewPaste(null); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomImg, viewPaste]);
   const showExpand = overflowing || expanded;
   const time = formatBubbleTime(ts);
   return (
+    <>
     <div className="tl-user-wrap">
       <div className="tl-user-anchor" ref={anchorRef}>
         <div className={`tl-user-bubble${expanded ? " is-expanded" : ""}${showExpand ? " is-long" : ""}`} ref={bodyRef}>
 
         {text}
-        {attachments && attachments.length > 0 && <AttachmentZone attachments={attachments} />}
         {showExpand && (
           <button className="tl-user-expand" onClick={() => {
             if (!expanded) {
@@ -223,12 +261,38 @@ export function UserBubble({ text, ts, actions, attachments }: { text: string; t
           </div>
         )}
       </div>
+      {attachments && attachments.length > 0 && (
+        <UserAttachments attachments={attachments} onZoom={setZoomImg} onViewPaste={setViewPaste} />
+      )}
         {time && (
           <div className="tl-user-foot">
             <time className="tl-user-time">{time}</time>
           </div>
         )}
     </div>
+    {zoomImg && createPortal(
+      <div className="img-lightbox" onClick={() => setZoomImg(null)}>
+        <img className="img-lightbox-img" src={`data:${zoomImg.mimeType};base64,${zoomImg.data}`} alt={t("粘贴的图片")} />
+      </div>,
+      document.body,
+    )}
+    {viewPaste && createPortal(
+      <div className="paste-preview-stage" onClick={() => setViewPaste(null)}>
+        <div className="paste-preview-panel" onClick={(e) => e.stopPropagation()}>
+          <div className="paste-preview-head">
+            <span className="paste-preview-title">
+              {t("长文本附件")} · {(viewPaste.chars ?? 0).toLocaleString()} {t("字")} · {(viewPaste.lines ?? 0).toLocaleString()} {t("行")}
+            </span>
+            <button className="paste-preview-close" onClick={() => setViewPaste(null)}>
+              <MIcon name="close" size={15} />
+            </button>
+          </div>
+          <pre className="paste-preview-body">{viewPaste.content}</pre>
+        </div>
+      </div>,
+      document.body,
+    )}
+    </>
   );
 }
 

@@ -21,14 +21,14 @@ createInterface({input:process.stdin}).on('line',line=>{
    const input=JSON.parse(text);
    if(model!=='local/builtin-project-leader')process.exit(2);
    if(++requests===1)return reply({text:JSON.stringify({intent:'ask',lines:['Which width?']})});
-   if(requests!==2||input.request!=='Offline report\n960 px'||input.previousQuestion!=='Which width?')process.exit(3);
+   if(requests!==2||input.request!=='Offline report\n960 px'||input.previousQuestion!=='@Sam Which width?')process.exit(3);
    const nodes=['Outline','Sources','Parse','Layout','Examples','Export','Preview','Check text'].map((title,i)=>({title,owner:i===7?'lin':i%2?'xu':'chen',after:[[],[0],[1],[0],[2],[2],[3,4,5],[0,1,2,3,4,5,6]][i]}));
    return reply({text:JSON.stringify({intent:'main',lines:['Please check the assignments.'],delivery:'chen',criteria:'Explain wrapping at 960 px',nodes,independentReview:true,assistance:[{node:0,employee:'xu',reason:'Width?'},{node:1,employee:'lin',reason:'Not independent'}]})});
  }
  if(cmd==='company_plan_review'){
    const input=JSON.parse(text);const passed=++reviews===2;
-   if(model!=='local/lin'||input.deliveries.length!==7||input.deliveries[3].output.includes('wrapped')!==passed)process.exit(4);
-   return reply({text:JSON.stringify({candidate:input.candidate,passed,reason:passed?'Wrapping documented':'Missing narrow layout'})});
+   if(model!=='local/builtin-project-leader'||input.deliveries.length!==7||input.deliveries[3].output.includes('wrapped')!==passed)process.exit(4);
+   return reply({text:JSON.stringify({candidate:input.candidate,passed,reason:passed?'Wrapping documented':'Missing narrow layout',...(passed?{}:{node:3})})});
  }
  if(cmd==='company_peer_reply'){
    if(model!=='local/xu'||JSON.parse(text).question!=='Width?')process.exit(5);
@@ -45,7 +45,7 @@ createInterface({input:process.stdin}).on('line',line=>{
      evt({type:'tool_execution_start',toolName:'consult_peer',toolCallId:'one'});
      evt({type:'peer_question',call:'one',nonce:'50000000-0000-4000-8000-000000000001',question:'Width?'});return;
    }
-   done(message.includes('Wrap long text')?'wrapped at 960 px':'Candidate '+work);
+   done(message.includes('Wrap long text')||message.includes('Missing narrow layout')?'wrapped at 960 px':'Candidate '+work);
  }
  if(cmd==='peer_answer'){
    if(answer!=='960 px')process.exit(8);
@@ -81,14 +81,14 @@ async fn ask(svc: &Arc<CompanyService>, text: &str) -> Message {
     let first = submit().await.unwrap();
     assert_eq!(first.turn_ids, submit().await.unwrap().turn_ids);
     idle(svc).await;
-    let reply = svc.list_messages("r", None, 1).unwrap().pop().unwrap();
-    assert_eq!(
-        reply.author_id.as_deref(),
-        Some(LEADER_ID),
-        "{}",
-        reply.body
-    );
-    reply
+    svc.list_messages("r", None, 100)
+        .unwrap()
+        .into_iter()
+        .find(|m| {
+            m.author_id.as_deref() == Some(LEADER_ID)
+                && m.turn_id.as_ref().is_some_and(|id| first.turn_ids.contains(id))
+        })
+        .unwrap()
 }
 
 #[tokio::test]
@@ -130,145 +130,63 @@ async fn joint_report_from_clarification_to_rejected_and_revised_delivery() {
         None,
         true,
     );
-    assert_eq!(ask(&svc, "Offline report").await.body, "Which width?");
+    assert_eq!(ask(&svc, "Offline report").await.body, "@Sam Which width?");
     let reply = ask(&svc, "960 px").await;
     assert_eq!(reply.address.as_deref(), Some("Sam"));
-    let card = reply.proposal.expect("expected group proposal");
-    assert!(svc.work_plans("r").unwrap().is_empty());
-    let mut p: Plan = serde_json::from_value(card["plan"].clone()).unwrap();
-    assert!(p.independent_review);
-    assert_eq!(p.nodes.len(), 8);
-    assert_eq!(card["assistance"].as_array().unwrap().len(), 1);
-    assert!(p.execution.consults.is_empty());
-    assert_eq!(p.execution.rework_limit, 0);
-    let token = card["scope"].as_str().unwrap();
-    let id = p.id.clone();
-    p.execution=serde_json::from_value(json!({"consults":[{"node":0,"employee":"xu","model":"local/xu"}],"dispatch_limit":12,"rework_limit":1})).unwrap();
-    let mut downgrade: Plan = serde_json::from_value(card["plan"].clone()).unwrap();
-    downgrade.independent_review = false;
-    assert!(svc.start_reviewed("r", downgrade, token).is_err());
-    svc.start_reviewed("r", p, token).unwrap();
-    assert!(svc
-        .start_reviewed(
-            "r",
-            serde_json::from_value(card["plan"].clone()).unwrap(),
-            token
-        )
-        .is_err());
-    idle(&svc).await;
+    assert!(reply.proposal.is_none(), "group dispatch no longer waits for a confirmation card");
+    assert!(reply.body.contains("@chen") && reply.body.contains("@xu"), "BODY={}", reply.body);
+    assert!(!reply.body.contains("@Sam") && !reply.body.contains("Please check"), "BODY={}", reply.body);
+    assert_eq!(reply.body.split("\n\n").count(), 2, "dispatch is only one short line per assignee: {}", reply.body);
     let board = || svc.work_plans("r").unwrap().remove(0);
-    let first = board();
-    assert_eq!(first.review_passed, Some(false), "{:?}", first.turns);
-    assert_eq!(first.dispatches, 9);
-    assert!(first.delivery.is_none());
-    assert!(first.exchanges.iter().any(|e| e.kind == "consult"));
-    assert!(svc.submit_delivery("r", &id, 1, "stale").is_err());
-    let layout = &first.turns[3].as_ref().unwrap().id;
-    svc.rework_step("r", &id, 1, 3, layout, "Wrap long text")
-        .unwrap();
-    idle(&svc).await;
     let second = board();
+    assert!(second.plan.independent_review);
+    assert_eq!(second.plan.nodes.len(), 8);
+    assert_eq!(second.plan.nodes.last().unwrap().owner, LEADER_ID);
+    assert_eq!(second.plan.execution.rework_limit, 3);
+    let id = second.plan.id.clone();
     assert_eq!(second.rev, 2);
     assert_eq!(second.review_passed, Some(true));
-    assert_eq!(second.dispatches, 12);
     assert_eq!(second.reworks, 1);
-    for (i, t) in second.turns.iter().enumerate() {
-        assert_eq!(
-            t.as_ref().unwrap().id != first.turns[i].as_ref().unwrap().id,
-            [3, 6, 7].contains(&i)
-        );
-    }
+    assert_eq!(second.dispatches, 11);
+    let messages_after = svc.list_messages("r", None, 100).unwrap();
+    assert!(!messages_after.iter().any(|m| m.author_kind == AuthorKind::System && m.body.starts_with("v2 ·")));
+    assert!(messages_after.iter().any(|m| m.body.contains("@Sam 任务完成，复核通过")));
+    assert!(messages_after.iter().any(|m| m.body == "@xu 还需要改：Missing narrow layout"));
+    assert!(
+        messages_after
+            .iter()
+            .filter(|m| m.author_id.as_deref() == Some(LEADER_ID))
+            .flat_map(|m| m.body.split("\n\n"))
+            .all(|part| !part.contains('\n') && part.chars().count() <= 96),
+        "leader chat must stay short"
+    );
+    assert_eq!(second.state, "accepted", "leader review pass auto-completes local work");
+    assert_eq!(
+        messages_after
+            .iter()
+            .filter(|m| m.author_kind == AuthorKind::Owner)
+            .count(),
+        2
+    );
+    let report = messages_after.last().unwrap();
+    assert_eq!(report.author_id.as_deref(), Some(LEADER_ID));
+    assert!(report.body.contains("任务完成，复核通过"));
+    assert!(!report.body.contains("未验证实际环境"));
+    assert!(report.body.matches('。').count() <= 1, "completion stays one short bubble");
+    assert!(second
+        .acceptance
+        .as_ref()
+        .is_some_and(|a| a.evidence.starts_with("Leader 复核通过")));
     let packet = second.delivery.unwrap();
-    assert_eq!(packet["phase"], "ready");
+    assert_eq!(packet["phase"], "accepted");
     let digest = packet["digest"].as_str().unwrap();
     let rejected = &packet["rejected"][0];
     assert_eq!(rejected["rev"], 1);
     assert_eq!(rejected["reason"], "Missing narrow layout");
     assert_eq!(rejected["node"], 3);
     assert_eq!(rejected["changed"], json!([3, 6, 7]));
-    assert_eq!(rejected["correction"], "Wrap long text");
-    let sign = |rev| svc.accept_plan("r", &id, rev, "Reviewed offline text", Some(digest));
-    assert!(sign(2).is_err());
-    let count = svc.list_messages("r", None, 100).unwrap().len();
-    for _ in 0..2 {
-        svc.submit_delivery("r", &id, 2, digest).unwrap();
-    }
-    let messages = svc.list_messages("r", None, 100).unwrap();
-    assert_eq!(messages.len(), count + 1);
-    assert_eq!(
-        messages
-            .iter()
-            .filter(|m| m.author_kind == AuthorKind::Owner)
-            .count(),
-        2
-    );
-    assert_eq!(
-        messages
-            .iter()
-            .filter(|m| m.body.contains("| Narrow | 960 |"))
-            .count(),
-        1
-    );
-    let report = messages.last().unwrap();
-    assert_eq!(report.author_id.as_deref(), Some(LEADER_ID));
-    assert!(report.body.contains("未验证实际环境"));
-    assert!(!report.body.contains('\n'));
-    assert_eq!(report.body.matches('。').count(), 1, "delivery summary must stay one conversational bubble");
-    // A restart between submission and sign-off must not grant or replay approval.
-    let pending = dir.path().join("pending.db");
-    svc.lock()
-        .conn
-        .execute("VACUUM INTO ?1", [pending.to_str().unwrap()])
-        .unwrap();
-    {
-        let store = CompanyStore::open(&pending).unwrap();
-        store.quarantine_interrupted().unwrap();
-        let offline = CompanyService::new(
-            store,
-            dir.path().join("mem"),
-            dir.path().join("ws"),
-            None,
-            None,
-            true,
-        );
-        let before = offline.work_plans("r").unwrap().remove(0);
-        assert_eq!(before.state, "active");
-        assert!(before.acceptance.is_none());
-        let submitted = before.delivery.unwrap();
-        assert_eq!(submitted["phase"], "submitted");
-        assert_eq!(submitted["digest"], digest);
-        let usage = offline.company_usage("r", Some(&id)).unwrap();
-        for (rev, proof, hash) in [(1, "old", digest), (2, "wrong", "stale"), (2, "  ", digest)] {
-            assert!(offline
-                .accept_plan("r", &id, rev, proof, Some(hash))
-                .is_err());
-        }
-        offline.submit_delivery("r", &id, 2, digest).unwrap();
-        assert_eq!(
-            offline.list_messages("r", None, 100).unwrap().len(),
-            messages.len()
-        );
-        assert!(offline.work_plans("r").unwrap()[0].acceptance.is_none());
-        offline
-            .accept_plan("r", &id, 2, "Checked after restart", Some(digest))
-            .unwrap();
-        assert_eq!(offline.company_usage("r", Some(&id)).unwrap(), usage);
-    }
-    let signed = CompanyStore::open(&pending).unwrap();
-    signed.quarantine_interrupted().unwrap();
-    let after = signed.plans("r").unwrap().remove(0);
-    assert_eq!(after.acceptance.unwrap().evidence, "Checked after restart");
-    let signed_packet = after.delivery.unwrap();
-    assert_eq!(signed_packet["phase"], "accepted");
-    assert_eq!(signed_packet["digest"], digest);
-    assert_eq!(signed_packet["rejected"][0], *rejected);
-    assert!(signed.dispatchable("r").unwrap().is_empty());
-    assert!(sign(1).is_err());
-    sign(2).unwrap();
-    assert!(sign(2).is_err());
-    assert_eq!(board().state, "accepted");
-    assert_eq!(board().delivery.unwrap()["rejected"][0], *rejected);
-    // Reopen the accepted revision. Recovery cannot reissue the rejected one.
+    assert_eq!(rejected["correction"], "按复核意见返工：Missing narrow layout");
+    // Reopen the accepted revision. Recovery preserves accepted evidence.
     let copy = dir.path().join("reopened.db");
     svc.lock()
         .conn
@@ -278,6 +196,7 @@ async fn joint_report_from_clarification_to_rejected_and_revised_delivery() {
     restored.quarantine_interrupted().unwrap();
     let reopened = || restored.plans("r").unwrap().remove(0).delivery.unwrap();
     assert_eq!(reopened()["digest"], digest);
+    assert_eq!(reopened()["phase"], "accepted");
     assert_eq!(reopened()["rejected"][0], *rejected);
     assert!(restored.dispatchable("r").unwrap().is_empty());
     restored
@@ -298,7 +217,7 @@ async fn joint_report_from_clarification_to_rejected_and_revised_delivery() {
         .iter()
         .map(|g| g["reports"].as_u64().unwrap())
         .sum();
-    assert_eq!(total, 12);
+    assert_eq!(total, 11);
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
     host.shutdown().await;
 }

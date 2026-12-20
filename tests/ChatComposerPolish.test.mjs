@@ -14,6 +14,9 @@ const liqToggle = read("app/ui/src/components/LiquidThemeToggle.tsx");
 const sidebar = read("app/ui/src/components/Sidebar.tsx");
 const appCss = read("app/ui/src/app.css");
 const i18n = read("app/ui/src/i18n.ts");
+const atoms = read("app/ui/src/atoms.ts");
+const backdrops = read("app/ui/src/components/backdrops/index.tsx");
+const userBubble = read("app/ui/src/components/UserBubble.tsx");
 
 const meterModel = loadTsCommonJs("app/ui/src/components/contextMeterModel.ts");
 const promptModel = loadTsCommonJs("app/ui/src/components/promptEnhance.ts");
@@ -65,6 +68,15 @@ test("composer context meter, percentage trigger and extras replace the old popu
 	assert.doesNotMatch(contextMeter, /csp-compact-btn/);
 });
 
+test("composer stats stays centered under the card and vertically balanced", () => {
+	const composerRule = appCss.match(/\.session-detail:not\(\.is-draft\) \.composer \{([^}]*)\}/)?.[1] ?? "";
+	const statsRule = appCss.match(/\.session-detail:not\(\.is-draft\) \.composer-stats \{([^}]*)\}/)?.[1] ?? "";
+	assert.match(composerRule, /padding-bottom:\s*9px/);
+	assert.match(statsRule, /grid-column:\s*2/);
+	assert.match(statsRule, /justify-self:\s*center/);
+	assert.match(statsRule, /margin-top:\s*9px/);
+});
+
 test("image deck stays outside the composer card with multi-image tray and drag snap-back", () => {
 	assert.match(deck, /export const MAX_DECK_IMAGES = 12/);
 	assert.match(deck, /className="composer-image-stack"/);
@@ -110,4 +122,22 @@ test("new composer copy has English translations", () => {
 	for (const key of ["增强提示词——把粗糙的草稿改写成更清晰的指令", "正在增强提示词", "最多添加 12 张图片", "张图片", "已添加图片", "输入 / 输出", "缓存命中率", "会话平均", "缓存读 / 写", "会话费用"]) {
 		assert.ok(i18n.includes(`"${key}":`), `missing i18n key: ${key}`);
 	}
+});
+
+test("draft start surface reuses the external-left deck grid and keeps one backdrop stable", () => {
+	assert.match(session, /const virginDraft = session\?\.virgin === true/);
+	assert.match(session, /else if \(virginDraft\) \{\s*setLoadState\("ready"\)/);
+	assert.match(backdrops, /const epochPicks = new Map<number, BackdropVariant>\(\)/);
+	assert.match(backdrops, /const cached = epochPicks\.get\(epoch\)/);
+	assert.match(atoms, /set\(backdropEpochAtom, \(n\) => n \+ 1\)/);
+	assert.match(appCss, /\.session-detail\.is-draft \.composer \{[\s\S]*?display:\s*grid/);
+	assert.match(appCss, /\.session-detail\.is-draft \.composer-above \{ grid-column: 2; grid-row: 1; \}/);
+	assert.match(appCss, /\.session-detail\.is-draft \.composer-image-stack \{ grid-column: 1; grid-row: 2; \}/);
+	assert.match(appCss, /\.session-detail\.is-draft \.composer-beam \{ grid-column: 2; grid-row: 2; width: 100%; \}/);
+});
+
+test("a lone image stays upright while two or more keep the CardSwap tilt", () => {
+	assert.match(deck, /function slot\(k: number, count: number\): string \{[\s\S]*?if \(count <= 1\) return "translate3d\(0,0,0\)"/);
+	assert.match(deck, /slot\(k, activeCount\)/);
+	assert.match(userBubble, /images\.length > 1[\s\S]*?skewY\(5deg\)[\s\S]*?"translate3d\(0, 0, 0\)"/);
 });

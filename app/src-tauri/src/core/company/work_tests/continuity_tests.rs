@@ -85,7 +85,8 @@ createInterface({input:process.stdin}).on('line',line=>{
         .filter(|m| m.author_kind == AuthorKind::Employee)
         .map(|m| m.body.as_str())
         .collect();
-    assert_eq!(replies, ["final candidate"]);
+    assert_eq!(replies, ["@Lead Done"]);
+    assert_eq!(turn.output.as_deref(), Some("final candidate"));
     let usage = svc.company_usage("r", Some(&board.plan.id)).unwrap();
     assert_eq!(usage["missing"], 0);
     let kinds: Vec<_> = usage["groups"]

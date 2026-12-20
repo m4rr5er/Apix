@@ -204,11 +204,17 @@ impl CompanyService {
         let hold = dir
             .as_ref()
             .is_some_and(|d| store.directory_held(d).unwrap_or(true));
+        let local_chains: std::collections::HashSet<String> = live
+            .iter()
+            .filter(|t| t.room_id == room)
+            .map(|t| t.chain_id.clone())
+            .collect();
         let busy = dir.as_ref().is_some_and(|d| {
             pool.values()
                 .any(|t| t.room_id != room && dispatch::overlap(d, &t.directory))
-        }) || exclusive && local > 0;
+        });
         for p in plans.iter_mut().filter(|p| p.state == "active") {
+            let other_plan = exclusive && local_chains.iter().any(|chain| chain != &p.plan.id);
             p.waits = p
                 .turns
                 .iter()
@@ -232,7 +238,7 @@ impl CompanyService {
                             || live.iter().any(|x| x.employee_id == t.employee_id)
                         {
                             "employee"
-                        } else if busy {
+                        } else if busy || other_plan {
                             "directory"
                         } else if full {
                             "slots"

@@ -26,7 +26,8 @@ interface LeavingCard {
   transform: string;
 }
 
-function slot(k: number): string {
+function slot(k: number, count: number): string {
+  if (count <= 1) return "translate3d(0,0,0)";
   if (k > 2) return "translate3d(30px,-22px,-84px) skewY(5deg)";
   return `translate3d(${k * 15}px,${-k * 11}px,${-k * 28}px) skewY(5deg)`;
 }
@@ -135,7 +136,7 @@ export function ComposerImageDeck({ images, onRemove }: DeckProps) {
     const img = imgMap.get(id);
     if (!img || leavingIds.has(id)) return;
     const idx = activeIds.indexOf(id);
-    const saved = slot(idx < 0 ? 0 : Math.min(idx, 2));
+    const saved = slot(idx < 0 ? 0 : Math.min(idx, 2), activeIds.length);
     setLeaving((prev) => [...prev, { img, transform: saved }]);
     setDrag(null);
     dragRef.current = null;
@@ -209,11 +210,11 @@ export function ComposerImageDeck({ images, onRemove }: DeckProps) {
             if (!img) return null;
             const isFront = k === 0;
             const dragging = drag?.id === id;
-            let transform = slot(k);
+            let transform = slot(k, activeCount);
             if (dragging && drag) {
               const rubX = 160 * Math.tanh(drag.dx / 160);
               const rubY = 160 * Math.tanh(drag.dy / 160);
-              transform = `${slot(0)} translate(${rubX.toFixed(1)}px,${rubY.toFixed(1)}px) rotate(${(rubX * 0.05).toFixed(2)}deg)`;
+              transform = `${slot(0, activeCount)} translate(${rubX.toFixed(1)}px,${rubY.toFixed(1)}px) rotate(${(rubX * 0.05).toFixed(2)}deg)`;
             }
             const enterDelay = entering[id];
             const style: CSSProperties = {

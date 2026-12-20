@@ -97,8 +97,19 @@ export function applyAssistantFrame(entries: TimelineEntry[], rows: AssistantRow
   const priorText = next[textIndex];
   const replyText = text || (kind === "text_delta" && delta ? (priorText?.text ?? "") + delta : "")
     || (kind === "text_end" ? endContent : undefined) || priorText?.text;
-  if (replyText && (!priorText || priorText.text !== replyText || priorText.streaming !== !complete)) {
-    next = setRow(next, textIndex, { key: rows.textKey, role: "assistant", text: replyText, streaming: !complete });
+  const messageStopReason = stringValue(message.stopReason);
+  const hasToolCall = (Array.isArray(content) && content.some((part) => record(part)?.type === "toolCall"))
+    || (typeof kind === "string" && kind.startsWith("toolcall"))
+    || messageStopReason === "toolUse"
+    || priorText?.hasToolCall === true;
+  if (replyText && (!priorText || priorText.text !== replyText || priorText.streaming !== !complete || priorText.hasToolCall !== (hasToolCall || undefined))) {
+    next = setRow(next, textIndex, {
+      key: rows.textKey,
+      role: "assistant",
+      text: replyText,
+      streaming: !complete,
+      ...(hasToolCall ? { hasToolCall: true } : {}),
+    });
   }
   return next;
 }

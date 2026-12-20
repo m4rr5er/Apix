@@ -80,9 +80,9 @@ pub fn compose_turn_context(i: &ContextInput<'_>) -> String {
         if i.room.kind == super::types::RoomKind::Dm { "私聊" } else { "群聊" }
     ));
 
-    out.push_str("像同事聊天，用你自己的语气，通常一两句，一句一段。不要固定开场或假报进度，不要输出推理过程或工具参数。先说结论和重要风险，详细报告另起段。用户要的表用 Markdown 表格，流程图用 diagram JSON 围栏（nodes: id,label；edges: from,to），趋势图用 mermaid xychart-beta 围栏。不要编数据。仅在需要回显本次收到的图片时用 ![原图](attachment:input)，不使用外部图片地址。\n");
+    out.push_str("像真同事在聊天软件里发消息：只发关键信息，简短自然，不复述问题、不铺陈过程、不客套、不固定开场或假报进度，不输出推理过程或工具参数。每次通常 1–2 个短气泡，每气泡一句话（中文约 10–28 字，英文约 5–14 词），最多 3 个；除非老板明确要求长文，否则不要把长报告或整段清单贴进聊天，详细内容放工作区文件或工作台并给一句结论。先说结论和重要风险。用户要的表用 Markdown 表格，流程图用 diagram JSON 围栏（nodes: id,label；edges: from,to），趋势图用 mermaid xychart-beta 围栏。不要编数据。仅在需要回显本次收到的图片时用 ![原图](attachment:input)，不使用外部图片地址。\n");
     if i.room.team.is_some() {
-        out.push_str("如需直接称呼群主，只在回复开头使用‘老板，’或‘Boss, ’作为称呼，应用会按本群偏好显示。不要在每次回复中重复称呼。\n");
+        out.push_str("只有直接对老板说话（答复、询问、汇报完成）时，才在回复开头 @ 老板/群设置中的称呼；被安排任务给同事时只 @ 同事，不要 @ 老板，也不要带称呼、约束说明或复核流程说明。\n");
     }
     // 2) 全局记忆
     if !i.memory_facts.is_empty() {

@@ -4,13 +4,13 @@
 // Design discipline: this is a developer console, not a consumer chat app —
 // document-style timeline (left-aligned, full-width), role labels small and quiet,
 // accent color only on the user marker + working pulse. No bubbles, no avatars.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { isLeader } from "./staffPolicy";
 import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
-import { bridge, onPiHostEvent, type FetchedModel, type SessionModelState } from "../bridge";
+import { bridge, onPiHostEvent, type FetchedModel, type HistoryEntry, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
 import { PortraitImage } from "../components/RoomPortrait";
 import { MIcon } from "../components/MIcon";
@@ -23,6 +23,13 @@ import { EnhanceIcon, PromptEnhanceStage } from "../components/PromptEnhanceStag
 import { burstEnhanceParticles } from "../components/promptEnhance";
 import { PasteChips, type PasteChipData } from "../components/PasteChips";
 import { WorkingIndicator } from "../components/WorkingIndicator";
+import { AgentIdentityHead } from "../components/AgentIdentityHead";
+import { ThoughtChainPanel } from "../components/ThoughtChain";
+import { FileChangeCard } from "../components/FileChangeCard";
+import { ThoughtStream } from "../components/ThoughtStream";
+import { buildTurnFileChanges } from "./sessionFileChanges";
+import { deriveWorkingPhase } from "./workingPhase";
+import { invalidateSessionHistory, loadSessionHistory, peekSessionHistory } from "./sessionHistoryCache";
 import { ThinkingControl } from "../components/ThinkingControl";
 import { composerThinkingLevels } from "../components/settings/lib/thinkingLevels";
 import { useT } from "../i18n";
@@ -54,6 +61,50 @@ import { composerFor, makeComposerStash, type ComposerStash } from "../component
 
 let keyCounter = 0;
 const nextKey = () => ++keyCounter;
+
+function mapHistoryEntries(history: HistoryEntry[]): TimelineEntry[] {
+  return history.flatMap((h): TimelineEntry[] => {
+    if (h.kind === "message") {
+      // assistant rows carry the file's own turn record — the meta strip
+      // renders identically for live and reloaded sessions, which is the
+      // persistence requirement: the jsonl IS the clock. A toolUse
+      // message (interim narration with a toolCall) never owns the strip.
+      const meta =
+        h.role === "assistant" && h.stop_reason !== "toolUse" && (h.model || h.provider)
+          ? {
+              model: [h.provider, h.model].filter(Boolean).join("/"),
+              level: h.level,
+              durationMs: h.duration_ms,
+              endedAt: h.timestamp ? new Date(h.timestamp).getTime() : undefined,
+            }
+          : undefined;
+      return [{ key: nextKey(), role: h.role as "user" | "assistant", text: h.text, entryId: h.entry_id, ts: h.timestamp, meta, hasToolCall: h.has_tool_call === true }];
+    }
+    if (h.kind === "aborted") {
+      return [{ key: nextKey(), role: "aborted", text: "" }];
+    }
+    if (h.kind === "thinking") {
+      return [{ key: nextKey(), role: "thinking", text: h.text, thinkMs: h.duration_ms }];
+    }
+    return [
+      {
+        key: nextKey(),
+        role: "tool",
+        text: "",
+        tool: {
+          id: h.id,
+          name: h.name,
+          summary: h.summary,
+          args: h.args as Record<string, unknown> | undefined,
+          result_text: h.result_text,
+          is_error: h.is_error,
+          duration_ms: h.duration_ms,
+          has_image: (h as { has_image?: boolean }).has_image,
+        },
+      },
+    ];
+  });
+}
 
 type LiveRun = {
   firstKey: number;
@@ -243,6 +294,7 @@ export function SessionDetailPage() {
   // present = the user's explicit tap wins over the lifecycle
   const [groupOverrides, setGroupOverrides] = useState<Record<number, boolean>>({});
   const [runStartKey, setRunStartKey] = useState<number | null>(null);
+  const [compactingActive, setCompactingActive] = useState(false);
   const working = runStartKey !== null;
   const liveRun = useRef<LiveRun | null>(null);
   // the last settled run, kept only to recognise a CONTINUATION of it. pi
@@ -278,6 +330,19 @@ export function SessionDetailPage() {
   const clearRun = useCallback(() => {
     liveRun.current = null;
     setRunStartKey(null);
+  }, []);
+  // Re-entering a session that is STILL running: adopt its active turn instead
+  // of starting a fresh key range. The last user turn's persisted rows then
+  // share runStartKey with the new live frames, so reloading mid-turn keeps ONE
+  // continuable execution process rather than a settled history group plus a
+  // second live group below it.
+  const resumeLiveRun = useCallback((firstKey: number, startedAt: number) => {
+    if (liveRun.current) return liveRun.current;
+    settledRunRef.current = null;
+    const run: LiveRun = { firstKey, startedAt };
+    liveRun.current = run;
+    setRunStartKey(firstKey);
+    return run;
   }, []);
   // ---- send-retry status (pi-host timeout state machine, #11) -------------
   // phases ride the pihost://event channel as payload.type "send_status" from
@@ -722,62 +787,44 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     clearRun();
     settledRunRef.current = null;
     abortPendingRef.current = false;
+    // A virgin draft adopts a real path/id right after its background spawn,
+    // but it still has no history to read. Treating that adoption as a disk
+    // load briefly unmounted the welcome backdrop and re-rolled a second one.
+    const virginDraft = session?.virgin === true;
     setEntries([]);
-    setLoadState("loading");
+    const cachedHistory = sessionPath ? peekSessionHistory(sessionPath) : undefined;
+    if (cachedHistory) {
+      setEntries(mapHistoryEntries(cachedHistory));
+      setLoadState("ready");
+    } else if (virginDraft) {
+      setLoadState("ready");
+    } else {
+      setLoadState("loading");
+    }
     setSendStatus(null);
     setErrorText("");
     setSwitchingTo(null);
     setRuntime(null);
     setOpenMenu(null);
     setGroupOverrides({});
+    setCompactingActive(false);
     void (async () => {
       try {
         // Draft sessions have no file yet — empty path means spawn fresh, no history.
-        const history = await (sessionPath ? bridge.sessionsReadHistory(sessionPath, 2000) : []);
-        if (cancelled) return;
-        setEntries(
-          history.flatMap((h): import("../atoms").TimelineEntry[] => {
-            if (h.kind === "message") {
-              // assistant rows carry the file's own turn record — the meta strip
-              // renders identically for live and reloaded sessions, which is the
-              // persistence requirement: the jsonl IS the clock.
-              const meta =
-                h.role === "assistant" && (h.model || h.provider)
-                  ? {
-                      model: [h.provider, h.model].filter(Boolean).join("/"),
-                      level: h.level,
-                      durationMs: h.duration_ms,
-                      endedAt: h.timestamp ? new Date(h.timestamp).getTime() : undefined,
-                    }
-                  : undefined;
-              return [{ key: nextKey(), role: h.role as "user" | "assistant", text: h.text, entryId: h.entry_id, ts: h.timestamp, meta }];
-            }
-            if (h.kind === "aborted") {
-              return [{ key: nextKey(), role: "aborted", text: "" }];
-            }
-            if (h.kind === "thinking") {
-              return [{ key: nextKey(), role: "thinking", text: h.text, thinkMs: h.duration_ms }];
-            }
-            return [
-              {
-                key: nextKey(),
-                role: "tool",
-                text: "",
-                tool: {
-                  id: h.id,
-                  name: h.name,
-                  summary: h.summary,
-                  args: h.args as Record<string, unknown> | undefined,
-                  result_text: h.result_text,
-                  is_error: h.is_error,
-                  duration_ms: h.duration_ms,
-                  has_image: (h as { has_image?: boolean }).has_image,
-                },
-              },
-            ];
-          }),
-        );
-        setLoadState("ready");
+        let mapped: TimelineEntry[];
+        if (cachedHistory) {
+          mapped = mapHistoryEntries(cachedHistory);
+        } else if (sessionPath && !virginDraft) {
+          const history = await loadSessionHistory(sessionPath);
+          if (cancelled) return;
+          mapped = mapHistoryEntries(history);
+          setEntries(mapped);
+          setLoadState("ready");
+        } else {
+          mapped = [];
+          setEntries(mapped);
+          setLoadState("ready");
+        }
         // Resume the live session in pi-host so prompts continue its memory;
         // drafts (empty path) spawn fresh — pi creates the file on first turn.
         // Failure here degrades to read-only history — honest, not fatal.
@@ -848,7 +895,17 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             const live = await bridge.piGetState(sessionId).catch(() => null);
             // strictly "provably working": an idle verdict must never latch the
             // composer into stop with no event left to settle it
-            if (!cancelled && live && (live.isStreaming === true || live.isCompacting === true)) beginRun();
+            if (!cancelled && live && (live.isStreaming === true || live.isCompacting === true)) {
+              invalidateSessionHistory(sessionPath);
+              const lastUser = [...mapped].reverse().find((e) => e.role === "user");
+              if (lastUser) {
+                const ts = lastUser.ts ? new Date(lastUser.ts).getTime() : NaN;
+                resumeLiveRun(lastUser.key, Number.isFinite(ts) ? ts : Date.now());
+              } else {
+                beginRun();
+              }
+              if (live.isCompacting === true) setCompactingActive(true);
+            }
           }
           // A queue can be stranded here from an earlier foreign turn end (the
           // old page-bound drain) or from a failed send. Coming back to the
@@ -869,7 +926,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       modelRevision.current++;
     };
     // Title changes and other catalog metadata must not replace a live timeline.
-  }, [sessionId, sessionPath, sessionCwd, patchOpenSession, clearRun, beginRun]);
+  }, [sessionId, sessionPath, sessionCwd, patchOpenSession, clearRun, beginRun, resumeLiveRun]);
 
   // Live event stream — the heart of the page.
   useEffect(() => {
@@ -889,6 +946,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     // compaction. Both are readable from the wire and both suppress settlement.
     let queuedContinuations = 0;
     let compacting = false;
+    // A pi-initiated abort at turn_end (ctx.compact) emits agent_settled aborted=true
+    // BEFORE compaction_start. Remember that compaction happened during this run so
+    // finishRun never paints it as the operator's manual stop.
+    let compactionDuringRun = false;
     // longtask probe: direct evidence of main-thread saturation during a turn.
     // if rows go missing while this stays silent, rendering is exonerated and
     // the pipe is the suspect; if it screams, the inverse.
@@ -983,8 +1044,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       const last = run.lastAssistant;
       const stopReason = last?.stopReason;
       const errorMessage = typeof last?.errorMessage === "string" ? last.errorMessage : undefined;
-      const isAbort = aborted || abortPendingRef.current || stopReason === "aborted"
-        || (stopReason === "error" && errorMessage?.includes("aborted"));
+      const operatorStop = abortPendingRef.current === true;
+      // Internal pi aborts (compaction takes an abort to run) are not operator stops.
+      const internalAbort = !operatorStop && compactionDuringRun;
+      const isAbort = operatorStop || (!internalAbort && (aborted || stopReason === "aborted" || (stopReason === "error" && errorMessage?.includes("aborted"))));
       const failed = !isAbort && stopReason === "error";
       const now = Date.now();
       const model = [last?.provider, last?.model].filter((part) => typeof part === "string" && part).join("/");
@@ -1001,10 +1064,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       // OPERATOR stop. A pi-initiated abort (compaction takes an abort to run)
       // is not the operator's decision: its pill lives on until the continuation
       // disproves it, which is exactly what folding does.
-      const operatorStop = abortPendingRef.current === true;
       settledRunRef.current = failed || operatorStop ? null : { firstKey: run.firstKey, startedAt: run.startedAt };
       queuedContinuations = 0;
       compacting = false;
+      compactionDuringRun = false;
+      setCompactingActive(false);
       clearRun();
       abortPendingRef.current = false;
       setEntries((prev) => {
@@ -1115,10 +1179,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // this app's context-budget extension always follows it with a
         // recovery turn — never a turn end.
         compacting = true;
+        compactionDuringRun = true;
+        setCompactingActive(true);
+        if (!liveRun.current) beginRun();
         return;
       }
       if (type === "compaction_end") {
         compacting = false;
+        setCompactingActive(false);
+        const run = liveRun.current;
+        if (run) probeSettlement(run, "settled", SETTLE_FIRST_MS);
         return;
       }
       if (type === "agent_start" || type === "turn_start") {
@@ -1195,10 +1265,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // that gets verified against the runtime instead of trusted: a blind
         // timer here is what flipped the composer back to send while the agent
         // was still working (and stranded the turn signature mid-turn).
-        if (p.aborted === true) {
+        if (p.aborted === true && abortPendingRef.current === true) {
           finishRun(true, "settled");
         } else {
-          telMark("settle-deferred");
+          // Non-operator aborts include compaction's internal abort: wait for
+          // the runtime verdict (compaction_start will mark it as internal).
+          telMark(p.aborted === true ? "settle-aborted-deferred" : "settle-deferred");
           const run = liveRun.current;
           if (run) probeSettlement(run, "settled", SETTLE_FIRST_MS);
         }
@@ -1391,6 +1463,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   };
 
   const dispatchNow = async (text: string, outgoing: DeckImage[], echoNote?: string, attachments?: import("../atoms").BubbleAttachment[]) => {
+    invalidateSessionHistory(session.path || undefined);
     // a draft's first send baptizes it: the header stops reading 新会话
     // immediately, the sidebar scan catches up on turn_end
     if (isDraft && text && session && !session.first_user_text) {
@@ -1829,20 +1902,6 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     };
   }, [working, session]);
 
-  // live execution clock — the hud shows the current turn ticking while the
-  // ai works, and hides the duration entirely when idle
-  const [, setWorkTick] = useState(0);
-  const workStartRef = useRef(0);
-  useEffect(() => {
-    if (!working) return;
-    if (!workStartRef.current) workStartRef.current = Date.now();
-    const id = setInterval(() => setWorkTick((t) => t + 1), 500);
-    return () => clearInterval(id);
-  }, [working]);
-  useEffect(() => {
-    if (!working) workStartRef.current = 0;
-  }, [working]);
-
   // cumulative execution time — summed pi-authoritative turn durations
   const totalWorkMs = entries.reduce((acc, e) => acc + (e.meta?.durationMs ?? 0), 0);
 
@@ -1866,6 +1925,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const [railHeight, setRailHeight] = useState(0);
   const [activeTick, setActiveTick] = useState(-1);
   const [dialOpen, setDialOpen] = useState(false);
+  const [chainOpen, setChainOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth > 1180 : true));
 
 
   // scroll-proximity highlight — piggyback the existing scroll channel; state
@@ -1926,6 +1986,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   };
 
   const label = session.custom_title?.trim() || session.first_user_text?.trim() || (isDraft ? queueT("新会话") : session.cwd);
+  const boundIdentity = session ? sessionEmployeeBindings.get(session.id) : undefined;
+  const boundEmployee = boundIdentity ? employeeList.find((x) => x.id === boundIdentity.employeeId) : undefined;
+  const identity = boundIdentity ? { name: boundIdentity.name, avatar: boundEmployee?.avatar ?? null } : null;
+  const showChain = !isDraft || entries.length > 0;
+  const workingPhase = deriveWorkingPhase(entries, { working, zh: settings?.language !== "en", runStartKey, compacting: compactingActive });
+  const turnFileChanges = useMemo(() => buildTurnFileChanges(entries), [entries]);
 
   // the meta strip is a TURN signature — exactly one per turn, on the final
   // assistant message. multi-message turns (narration interleaved with tool
@@ -1958,7 +2024,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // whole run folds into ONE archive box anchored where the turn began.
   type RenderItem =
     | { kind: "entry"; entry: TimelineEntry }
-    | { kind: "group"; key: number; entries: TimelineEntry[]; aborted: boolean; durationMs?: number };
+    | { kind: "group"; key: number; entries: TimelineEntry[]; aborted: boolean; durationMs?: number; live: boolean };
   const renderList: RenderItem[] = [];
   // duration authority: wall clock — user-send timestamp to reply-end. pi's
   // durationMs measures only the final generation call (the 9s lie on a
@@ -1966,26 +2032,40 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const turnDurationByFinalKey = new Map<number, number>();
   const isLiveEntry = (entry: TimelineEntry) =>
     (runStartKey !== null && entry.key >= runStartKey) || entry.streaming || entry.tool?.running;
+  // Live-run final assistant candidate: the last content row of the current run
+  // is an assistant message with no toolCall block. A streaming candidate stays
+  // outside the process while the process group remains live/open; it only
+  // settles (and folds) once the message ended without tool calls. This stops
+  // mid-turn narration (text preceding a tool call) from collapsing the process.
+  const liveFinalAssistantKeys = new Set<number>();
+  if (runStartKey !== null) {
+    const visibleForFinal = entries.filter((entry) => !(entry.role === "tool" && entry.tool?.name === "todo"));
+    for (let i = visibleForFinal.length - 1; i >= 0; i--) {
+      const e = visibleForFinal[i];
+      if (e.key < runStartKey || e.role === "user") break;
+      if (e.role === "assistant") {
+        if (!e.hasToolCall) liveFinalAssistantKeys.add(e.key);
+        break;
+      }
+      if (e.role === "tool" || e.role === "thinking" || e.role === "error" || e.role === "aborted") break;
+    }
+  }
   {
     const visible = entries.filter((entry) => !(entry.role === "tool" && entry.tool?.name === "todo"));
     let run: TimelineEntry[] = [];
     let turnUserTs: number | undefined;
-    let lastGroupThisTurn: { kind: "group"; key: number; entries: TimelineEntry[]; aborted: boolean; durationMs?: number } | null = null;
+    let lastGroupThisTurn: { kind: "group"; key: number; entries: TimelineEntry[]; aborted: boolean; durationMs?: number; live: boolean } | null = null;
     const wallMs = (finalEntry?: TimelineEntry): number | undefined => {
       const endMs = finalEntry?.meta?.endedAt;
       if (endMs && turnUserTs && endMs > turnUserTs) return endMs - turnUserTs;
       return finalEntry?.meta?.durationMs;
     };
-    const flush = (aborted = false, finalEntry?: TimelineEntry) => {
+    const flush = (aborted = false, finalEntry?: TimelineEntry, forceSettled = false) => {
       if (run.length === 0) return;
-      const live = run.some(isLiveEntry);
-      if (live) {
-        for (const e of run) renderList.push({ kind: "entry", entry: e });
-      } else {
-        const g = { kind: "group" as const, key: run[0].key, entries: run, aborted, durationMs: wallMs(finalEntry) };
-        renderList.push(g);
-        lastGroupThisTurn = g;
-      }
+      const live = forceSettled ? false : run.some(isLiveEntry);
+      const g = { kind: "group" as const, key: run[0].key, entries: run, aborted, durationMs: wallMs(finalEntry), live };
+      renderList.push(g);
+      lastGroupThisTurn = g;
       run = [];
     };
     for (const entry of visible) {
@@ -2012,9 +2092,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         renderList.push({ kind: "entry", entry });
         continue;
       }
-      const isFinal = entry.role === "assistant" && !entry.streaming && turnFinalAssistantKeys.has(entry.key);
-      if (isFinal) {
-        flush(false, entry);
+      const isFinal = entry.role === "assistant" && !entry.streaming && (turnFinalAssistantKeys.has(entry.key) || liveFinalAssistantKeys.has(entry.key));
+      const isLiveFinalStreaming = entry.role === "assistant" && entry.streaming === true && liveFinalAssistantKeys.has(entry.key);
+      if (isFinal || isLiveFinalStreaming) {
+        // Streaming final candidates keep the process group live/open until the
+        // message ends (or a tool call proves it was interim narration).
+        flush(false, entry, !entry.streaming);
         const dur = wallMs(entry);
         if (dur) turnDurationByFinalKey.set(entry.key, dur);
         renderList.push({ kind: "entry", entry });
@@ -2028,9 +2111,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   // gated hard: sessions under the threshold render exactly as before, so
   // the lazy path can never regress a normal conversation. turn boundaries
   // are the user rows; the window counts backwards from the tail
-  const LAZY_TURN_THRESHOLD = 60;
-  const LAZY_WINDOW = 30;
-  const LAZY_BATCH = 15;
+  const LAZY_TURN_THRESHOLD = 24;
+  const LAZY_WINDOW = 4;
+  const LAZY_BATCH = 8;
   // window model: [start, end) in absolute turn ordinals, with `below` counting
   // turns hidden under the window's end — storing the OFFSET rather than the
   // absolute end makes tail-following free: below=0 means the window always
@@ -2175,8 +2258,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     if (lastUser) void sendRef.current(lastUser.text);
   }, []);
 
-  const resolveGroupOpen = (item: { key: number }) => groupOverrides[item.key] ?? false;
-  const toggleGroup = (item: { key: number }) =>
+  const resolveGroupOpen = (item: { key: number; live?: boolean }) => groupOverrides[item.key] ?? item.live === true;
+  const toggleGroup = (item: { key: number; live?: boolean }) =>
     setGroupOverrides((prev) => ({ ...prev, [item.key]: !resolveGroupOpen(item) }));
 
   // models imitate the conversation's own precedents — bare C:/-style links
@@ -2240,6 +2323,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     [openTlMenu],
   );
 
+  // Interim replies inside the execution process are real Markdown too (bold, inline code, lists, fences).
+  const renderInterimMarkdown = useCallback(
+    (text: string) => (
+      <Streamdown isAnimating={false} plugins={{ code }} components={streamdownComponents as never} linkSafety={{ enabled: false }} urlTransform={(url, key, node) => linkAsFilePath(url) ? url : defaultUrlTransform(url, key, node)}>{preprocessFileLinksMod(text)}</Streamdown>
+    ),
+    [streamdownComponents],
+  );
+
   return (
     /* is-draft inverts the layout v1-style: the timeline collapses to a
        flex:none stage holding the wordmark, and the composer flows up right
@@ -2251,7 +2342,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             {label}
           </h1>
         </div>
-        {(stats?.tokens || working) && (
+        {(stats?.tokens || working || showChain) && (
           <div className="detail-hud">
             <div className="detail-hud-items">
               {stats?.tokens && railTurns.length >= 2 && (
@@ -2259,13 +2350,26 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   <MIcon name="history" size={20} />
                 </button>
               )}
+              {showChain && (
+                <button
+                  type="button"
+                  className={`detail-hud-item hud-dial-chip apix-chain-toggle${chainOpen ? " is-on" : ""}`}
+                  data-tip={chainOpen ? queueT("收起思考链") : queueT("展开思考链")}
+                  aria-label={chainOpen ? queueT("收起思考链") : queueT("展开思考链")}
+                  aria-pressed={chainOpen}
+                  onClick={() => setChainOpen((v) => !v)}
+                >
+                  <MIcon name="checklist" size={20} />
+                </button>
+              )}
               {stats?.tokens && railTurns.length < 2 && <span className="detail-hud-item">{formatTokens(stats.tokens.total ?? 0)} tok</span>}
-              {working && workStartRef.current > 0 && <span className="detail-hud-item">{formatDuration(Date.now() - workStartRef.current)}</span>}
             </div>
           </div>
         )}
             </header>
 
+      <div className={`apix-session-body${showChain && chainOpen ? " has-chainbar" : ""}`}>
+        <div className="apix-stream-main">
       <div className="timeline-wrap">
         <div ref={timelineRef} onScroll={measureScroll} className="timeline">
 
@@ -2303,100 +2407,124 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             <span>{queueT("更早的")} {hiddenAbove} {queueT("轮 · 向上滚动加载")}</span>
           </div>
         )}
-        {visibleList.map((item) => {
-          if (item.kind === "group") {
-            return (
-              <ProcessGroup
-                key={"g" + item.key}
-                entries={item.entries}
-                open={resolveGroupOpen(item)}
-                onToggle={() => toggleGroup(item)}
-                aborted={item.aborted}
-                durationMs={item.durationMs}
-                sessionPath={session.path || undefined}
-              />
+        {(() => {
+          let identityShown = false;
+          return visibleList.map((item) => {
+            const isUserItem = item.kind === "entry" && item.entry.role === "user";
+            if (isUserItem) identityShown = false;
+            const showHead = !isUserItem && !identityShown;
+            if (showHead) identityShown = true;
+            const head = showHead ? <AgentIdentityHead identity={identity} /> : null;
+            const wrap = (node: React.ReactNode, key: string) => (head ? <Fragment key={key}>{head}{node}</Fragment> : node);
+            if (item.kind === "group") {
+              return wrap(
+                <ProcessGroup
+                  entries={item.entries}
+                  open={resolveGroupOpen(item)}
+                  onToggle={() => toggleGroup(item)}
+                  aborted={item.aborted}
+                  durationMs={item.durationMs}
+                  live={item.live}
+                  sessionPath={session.path || undefined}
+                  renderMarkdown={renderInterimMarkdown}
+                />,
+                "g" + item.key,
+              );
+            }
+            const entry = item.entry;
+            if (entry.role === "user") {
+              /* user: right-aligned narrow bubble — composition itself carries role identity (v1 language) */
+              return (
+                <div
+                  key={entry.key}
+                  data-turn-key={entry.key}
+                  className="tl-user-row"
+                  onContextMenu={(e) =>
+                    openTlMenu(e, [
+                      { label: queueT("复制"), action: () => void navigator.clipboard.writeText(entry.text) },
+                      {
+                        label: queueT("编辑重发"),
+                        action: () => {
+                          setDraft(entry.text);
+                          composerRef.current?.focus();
+                        },
+                      },
+                    ])
+                  }
+                >
+                  <UserBubble
+                    text={entry.text}
+                    ts={entry.ts}
+                    attachments={entry.attachments}
+                    actions={{
+                      busy: bubbleBusy,
+                      onCopy: () => void navigator.clipboard.writeText(entry.text),
+                      onEditResend: () => {
+                        setDraft(entry.text);
+                        composerRef.current?.focus();
+                      },
+                      onFork: () => void forkAtEntry(entry),
+                      onDelete: () => void deleteAtEntry(entry),
+                    }}
+                  />
+                </div>
+              );
+            }
+            if (entry.role === "thinking") {
+              return wrap(<ThinkingRow text={entry.text} streaming={entry.streaming} thinkMs={entry.thinkMs} thinkStartMs={entry.thinkStartMs} />, "e" + entry.key);
+            }
+            if (entry.role === "tool" && entry.tool) {
+              return wrap(<ToolRow tool={entry.tool} sessionPath={session.path || undefined} />, "e" + entry.key);
+            }
+            if (entry.role === "aborted") {
+              return wrap(
+                <div className="tl-abort-row">
+                  <span className="tl-abort-pill">
+                    <MIcon name="pause" size={11} />
+                    {queueT("已被您手动停止")}
+                  </span>
+                </div>,
+                "e" + entry.key,
+              );
+            }
+            if (entry.role === "error") {
+              return wrap(
+                <div
+                  className="tl-error-card"
+                  onContextMenu={(e) =>
+                    openTlMenu(e, [
+                      { label: queueT("复制错误信息"), action: () => void navigator.clipboard.writeText(entry.text) },
+                    ])
+                  }
+                >
+                  <span className="tl-error-label">{queueT("错误")}</span>
+                  {entry.text}
+                </div>,
+                "e" + entry.key,
+              );
+            }
+            return wrap(
+              <AssistantRow
+                entry={entry}
+                isFinal={turnFinalAssistantKeys.has(entry.key)}
+                turnDurationMs={turnDurationByFinalKey.get(entry.key)}
+                working={working}
+                streamdownComponents={streamdownComponents}
+                onMenu={openTlMenu}
+                onRegenerate={regenerateAtKey}
+                onOpenChain={() => setChainOpen(true)}
+                fileChanges={turnFileChanges.get(entry.key)}
+              />,
+              "e" + entry.key,
             );
-          }
-          const entry = item.entry;
-          return entry.role === "user" ? (
-            /* user: right-aligned narrow bubble — composition itself carries role identity (v1 language) */
-            <div
-              key={entry.key}
-              data-turn-key={entry.key}
-              className="tl-user-row"
-              onContextMenu={(e) =>
-                openTlMenu(e, [
-                  { label: queueT("复制"), action: () => void navigator.clipboard.writeText(entry.text) },
-                  {
-                    label: queueT("编辑重发"),
-                    action: () => {
-                      setDraft(entry.text);
-                      composerRef.current?.focus();
-                    },
-                  },
-                ])
-              }
-            >
-              <UserBubble
-                text={entry.text}
-                ts={entry.ts}
-                attachments={entry.attachments}
-                actions={{
-                  busy: bubbleBusy,
-                  onCopy: () => void navigator.clipboard.writeText(entry.text),
-                  onEditResend: () => {
-                    setDraft(entry.text);
-                    composerRef.current?.focus();
-                  },
-                  onFork: () => void forkAtEntry(entry),
-                  onDelete: () => void deleteAtEntry(entry),
-                }}
-              />
-            </div>
-          ) : entry.role === "thinking" ? (
-            <ThinkingRow key={entry.key} text={entry.text} streaming={entry.streaming} thinkMs={entry.thinkMs} thinkStartMs={entry.thinkStartMs} />
-          ) : entry.role === "tool" && entry.tool ? (
-            <ToolRow key={entry.key} tool={entry.tool} sessionPath={session.path || undefined} />
-          ) : entry.role === "aborted" ? (
-            <div key={entry.key} className="tl-abort-row">
-              <span className="tl-abort-pill">
-                <MIcon name="pause" size={11} />
-                {queueT("已被您手动停止")}
-              </span>
-            </div>
-          ) : entry.role === "error" ? (
-            <div
-              key={entry.key}
-              className="tl-error-card"
-              onContextMenu={(e) =>
-                openTlMenu(e, [
-                  { label: queueT("复制错误信息"), action: () => void navigator.clipboard.writeText(entry.text) },
-                ])
-              }
-            >
-              <span className="tl-error-label">{queueT("错误")}</span>
-              {entry.text}
-            </div>
-          ) : (
-            /* assistant: flat full-width typography, memoized — see AssistantRow */
-            <AssistantRow
-              key={entry.key}
-              entry={entry}
-              isFinal={turnFinalAssistantKeys.has(entry.key)}
-              turnDurationMs={turnDurationByFinalKey.get(entry.key)}
-              working={working}
-              streamdownComponents={streamdownComponents}
-              onMenu={openTlMenu}
-              onRegenerate={regenerateAtKey}
-            />
-          );
-        })}
+          });
+        })()}
         {hiddenBelow > 0 && (
           <div className="lazy-spacer lazy-spacer-bottom" style={{ height: bottomSpacerH }}>
             <span>{queueT("更晚的")} {hiddenBelow} {queueT("轮 · 向下滚动加载")}</span>
           </div>
         )}
-        {working && <WorkingIndicator startMs={liveRun.current?.startedAt ?? 0} />}
+        {working && <WorkingIndicator startMs={liveRun.current?.startedAt ?? 0} phase={workingPhase} />}
         <div ref={timelineEndRef} />
         {tlMenu && <ContextMenu {...tlMenu} />}
         {pendingDelete && (
@@ -3178,6 +3306,9 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                 );
               })()}
               </div>
+        </div>
+        {showChain && <ThoughtChainPanel entries={entries} working={working} open={chainOpen} />}
+      </div>
       {dialOpen && railTurns.length >= 2 && (
         <SessionDial
           turns={railTurns}
@@ -3304,6 +3435,8 @@ const AssistantRow = memo(function AssistantRow({
   streamdownComponents,
   onMenu,
   onRegenerate,
+  onOpenChain,
+  fileChanges,
 }: {
   entry: TimelineEntry;
   isFinal: boolean;
@@ -3312,8 +3445,11 @@ const AssistantRow = memo(function AssistantRow({
   streamdownComponents: object;
   onMenu: (e: React.MouseEvent, items: { label: string; disabled?: boolean; action: () => void }[]) => void;
   onRegenerate: (entryKey: number) => void;
+  onOpenChain: () => void;
+  fileChanges?: import("./sessionFileChanges").FileChange[];
 }) {
   const t = useT();
+  const [copied, setCopied] = useState<"plain" | "md" | null>(null);
   return (
     <div
       className={`tl-assistant${entry.streaming ? " is-streaming" : ""}`}
@@ -3330,11 +3466,51 @@ const AssistantRow = memo(function AssistantRow({
         </MermaidStreamingContext.Provider>
         {entry.streaming && <span className="stream-cursor" aria-hidden="true" />}
       </div>
+      {isFinal && !entry.streaming && <FileChangeCard changes={fileChanges} />}
       {entry.meta && !entry.streaming && isFinal && (
         <div className="tl-turn-meta">
           {entry.meta.model && <span>{entry.meta.model}{entry.meta.level ? ` · ${entry.meta.level}` : ""}</span>}
           {(turnDurationMs ?? entry.meta.durationMs) ? <span>{t("共")} {formatDuration(turnDurationMs ?? entry.meta.durationMs ?? 0)}</span> : null}
           {entry.meta.endedAt ? <span>{formatEndedAt(entry.meta.endedAt)}</span> : null}
+        </div>
+      )}
+      {isFinal && !entry.streaming && (
+        <div className="tl-assistant-actions">
+          <button
+            type="button"
+            className="tl-assistant-action"
+            data-tip={t("复制")}
+            aria-label={t("复制")}
+            onClick={() => {
+              void navigator.clipboard.writeText(entry.text);
+              setCopied("plain");
+              window.setTimeout(() => setCopied(null), 1200);
+            }}
+          >
+            <MIcon name={copied === "plain" ? "check" : "content_copy"} size={14} />
+          </button>
+          <button
+            type="button"
+            className="tl-assistant-action"
+            data-tip={t("复制 Markdown")}
+            aria-label={t("复制 Markdown")}
+            onClick={() => {
+              void navigator.clipboard.writeText(entry.text);
+              setCopied("md");
+              window.setTimeout(() => setCopied(null), 1200);
+            }}
+          >
+            <MIcon name={copied === "md" ? "check" : "data_object"} size={14} />
+          </button>
+          <button
+            type="button"
+            className="tl-assistant-action"
+            data-tip={t("查看思考链")}
+            aria-label={t("查看思考链")}
+            onClick={onOpenChain}
+          >
+            <MIcon name="checklist" size={14} />
+          </button>
         </div>
       )}
     </div>
@@ -3346,7 +3522,9 @@ const AssistantRow = memo(function AssistantRow({
   prev.working === next.working &&
   prev.streamdownComponents === next.streamdownComponents &&
   prev.onMenu === next.onMenu &&
-  prev.onRegenerate === next.onRegenerate,
+  prev.onRegenerate === next.onRegenerate &&
+  prev.onOpenChain === next.onOpenChain &&
+  prev.fileChanges === next.fileChanges,
 );
 
 // memoized with a structural comparator: the parent rebuilds the group object
@@ -3359,57 +3537,81 @@ const ProcessGroup = memo(function ProcessGroup({
   onToggle,
   aborted,
   durationMs,
+  live,
   sessionPath,
+  renderMarkdown,
 }: {
   entries: TimelineEntry[];
   open: boolean;
   onToggle: () => void;
   aborted?: boolean;
   durationMs?: number;
+  live?: boolean;
   sessionPath?: string;
+  renderMarkdown?: (text: string) => React.ReactNode;
 }) {
   const t = useT();
-  const thinkCount = entries.filter((e) => e.role === "thinking").length;
-  const toolCount = entries.filter((e) => e.role === "tool").length;
-  const failCount = entries.filter((e) => e.role === "tool" && e.tool?.is_error).length;
-  const stats: string[] = [];
-  const english = t("工具") === "Tools";
-  if (thinkCount > 0) stats.push(english ? `${thinkCount} thinking` : `${thinkCount} 思考`);
-  if (toolCount > 0) stats.push(english ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : `${toolCount} 工具`);
-  if (durationMs) stats.push(fmtMs(durationMs));
-  // the band's memory anchor: the last thing the turn actually DID — a tool
-  // action if there was one, else the tail of the final narration
-  const lastTool = [...entries].reverse().find((e) => e.role === "tool" && e.tool);
-  const lastNarration = [...entries].reverse().find((e) => e.role === "assistant" && e.text.trim());
-  const lastAction = lastTool?.tool
-    ? `${getToolPhrase(lastTool.tool.name, lastTool.tool.args ?? {}, t).verb} ${lastTool.tool.summary ?? ""}`.trim()
-    : (lastNarration?.text.trim().split("\n").find((l) => l.trim()) ?? "").slice(0, 80);
+  const summaryEntries = entries.filter((e) => !(e.role === "tool" && e.tool?.name === "todo"));
+  const toolCount = summaryEntries.filter((e) => e.role === "tool" && e.tool).length;
+  const thinkingCount = summaryEntries.filter((e) => e.role === "thinking").length;
+  const interimCount = summaryEntries.filter((e) => e.role === "assistant" && e.text.trim().length > 0).length;
+  const stats = (
+    <span className="tp-stats">
+      {toolCount > 0 && (
+        <span className="tp-stat" title={`${toolCount} ${t("个工具")}`}>
+          <MIcon name="build" size={15} />
+          <span>{toolCount}</span>
+        </span>
+      )}
+      {thinkingCount > 0 && (
+        <span className="tp-stat" title={`${thinkingCount} ${t("次思考")}`}>
+          <MIcon name="psychology" size={15} />
+          <span>{thinkingCount}</span>
+        </span>
+      )}
+      {interimCount > 0 && (
+        <span className="tp-stat" title={`${interimCount} ${t("段中途回复")}`}>
+          <MIcon name="forum" size={15} />
+          <span>{interimCount}</span>
+        </span>
+      )}
+    </span>
+  );
   return (
-    <div className={`tp-artifact${open ? " is-open" : ""}`}>
-      <button type="button" className="tp-band" onClick={onToggle}>
-        <span className="proc-chevron"><MIcon name={open ? "keyboard_double_arrow_down" : "keyboard_arrow_right"} size={14} /></span>
-        <span className="tp-gear"><MIcon name="settings" size={13} /></span>
-        <span className="tp-title">{t("执行过程")}</span>
-        <span className="tp-stats">{stats.join(" · ")}</span>
-        
-        {aborted && <span className="tp-aborted"><MIcon name="pause" size={10} />{t("已中断")}</span>}
-      </button>
-      {!open && lastAction && (
-        <div className="tp-last" onClick={onToggle}>
-          <span className="tp-last-label">{t("最后")}</span>
-          <span className="tp-last-text">{lastAction}</span>
+    <div className={`tp-artifact${open ? " is-open" : ""}${live ? " is-live" : ""}`}>
+      {live ? (
+        <div className="tp-head tp-live-head">
+          <span className="tp-leading"><MIcon name="account_tree" size={15} /></span>
+          <span className="tp-title">{t("执行过程")}</span>
+          {stats}
+          <span className="tp-live-dot" aria-hidden="true" />
         </div>
+      ) : (
+        <button type="button" className="tp-band" onClick={onToggle} aria-expanded={open}>
+          <span className="proc-chevron"><MIcon name={open ? "keyboard_double_arrow_down" : "keyboard_arrow_right"} size={15} /></span>
+          <span className="tp-leading"><MIcon name="account_tree" size={15} /></span>
+          <span className="tp-title">{t("执行过程")}</span>
+          {stats}
+          {durationMs !== undefined && <span className="tp-duration">· {fmtMs(durationMs)}</span>}
+          {aborted && <span className="tp-aborted"><MIcon name="pause" size={10} />{t("已中断")}</span>}
+        </button>
       )}
       {open && (
         <div className="tp-body">
-          {entries.map((e) =>
-            e.role === "thinking" ? (
-              <ThinkingRow key={e.key} text={e.text} streaming={e.streaming} thinkMs={e.thinkMs} thinkStartMs={e.thinkStartMs} />
-            ) : e.role === "tool" && e.tool ? (
-              <ToolRow key={e.key} tool={e.tool} sessionPath={sessionPath} />
-            ) : e.role === "assistant" ? (
-              <div key={e.key} className="tp-narration">{e.text}</div>
-            ) : null,
+          <ThoughtStream
+            entries={entries}
+            renderImage={(tool) => (
+              <ToolImgThumb sessionPath={sessionPath} toolCallId={tool.id} caption={tool.summary || tool.name} />
+            )}
+            renderMarkdown={renderMarkdown}
+          />
+          {!live && (
+            <div className="tp-collapse-wrap">
+              <button type="button" className="tp-collapse" onClick={onToggle}>
+                <MIcon name="expand_less" size={14} />
+                <span>{t("收起")}</span>
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -3431,7 +3633,9 @@ const ProcessGroup = memo(function ProcessGroup({
   prev.open === next.open &&
   prev.aborted === next.aborted &&
   prev.durationMs === next.durationMs &&
-  prev.sessionPath === next.sessionPath,
+  prev.live === next.live &&
+  prev.sessionPath === next.sessionPath &&
+  prev.renderMarkdown === next.renderMarkdown,
 );
 
 /// Thinking process — lightweight collapsible row, collapsed by default.

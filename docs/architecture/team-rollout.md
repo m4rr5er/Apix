@@ -158,7 +158,8 @@
 - 修复：`agent_settled` 只要携带合法布尔 `aborted`、工具回执完整且无边界错配，无论是否中止都按已知终止结果结算并删除操作记录；缺失/非法结算帧、未结束或错配工具、宿主丢失、受理超时仍保留未核对。操作者主动停止和压缩恢复不再阻断输入或要求点击解除限制。
 - 同轮修复上下文点阵只剩 Chat 色块：长会话可见文本远超当前窗口时，`buildContextKinds` 的 Chat 估算会吞掉全部真实 token，其余四类变 0。现在 Chat 上限为已用上下文 62%，剩余按 System/Tools/Files/Memory 基线拆分，总数仍严格等于真实上下文 token；新增 2,000,000 字符长文本回归。
 - 同轮修复悬浮窗英文残留：ContextMeter 的标题、Compact 按钮、分类名与 of 上限文案全部改用 useT 中英字典，中文界面显示“上下文 / 压缩 / 总量 / 聊天 / 系统 / 工具 / 文件 / 记忆”，英文界面保持 Context / Compact / of / Chat / System / Tools / Files / Memory。
-- 回归：更新 tests/ExitGuard.test.mjs 与 tests/ChatComposerPolish.test.mjs，覆盖手动停止（含平衡的 tool isError 回执）、压缩 abort、缺失 `aborted` 字段、未结束工具、长文本下五类点阵均有非零占比且总和不变，以及 ContextMeter 本地化契约；保留既有宿主中断/未核对审查路径。Node 198/198、typecheck、check:format、host 语法与 git diff --check 通过；本轮未构建未部署。
+- 同轮修复输入框下方统计行位置：统计行改为只占输入框所在网格列并水平居中，插入图片展开左侧 CardSwap 列时不再向左移动；上下间距统一为 9px，在输入卡片与窗口下边缘之间垂直居中。
+- 回归：更新 tests/ExitGuard.test.mjs 与 tests/ChatComposerPolish.test.mjs，覆盖手动停止（含平衡的 tool isError 回执）、压缩 abort、缺失 `aborted` 字段、未结束工具、长文本下五类点阵均有非零占比且总和不变，以及 ContextMeter 本地化契约；保留既有宿主中断/未核对审查路径。Node 199/199、typecheck、check:format、host 语法与 git diff --check 通过；本轮未构建未部署。
 
 ### S7-D 第二十轮：聊天输入区视觉与提示词增强体验
 
@@ -301,7 +302,7 @@
 
 - 普通会话与共享界面长期仍为硬编码中文。SessionDetailPage 的主时间线、错误/中断/删除确认、发送状态、工作区与身份条、加号/模型/安全/常用语菜单、上下文统计与压缩指令、思考/工具/助手过程；SessionsPage 空态；UserBubble、QueueStrip、SessionTabs、SessionDial、FileDrawer、SecurityApprovalLayer、TitleBar、ConfirmDialog；Mermaid/Diagram 渲染与放大层、FileChip、PasteChips、ComposerImageDeck、toolPhrase 与 WorkingIndicator 全部接入已有语言选择。
 - 英文会话工具过程使用本地化短语和正确单复数（1 tool / tools），内置 “项目经理” 名称与角色在目录、建群、房间头部、成员面板、消息行与工作台显示为 Project manager / project lead；@ 全体成员仍插入后端识别的 “所有人” 关键字，只翻译展示文本。
-- 员工头像编辑器 129 个风格字段标签补齐英文；内部 skill 的 diagram-json 与 context-handoff 描述在卡片和详情中提供英文展示，不修改 SKILL.md 源文件；笔记本 “编辑于” 日期按当前语言使用 en-US/zh-CN 区域格式。
+- 员工头像编辑器 129 个风格字段标签补齐英文；内部 skill 的 diagram-design 与 context-handoff 描述在卡片和详情中提供英文展示，不修改 SKILL.md 源文件；笔记本 “编辑于” 日期按当前语言使用 en-US/zh-CN 区域格式。
 - 新增 tests/EnglishCoverage.test.mjs：扫描正式 UI 源码中全部字面量 t()/ct() 键并核对合并字典，核对头像风格字段标签和 toolPhrase 中英行为。Node 172/172、Rust 276/276，typecheck、format、check:format、host 语法检查、Vite 构建通过。
 
 本轮仍未覆盖：笔记本原生导出保存对话框未自动化；待我确认仅空态，未构造待审批队列；动作级审批浮层/重型故障与系统级 Alt+F4、托盘、更新重启、断电、完整备份还原仍未执行。真实模型、真实设备、生产迁移与部署仍需单独授权；隔离副本驱动、截图命令与 fixture 不入正式仓库。

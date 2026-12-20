@@ -423,7 +423,7 @@ export function Workbench({
 						reviewing={panel === "acceptance"}
 						plans={plans}
 						room={room}
-						members={members}
+						members={leader ? [leader, ...members] : members}
 						onNew={(kind) => openPlan({ kind, goal: "" })}
 						revise={(item) => openPlan({ kind: item.plan.kind, goal: item.plan.goal, previous: item })}
 						reload={() => refresh((n) => n + 1)}
@@ -492,10 +492,6 @@ export function Workbench({
 					<button className="co-btn is-ghost is-sm" onClick={() => select("handoff")}>
 						<MIcon name="call_split" />
 						{ct("交接")}
-					</button>
-					<button className="co-btn is-sm ml-auto" onClick={() => select("acceptance")}>
-						<MIcon name="check_circle" />
-						{ct("验收")}
 					</button>
 				</footer>
 			)}

@@ -131,7 +131,7 @@ impl CompanyStore {
     }
     /// Used during teardown or as part of the interrupted-work transaction.
     /// Do not touch held or reviewed rows on a second shutdown or startup.
-    pub(super) fn retire_directory(&self, turn: &str) -> Result<(), String> {
+    pub(in crate::core::company) fn retire_directory(&self, turn: &str) -> Result<(), String> {
         let device_risk: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM execution_device_leases WHERE turn_id=?1) AND EXISTS(SELECT 1 FROM work_dispatches WHERE turn_id=?1)", [turn], |r| r.get(0)).map_err(db)?;
         if device_risk || self.outstanding(turn)? > 0 || self.outcome_unknown(turn)? {
             self.conn

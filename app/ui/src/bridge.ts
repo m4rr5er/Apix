@@ -107,7 +107,7 @@ export interface GitCommitEntry {
 
 
 export type HistoryEntry =
-  | { kind: "message"; role: string; text: string; entry_id?: string; timestamp?: string; provider?: string; model?: string; level?: string; duration_ms?: number }
+  | { kind: "message"; role: string; text: string; entry_id?: string; timestamp?: string; provider?: string; model?: string; level?: string; duration_ms?: number; has_tool_call?: boolean; stop_reason?: string }
   | { kind: "aborted" }
   | { kind: "thinking"; text: string; duration_ms?: number }
   | {

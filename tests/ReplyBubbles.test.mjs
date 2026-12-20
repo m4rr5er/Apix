@@ -31,6 +31,8 @@ test("only bounded diagrams and inline raster sources are eligible for preview",
 	assert.ok(safeDiagram("mermaid", "xychart-beta\n x-axis [A,B]\n line [10,20]"));
 	for (const s of ["%%{init: {}}%%\nflowchart LR", 'flowchart LR\nclick A "https://example.test"', 'graph LR\nA["<img>"]', "graph LR\n" + "X".repeat(12000)]) assert.equal(safeDiagram("mermaid", s), false);
 	assert.equal(safeDiagram("diagram", '{"nodes":[{}],"edges":{}}'), false);
+	assert.ok(safeDiagram("diagram", '<!DOCTYPE html><html><body><svg viewBox="0 0 10 10"></svg></body></html>'));
+	assert.equal(safeDiagram("diagram", "<p>not a diagram</p>"), false);
 	for (const s of ["https://example.test/p.png", "file:///a.png", "data:image/svg+xml;base64,xxx", "data:image/png;base64,xxx"]) assert.equal(safeInlinePicture(s), false);
 	assert.equal(safeInlinePicture("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), true);
 });

@@ -1,49 +1,53 @@
-// Splash — the ignition moment: the white Apix wordmark materializes on the
-// dark stage, holds a breath for recognition, then brand blue sweeps through
-// the letterforms left-to-right like ink taking — the dimensional depth (navy
-// outline) arrives WITH the fill because both layers are the complete artwork.
-// Settle, dissolve, shell is already waiting beneath.
-//
-// Technique: both SVGs share identical geometry (verified byte-structure), so
-// the blue copy stacks exactly on the white copy. The sweep is a wide gradient
-// mask sliding across the blue layer — soft-edged, continuous, transform-free
-// choreography on a one-shot 1.3s stage. No decoration without meaning: every
-// beat marks a state (arrival / recognition / ignition / handoff).
-import { useEffect } from "react";
-import { useAtom } from "jotai";
-import { splashPhaseAtom } from "../atoms";
+// Splash — the liquid-glass logo reveal on the theme-matched canvas. The glass
+// droplet refracts the Apix wordmark that matches the sidebar logo (white on
+// dark, blue on light), releases it, then the whole stage dissolves into the shell.
+import { useCallback, useEffect, useRef } from "react";
+import { useAtom, useAtomValue } from "jotai";
+import { openSessionAtom, settingsReadyAtom, splashPhaseAtom, themeAtom } from "../atoms";
+import { prefetchSessionHistory } from "../pages/sessionHistoryCache";
+import { LiquidGlassLogoReveal } from "./LiquidGlassLogoReveal";
 import blueSvg from "../assets/apix-blue.svg?raw";
 import whiteSvg from "../assets/apix-white.svg?raw";
 
 export function Splash() {
   const [phase, setPhase] = useAtom(splashPhaseAtom);
+  const theme = useAtomValue(themeAtom);
+  const settingsReady = useAtomValue(settingsReadyAtom);
+  const openSession = useAtomValue(openSessionAtom);
+  const finishingRef = useRef(false);
 
   useEffect(() => {
-    if (phase === "done") return;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    if (phase === "enter") {
-      // entrance plays out in CSS; the phase machine only schedules the handoff
-      timers.push(setTimeout(() => setPhase("brand"), 300));
-    } else if (phase === "brand") {
-      // white hold + blue sweep + settle = the brand beat, then dissolve
-      timers.push(setTimeout(() => setPhase("exit"), 1080));
-    } else if (phase === "exit") {
-      timers.push(setTimeout(() => setPhase("done"), 300));
-    }
-    return () => timers.forEach(clearTimeout);
+    if (phase !== "exit") return;
+    const timer = window.setTimeout(() => setPhase("done"), 300);
+    return () => window.clearTimeout(timer);
   }, [phase, setPhase]);
+
+  const finishReveal = useCallback(() => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    const path = openSession?.path;
+    if (!path) {
+      setPhase("exit");
+      return;
+    }
+    // Hold the final bare wordmark while the active session's history warms;
+    // the animation has already finished, so this never stalls its motion.
+    const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
+    void Promise.race([prefetchSessionHistory(path), timeout]).then(() => setPhase("exit"));
+  }, [openSession?.path, setPhase]);
 
   if (phase === "done") return null;
 
   return (
     <div className={`splash splash-${phase}`} role="presentation" aria-label="Apix">
-      <div className="splash-logo">
-        {/* white layer beneath — the arrival state, visible until the sweep covers it */}
-        <div className="splash-layer splash-layer-white" dangerouslySetInnerHTML={{ __html: whiteSvg }} />
-        {/* blue layer on top — revealed by the gradient mask sweep */}
-        <div className="splash-layer splash-layer-blue" dangerouslySetInnerHTML={{ __html: blueSvg }} />
-      </div>
-      <div className="splash-aurora" aria-hidden="true" />
+      {phase === "enter" && settingsReady && (
+        <LiquidGlassLogoReveal
+          key={theme}
+          mode={theme}
+          svg={theme === "light" ? blueSvg : whiteSvg}
+          onDone={finishReveal}
+        />
+      )}
     </div>
   );
 }

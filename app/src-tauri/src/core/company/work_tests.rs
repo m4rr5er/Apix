@@ -87,6 +87,18 @@ fn bounded_model_replacement_needs_an_active_grant_and_no_tool_events() {
     assert!(!s.route_allowed(&t, &e).unwrap());
 }
 #[test]
+fn managed_node_input_states_that_the_owner_approved_the_plan() {
+    let s = fixture();
+    s.create_plan("r", plan()).unwrap();
+    let t = s.active_turns("r").unwrap().remove(0);
+    let body = s.trigger("r", &t.trigger_message_id).unwrap().body;
+    assert!(body.contains("老板已确认当前计划和分工"));
+    assert!(body.contains("不要再次等待确认或只交方案"));
+    assert!(body.contains("不联网、不提交、不推送、不发外部消息"));
+    assert!(body.contains("供文本复核核对"));
+}
+
+#[test]
 fn unresolved_tool_dispatch_blocks_delivery_and_acceptance() {
     let s = fixture();
     s.create_plan("r", plan()).unwrap();
@@ -406,6 +418,7 @@ fn revision_refuses_an_inflight_node_and_keeps_the_original_attempt() {
     t.output = Some("old result".into());
     assert!(s.settle_managed(&t).unwrap());
     s.revise_plan("r", 1, revised()).unwrap();
+    assert!(!s.recent_messages("r", 50).unwrap().iter().any(|m| m.author_kind == AuthorKind::System && m.body.starts_with("v2 ·")));
     let current = s.plans("r").unwrap().remove(0);
     assert_eq!(current.rev, 2);
     assert_eq!(current.plan.goal, "new goal");

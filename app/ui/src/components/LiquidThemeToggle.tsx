@@ -101,10 +101,32 @@ export function LiquidThemeToggle({ on, onChange, label, tip }: Props) {
     render();
   }, []);
 
+  const vtAnimates = () => typeof document !== "undefined" && typeof document.startViewTransition === "function";
+
   useEffect(() => {
     state.current.target = on ? OPEN_X : SHUT_X;
+    // Theme flips use View Transitions: the UA morph glides the captured thumb
+    // old→new; the component snaps its live state inside the VT callback so the
+    // new snapshot lands at the destination and never jumps at handoff.
+    if (vtAnimates()) return;
     kick();
   }, [on]);
+
+  useEffect(() => {
+    const snapToDestination = () => {
+      const s = state.current;
+      const dest = onRef.current ? OPEN_X : SHUT_X;
+      s.target = dest;
+      s.x = dest;
+      s.vx = 0;
+      if (s.raf) cancelAnimationFrame(s.raf);
+      s.raf = 0;
+      s.last = 0;
+      render();
+    };
+    window.addEventListener("apix-theme-vt-swap", snapToDestination);
+    return () => window.removeEventListener("apix-theme-vt-swap", snapToDestination);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -121,7 +143,7 @@ export function LiquidThemeToggle({ on, onChange, label, tip }: Props) {
   const toggle = () => {
     apply(!onRef.current);
     state.current.target = onRef.current ? OPEN_X : SHUT_X;
-    kick();
+    if (!vtAnimates()) kick();
   };
 
   const down = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -164,7 +186,7 @@ export function LiquidThemeToggle({ on, onChange, label, tip }: Props) {
     } catch { /* already released */ }
     if (!cancelled && !g.moved) apply(!onRef.current);
     s.target = onRef.current ? OPEN_X : SHUT_X;
-    kick();
+    if (!vtAnimates()) kick();
   };
 
   return (

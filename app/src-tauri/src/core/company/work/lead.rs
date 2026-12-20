@@ -146,10 +146,15 @@ impl CompanyStore {
     }
     pub(super) fn check_lead(&self, room: &str, scope: &str, nodes: &[Node]) -> Result<(), String> {
         let (current, people) = self.lead_scope(room)?;
+        let leader = self
+            .get_room(room)?
+            .and_then(|r| r.team)
+            .map(|team| team.leader);
         if current != scope
-            || nodes
-                .iter()
-                .any(|n| !people.iter().any(|e| e["owner"] == n.owner))
+            || nodes.iter().enumerate().any(|(i, n)| {
+                !people.iter().any(|e| e["owner"] == n.owner)
+                    && !(i + 1 == nodes.len() && Some(&n.owner) == leader.as_ref())
+            })
         {
             return Err("群聊或成员状态已变化，请重新规划".into());
         }

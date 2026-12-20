@@ -38,6 +38,49 @@ type Pt = { x: number; y: number }
 type Flower = { x: number; y: number; r: number; L: number; rot: number }
 type Group = { pts: Pt[]; flowers: Flower[]; anchor: Pt; tip: Pt; back: boolean; blur: boolean }
 type Geo = { branches: { pts: Pt[]; w: number }[]; groups: Group[]; core: Flower[]; coreBlur: Flower[] }
+type Budget = (work?: number) => Promise<boolean>
+
+function makeBudget(alive: () => boolean): Budget {
+    let start = performance.now()
+    let work = 0
+    const maxWork = 360
+    return async (units = 0) => {
+        if (!alive()) return false
+        work += units
+        if (work < maxWork && performance.now() - start < 4) return true
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        start = performance.now()
+        work = 0
+        return alive()
+    }
+}
+const geoCache = new Map<string, Geo>()
+const sceneCache = new Map<string, any>()
+let noiseCanvas: HTMLCanvasElement | null = null
+function grainNoise() {
+    if (noiseCanvas) return noiseCanvas
+    const noise = mk(256, 256)
+    const ng = noise.getContext("2d")!
+    const id = ng.createImageData(256, 256)
+    const nr = mulberry32(99)
+    for (let i = 0; i < id.data.length; i += 4) {
+        const v = nr() < 0.5 ? 0 : 255
+        id.data[i] = id.data[i + 1] = id.data[i + 2] = v
+        id.data[i + 3] = Math.floor(nr() * 60)
+    }
+    ng.putImageData(id, 0, 0)
+    noiseCanvas = noise
+    return noise
+}
+function cachePut<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
+    map.delete(key)
+    map.set(key, value)
+    while (map.size > limit) {
+        const first = map.keys().next().value
+        if (first === undefined) break
+        map.delete(first)
+    }
+}
 
 const TAU = Math.PI * 2
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
@@ -146,7 +189,7 @@ function edgeX(y: number) {
 }
 const isBlur = (x: number, y: number) => (x < 160 && y > 255) || (x < 35 && y > 140)
 
-function buildTree(seed: number, total: number, fs: number, clumpSize: number, sprays: number, reach: number, bottom = 414): Geo {
+async function buildTree(seed: number, total: number, fs: number, clumpSize: number, sprays: number, reach: number, bottom = 414, budget: Budget = async () => true): Promise<Geo | null> {
     const rng = mulberry32(seed)
     const R = reach / 100
     const ex = (y: number) => edgeX(y) * R
@@ -227,6 +270,7 @@ function buildTree(seed: number, total: number, fs: number, clumpSize: number, s
     let made = 0
     const xMax = ex(185) + 20
     for (let tries = 0; tries < K * 30 && made < K; tries++) {
+        if ((tries & 15) === 15 && !(await budget(1))) return null
         const x = -12 + rng() * xMax
         const y = -12 + rng() * (bottom + 26)
         if (rng() >= density(x, y)) continue
@@ -258,6 +302,7 @@ function buildTree(seed: number, total: number, fs: number, clumpSize: number, s
     }
 
     for (let i = 0; i < sprays; i++) {
+        if (!(await budget(16))) return null
         const xr = 195 + 265 * ((i + rng()) / Math.max(1, sprays))
         let x = xr * R
         let y = 135 + 0.18 * (xr - 195) + rng() * 45
@@ -399,7 +444,7 @@ const mk = (w: number, h: number) => {
     return c
 }
 
-function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any) {
+async function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any, budget: Budget = async () => true): Promise<any | null> {
     const u = (Hd / 414) * (num(P.scale, 100) / 100)
     const stretch = clamp(Wd / Hd / 1.778, 0.8, 1.25)
     const sx = u * stretch
@@ -428,108 +473,117 @@ function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any) {
     const peak = rgbStr(mix(blossom, white, 0.35))
     const branch = typeof adv.branchColor === "string" ? adv.branchColor : "#3E3539"
 
-    const drawFlowers = (g: CanvasRenderingContext2D, fl: Flower[], res = 1) => {
-        const list = fl.slice().sort((a, b) => a.L - b.L)
-        for (const f of list) {
-            const X = f.x * sx
-            const Y = f.y * sy
-            const R = f.r * u
-            const ci = Math.round(f.L * 64)
-            if (R * res < 3) {
-                g.fillStyle = pal[ci]
-                g.beginPath()
-                for (let k = 0; k < 5; k++) {
-                    const a = f.rot + k * 1.2566
-                    const px = X + Math.cos(a) * R * 0.45
-                    const py = Y + Math.sin(a) * R * 0.45
-                    g.moveTo(px + R * 0.5, py)
-                    g.arc(px, py, R * 0.5, 0, TAU)
-                }
-                g.fill()
-            } else {
-                const sq = 0.62 + 0.38 * Math.abs(Math.cos(f.rot * 2.3))
-                const tilt = f.rot * 0.7
-                g.save()
-                g.translate(X, Y)
-                g.rotate(tilt)
-                g.scale(1, sq)
-                g.rotate(f.rot - tilt)
-                g.fillStyle = pal[ci]
-                g.beginPath()
-                for (let k = 0; k < 5; k++) {
-                    const a = k * 1.2566
-                    const cx = Math.cos(a) * R * 0.5
-                    const cy = Math.sin(a) * R * 0.5
-                    g.moveTo(cx + Math.cos(a) * R * 0.5, cy + Math.sin(a) * R * 0.5)
-                    g.ellipse(cx, cy, R * 0.5, R * 0.34, a, 0, TAU)
-                }
-                g.fill()
-                g.strokeStyle = dark[ci]
-                g.lineWidth = Math.max(0.5 / res, R * 0.07)
-                g.globalAlpha = 0.55
-                g.stroke()
-                g.globalAlpha = 0.45 * f.L
-                g.fillStyle = lite[ci]
-                g.beginPath()
-                for (let k = 0; k < 5; k++) {
-                    const a = k * 1.2566
-                    const cx = Math.cos(a) * R * 0.6
-                    const cy = Math.sin(a) * R * 0.6
-                    g.moveTo(cx + Math.cos(a) * R * 0.26, cy + Math.sin(a) * R * 0.26)
-                    g.ellipse(cx, cy, R * 0.26, R * 0.16, a, 0, TAU)
-                }
-                g.fill()
-                g.globalAlpha = 0.8
-                g.fillStyle = dark[ci]
-                g.beginPath()
-                for (let k = 0; k < 5; k++) {
-                    const a = k * 1.2566
-                    const nx = Math.cos(a) * R * 0.98
-                    const ny = Math.sin(a) * R * 0.98
-                    g.moveTo(nx + R * 0.09, ny)
-                    g.arc(nx, ny, R * 0.09, 0, TAU)
-                }
-                g.fill()
-                g.globalAlpha = 1
-                g.fillStyle = eye[ci]
-                g.beginPath()
-                g.arc(0, 0, R * 0.26, 0, TAU)
-                g.fill()
-                if (R * res >= 5) {
-                    g.strokeStyle = stam[ci]
-                    g.fillStyle = stam[ci]
-                    g.lineWidth = Math.max(0.4 / res, R * 0.04)
-                    g.globalAlpha = 0.7
-                    g.beginPath()
-                    for (let k = 0; k < 7; k++) {
-                        const a = 0.4 + k * 0.8976
-                        g.moveTo(0, 0)
-                        g.lineTo(Math.cos(a) * R * 0.42, Math.sin(a) * R * 0.42)
-                    }
-                    g.stroke()
-                    g.globalAlpha = 0.9
-                    g.beginPath()
-                    for (let k = 0; k < 7; k++) {
-                        const a = 0.4 + k * 0.8976
-                        const dx = Math.cos(a) * R * 0.44
-                        const dy = Math.sin(a) * R * 0.44
-                        g.moveTo(dx + R * 0.06, dy)
-                        g.arc(dx, dy, R * 0.06, 0, TAU)
-                    }
-                    g.fill()
-                }
-                g.globalAlpha = 1
-                g.restore()
-            }
-            if (f.L > 0.78) {
-                g.globalAlpha = 0.35 * smooth(0.78, 1, f.L)
-                g.fillStyle = peak
-                g.beginPath()
-                g.arc(X + R * 0.2, Y - R * 0.2, R * 0.4, 0, TAU)
-                g.fill()
-                g.globalAlpha = 1
-            }
+    // Stamp each flower from a tiny pre-rendered bitmap instead of replaying
+    // ~30 ellipse/stroke/fill path ops for every one of the ~11k blossoms.
+    const FLOWER_R = 28
+    const FLOWER_PAD = 6
+    const FLOWER_SIZE = FLOWER_R * 2 + FLOWER_PAD * 2
+    const flowerSprites: (HTMLCanvasElement | null)[] = new Array(65).fill(null)
+    const flowerSprite = (ci: number) => {
+        let c = flowerSprites[ci]
+        if (c) return c
+        c = mk(FLOWER_SIZE, FLOWER_SIZE)
+        const g = c.getContext("2d")!
+        g.translate(FLOWER_SIZE / 2, FLOWER_SIZE / 2)
+        const R = FLOWER_R
+        g.fillStyle = pal[ci]
+        g.beginPath()
+        for (let k = 0; k < 5; k++) {
+            const a = k * 1.2566
+            const cx = Math.cos(a) * R * 0.5
+            const cy = Math.sin(a) * R * 0.5
+            g.moveTo(cx + Math.cos(a) * R * 0.5, cy + Math.sin(a) * R * 0.5)
+            g.ellipse(cx, cy, R * 0.5, R * 0.34, a, 0, TAU)
         }
+        g.fill()
+        g.strokeStyle = dark[ci]
+        g.lineWidth = Math.max(0.5, R * 0.07)
+        g.globalAlpha = 0.55
+        g.stroke()
+        g.globalAlpha = 0.45
+        g.fillStyle = lite[ci]
+        g.beginPath()
+        for (let k = 0; k < 5; k++) {
+            const a = k * 1.2566
+            const cx = Math.cos(a) * R * 0.6
+            const cy = Math.sin(a) * R * 0.6
+            g.moveTo(cx + Math.cos(a) * R * 0.26, cy + Math.sin(a) * R * 0.26)
+            g.ellipse(cx, cy, R * 0.26, R * 0.16, a, 0, TAU)
+        }
+        g.fill()
+        g.globalAlpha = 0.8
+        g.fillStyle = dark[ci]
+        g.beginPath()
+        for (let k = 0; k < 5; k++) {
+            const a = k * 1.2566
+            const nx = Math.cos(a) * R * 0.98
+            const ny = Math.sin(a) * R * 0.98
+            g.moveTo(nx + R * 0.09, ny)
+            g.arc(nx, ny, R * 0.09, 0, TAU)
+        }
+        g.fill()
+        g.globalAlpha = 1
+        g.fillStyle = eye[ci]
+        g.beginPath()
+        g.arc(0, 0, R * 0.26, 0, TAU)
+        g.fill()
+        g.strokeStyle = stam[ci]
+        g.fillStyle = stam[ci]
+        g.lineWidth = Math.max(0.4, R * 0.04)
+        g.globalAlpha = 0.7
+        g.beginPath()
+        for (let k = 0; k < 7; k++) {
+            const a = 0.4 + k * 0.8976
+            g.moveTo(0, 0)
+            g.lineTo(Math.cos(a) * R * 0.42, Math.sin(a) * R * 0.42)
+        }
+        g.stroke()
+        g.globalAlpha = 0.9
+        g.beginPath()
+        for (let k = 0; k < 7; k++) {
+            const a = 0.4 + k * 0.8976
+            const dx = Math.cos(a) * R * 0.44
+            const dy = Math.sin(a) * R * 0.44
+            g.moveTo(dx + R * 0.06, dy)
+            g.arc(dx, dy, R * 0.06, 0, TAU)
+        }
+        g.fill()
+        g.globalAlpha = 1
+        flowerSprites[ci] = c
+        return c
+    }
+    const paintFlower = (g: CanvasRenderingContext2D, f: Flower, _res: number) => {
+        const X = f.x * sx
+        const Y = f.y * sy
+        const R = f.r * u
+        const ci = Math.round(f.L * 64)
+        const sprite = flowerSprite(ci)
+        const size = FLOWER_SIZE * (R / FLOWER_R)
+        const sq = 0.62 + 0.38 * Math.abs(Math.cos(f.rot * 2.3))
+        const tilt = f.rot * 0.7
+        g.save()
+        g.translate(X, Y)
+        g.rotate(tilt)
+        g.scale(1, sq)
+        g.rotate(f.rot - tilt)
+        g.drawImage(sprite, -size / 2, -size / 2, size, size)
+        g.restore()
+        if (f.L > 0.78) {
+            g.globalAlpha = 0.35 * smooth(0.78, 1, f.L)
+            g.fillStyle = peak
+            g.beginPath()
+            g.arc(X + R * 0.2, Y - R * 0.2, R * 0.4, 0, TAU)
+            g.fill()
+            g.globalAlpha = 1
+        }
+    }
+    const drawFlowers = async (g: CanvasRenderingContext2D, fl: Flower[], res = 1) => {
+        const list = fl.sort((a, b) => a.L - b.L)
+        for (let i = 0; i < list.length; i++) {
+            paintFlower(g, list[i], res)
+            if ((i & 15) === 15 && !(await budget(16))) return false
+        }
+        return true
     }
     const strokeLine = (g: CanvasRenderingContext2D, pts: Pt[], w0: number, taper: number) => {
         g.strokeStyle = branch
@@ -546,13 +600,13 @@ function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any) {
     const core = mk(Wd, Hd)
     const cg = core.getContext("2d")!
     for (const l of geo.branches) strokeLine(cg, l.pts, l.w * u * 0.5, 0.6)
-    drawFlowers(cg, geo.core)
+    if (!(await drawFlowers(cg, geo.core))) return null
 
     const fb = 1 / clamp(1 + num(adv.dofBlur, 3) * u * 0.5, 1, 12)
     const coreBlur = mk(Wd * fb, Hd * fb)
     const bg2 = coreBlur.getContext("2d")!
     bg2.setTransform(fb, 0, 0, fb, 0, 0)
-    drawFlowers(bg2, geo.coreBlur, fb)
+    if (!(await drawFlowers(bg2, geo.coreBlur, fb))) return null
 
     const ts = Math.max(24, Math.round(Math.min(Wd, Hd) / 20))
     const cols = Math.ceil(Wd / ts)
@@ -605,7 +659,8 @@ function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any) {
         const g = c.getContext("2d")!
         g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res)
         if (gr.pts.length > 1) strokeLine(g, gr.pts, 0.9 * u * 0.5, 0.4)
-        drawFlowers(g, gr.flowers, res)
+        if (!(await drawFlowers(g, gr.flowers, res))) return null
+        if (!(await budget())) return null
         const ax = gr.anchor.x * sx
         const ay = gr.anchor.y * sy
         const tx = gr.tip.x * sx
@@ -638,12 +693,15 @@ function bakeScene(Wd: number, Hd: number, geo: Geo, P: any, adv: any) {
     hg.fillStyle = peak
     const allF: Flower[] = geo.core.concat(geo.coreBlur)
     for (const gr of geo.groups) for (const f of gr.flowers) allF.push(f)
-    for (const f of allF) {
-        if (f.L < 0.78) continue
-        hg.globalAlpha = 0.7 * ((f.L - 0.78) / 0.22)
-        hg.beginPath()
-        hg.arc(f.x * sx, f.y * sy, f.r * u * 1.4, 0, TAU)
-        hg.fill()
+    for (let i = 0; i < allF.length; i++) {
+        const f = allF[i]
+        if (f.L >= 0.78) {
+            hg.globalAlpha = 0.7 * ((f.L - 0.78) / 0.22)
+            hg.beginPath()
+            hg.arc(f.x * sx, f.y * sy, f.r * u * 1.4, 0, TAU)
+            hg.fill()
+        }
+        if ((i & 31) === 31 && !(await budget(32))) return null
     }
     const target = Math.max(4, 10 * u * (num(adv.haloSize, 100) / 100))
     let div = 4
@@ -717,6 +775,7 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
         if (!root || !canvas) return
         const ctx = canvas.getContext("2d")
         if (!ctx) return
+        canvas.style.opacity = "0"
 
         let Wd = 0
         let Hd = 0
@@ -734,6 +793,7 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
 
         const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null
         const reduced = !!(mq && mq.matches)
+        canvas.style.transition = reduced ? "none" : "opacity 360ms ease"
 
         const ptr = { x: 0, y: 0, inside: false, down: false, over: 0, press: 0 }
         const onMove = (e: PointerEvent) => {
@@ -758,33 +818,28 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
         window.addEventListener("pointerup", onUp)
         window.addEventListener("pointercancel", onUp)
 
-        const noise = mk(256, 256)
-        {
-            const ng = noise.getContext("2d")!
-            const id = ng.createImageData(256, 256)
-            const nr = mulberry32(99)
-            for (let i = 0; i < id.data.length; i += 4) {
-                const v = nr() < 0.5 ? 0 : 255
-                id.data[i] = id.data[i + 1] = id.data[i + 2] = v
-                id.data[i + 3] = Math.floor(nr() * 60)
-            }
-            ng.putImageData(id, 0, 0)
-        }
-        const grainPat = ctx.createPattern(noise, "repeat")
+        const grainPat = ctx.createPattern(grainNoise(), "repeat")
 
+        // WebGL shader setup + full-canvas texture uploads are deferred until
+        // the pointer actually bends the petals; initial load never pays for it.
         const glc = document.createElement("canvas")
         let warp: ReturnType<typeof createWarp> | null = null
-        try {
-            const gl = glc.getContext("webgl", {
-                alpha: true,
-                premultipliedAlpha: true,
-                preserveDrawingBuffer: true,
-                antialias: false,
-                depth: false,
-            }) as WebGLRenderingContext | null
-            if (gl) warp = createWarp(gl)
-        } catch (e) {
-            warp = null
+        let warpTried = false
+        const ensureWarp = () => {
+            if (warp || warpTried) return
+            warpTried = true
+            try {
+                const gl = glc.getContext("webgl", {
+                    alpha: true,
+                    premultipliedAlpha: true,
+                    preserveDrawingBuffer: true,
+                    antialias: false,
+                    depth: false,
+                }) as WebGLRenderingContext | null
+                if (gl) warp = createWarp(gl)
+            } catch (e) {
+                warp = null
+            }
         }
         let warpScene: any = null
 
@@ -792,6 +847,53 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
         let geoKey = ""
         let scene: any = null
         let sceneKey = ""
+        let prepKey = ""
+        let prepToken = 0
+        let cancelled = false
+
+        const ensureScene = (
+            gk: string,
+            sk: string,
+            tree: { seed: number; total: number; fs: number; clumpSize: number; sprays: number; reach: number; bottom: number },
+            P: any,
+            adv: any,
+        ) => {
+            const cachedScene = sceneCache.get(sk)
+            if (cachedScene) {
+                scene = cachedScene
+                sceneKey = sk
+                geoKey = gk
+                warpScene = null
+                prepKey = ""
+                canvas.style.opacity = "1"
+                return
+            }
+            prepKey = sk
+            const token = ++prepToken
+            const alive = () => !cancelled && token === prepToken
+            void (async () => {
+                try {
+                    let g = geoCache.get(gk)
+                    if (!g) {
+                        g = (await buildTree(tree.seed, tree.total, tree.fs, tree.clumpSize, tree.sprays, tree.reach, tree.bottom, makeBudget(alive))) || undefined
+                        if (!g || !alive()) return
+                        cachePut(geoCache, gk, g, 4)
+                    }
+                    const baked = await bakeScene(Wd, Hd, g, P, adv, makeBudget(alive))
+                    if (!baked || !alive()) return
+                    cachePut(sceneCache, sk, baked, 2)
+                    geo = g
+                    geoKey = gk
+                    scene = baked
+                    sceneKey = sk
+                    warpScene = null
+                    prepKey = ""
+                    canvas.style.opacity = "1"
+                } catch {
+                    if (token === prepToken) prepKey = ""
+                }
+            })()
+        }
         let parts: any[] = []
         let partKey = ""
         let liveRng = mulberry32(1)
@@ -820,19 +922,6 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
 
             const bottom = Math.round(414 * Math.max(1, 100 / Math.max(10, num(P.scale, 100))))
             const gk = [seed, adv.flowers, adv.flowerSize, adv.clumpSize, adv.twigs, adv.crownReach, bottom].join("|")
-            if (!geo || gk !== geoKey) {
-                geo = buildTree(
-                    seed,
-                    clamp(num(adv.flowers, 11000), 500, 30000),
-                    Math.max(2, num(adv.flowerSize, 6)),
-                    Math.max(4, num(adv.clumpSize, 11)),
-                    clamp(Math.round(num(adv.twigs, 30)), 0, 60),
-                    clamp(num(adv.crownReach, 100), 40, 160),
-                    bottom
-                )
-                geoKey = gk
-                sceneKey = ""
-            }
             const sk = [
                 Wd,
                 Hd,
@@ -848,10 +937,26 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
                 seed,
                 gk,
             ].join("|")
-            if (!scene || sk !== sceneKey) {
-                scene = bakeScene(Wd, Hd, geo, P, adv)
-                sceneKey = sk
+            if ((!scene || sk !== sceneKey || gk !== geoKey) && prepKey !== sk) {
+                ensureScene(
+                    gk,
+                    sk,
+                    {
+                        seed,
+                        total: clamp(num(adv.flowers, 11000), 500, 30000),
+                        fs: Math.max(2, num(adv.flowerSize, 6)),
+                        clumpSize: Math.max(4, num(adv.clumpSize, 11)),
+                        sprays: clamp(Math.round(num(adv.twigs, 30)), 0, 60),
+                        reach: clamp(num(adv.crownReach, 100), 40, 160),
+                        bottom,
+                    },
+                    P,
+                    adv,
+                )
             }
+            // While the first scene bakes, the root's theme background is the
+            // stage; keep the animation loop alive without blocking paint.
+            if (!scene) return
             const count = clamp(Math.round(num(P.petals, 140)), 0, 600)
             const pk = [count, seed, adv.nearShare].join("|")
             if (pk !== partKey) {
@@ -1003,11 +1108,12 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
                 if (Math.abs(F.ox[i]) + Math.abs(F.oy[i]) > 0.05 || Math.abs(F.vx[i]) + Math.abs(F.vy[i]) > 0.5) act = true
             }
             F.active = act
-            if (warp && warpScene !== scene) {
-                warp.upload(scene.core, scene.coreBlur)
-                warpScene = scene
-            }
+            if (act) ensureWarp()
             if (act && warp) {
+                if (warpScene !== scene) {
+                    warp.upload(scene.core, scene.coreBlur)
+                    warpScene = scene
+                }
                 const D = F.disp
                 for (let i = 0; i < F.n; i++) {
                     D[i * 4] = 128 + Math.round(clamp(F.ox[i] / capF, -1, 1) * 127)
@@ -1161,6 +1267,8 @@ export default function MoonlitPetals(props: MoonlitPetalsProps) {
         raf = requestAnimationFrame(frame)
 
         return () => {
+            cancelled = true
+            prepToken++
             cancelAnimationFrame(raf)
             ro.disconnect()
             root.removeEventListener("pointermove", onMove)

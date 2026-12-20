@@ -42,7 +42,7 @@ fn propose(svc: &CompanyService) -> (String, String, LeaderCard) {
     }
     let msgs = svc.list_messages(&room.id, None, 20).unwrap();
     assert_eq!(msgs.len(), 2);
-    assert_eq!(msgs[1].body, "好的。\n\n请核对岗位。");
+    assert_eq!(msgs[1].body, "@老板 好的。\n\n请核对岗位。");
     (
         room.id,
         msgs[1].id.clone(),
@@ -298,7 +298,7 @@ fn private_visual_survives_reopen_without_a_registration() {
     let reopened = service(&dir);
     let rows = reopened.list_messages(&room.id, None, 20).unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1].body, format!("分两步。\n\n{graph}"));
+    assert_eq!(rows[1].body, format!("@老板 分两步。\n\n{graph}"));
     assert!(rows[1].leader_card.is_none());
     assert_eq!(reopened.list_employees().unwrap().len(), 2);
 }

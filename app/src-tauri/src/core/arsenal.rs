@@ -321,9 +321,9 @@ mod tests {
     #[test]
     fn builtin_skills_are_fallbacks_and_user_copies_win() {
         let merged = merge_skill_lists(
-            vec![skill_fixture("diagram-json", "diagram-json", false)],
+            vec![skill_fixture("diagram-design", "diagram-design", false)],
             vec![
-                skill_fixture("diagram-json", "diagram-json", true),
+                skill_fixture("diagram-design", "diagram-design", true),
                 skill_fixture("apix-context-handoff", "apix-context-handoff", true),
             ],
         );
@@ -337,12 +337,12 @@ mod tests {
     fn product_skills_are_builtin_and_always_enabled() {
         let mut skills = vec![
             skill_fixture("apix-doctor", "apix-doctor", false),
-            skill_fixture("diagram-json", "diagram-json", false),
+            skill_fixture("diagram-design", "diagram-design", false),
             skill_fixture("frontend-craft", "frontend-craft", false),
         ];
         // a stale settings.json disable must not stick to infrastructure skills
         skills[0].enabled = false;
-        let bundled_names: HashSet<String> = ["diagram-json".to_string()].into_iter().collect();
+        let bundled_names: HashSet<String> = ["diagram-design".to_string()].into_iter().collect();
         mark_product_skills(&mut skills, &bundled_names);
         assert!(
             skills[0].builtin && skills[0].enabled,
@@ -367,7 +367,7 @@ mod tests {
         assert!(scan
             .skills
             .iter()
-            .any(|s| s.name == "diagram-json" && s.builtin && s.enabled));
+            .any(|s| s.name == "diagram-design" && s.builtin && s.enabled));
         assert!(scan
             .skills
             .iter()

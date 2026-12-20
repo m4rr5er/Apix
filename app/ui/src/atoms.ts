@@ -3,7 +3,7 @@ import { atom } from "jotai";
 import { sessionActivity } from "./workbench/exitPolicy";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
-import { readCurrentRoomId, readRecentSessions, readSidebarTab, rememberRecentSession, writeCurrentRoomId, writeRecentSessions, writeSidebarTab, type SidebarTabId } from "./uiState";
+import { normalizeThemePref, readCurrentRoomId, readRecentSessions, readSidebarTab, readThemePref, rememberRecentSession, resolveThemePref, writeCurrentRoomId, writeRecentSessions, writeSidebarTab, writeThemePref, type SidebarTabId } from "./uiState";
 import {
   cacheEmployee as cacheEmployeePure,
   employeeSpawnPrompt as spawnPromptFor,
@@ -48,15 +48,20 @@ export const activeProjectIdAtom = atom<string | null>(null);
 // creation both read the same source of truth as the settings page writes.
 
 export const settingsAtom = atom<AppSettings | null>(null);
+/** True once the first settings read settled (success or failure) — the splash waits for it so a cold cache never starts in the wrong theme. */
+export const settingsReadyAtom = atom(false);
 
 /** 「数字员工」模式：缺省视为开（老配置里没有这个键）。 */
 
 export const loadSettingsAtom = atom(null, async (_get, set) => {
   try {
     const result=await bridge.settingsGet();
+    writeThemePref(normalizeThemePref(result.theme), localStore());
     set(settingsAtom, current=>current??result);
   } catch {
     // settings read failure leaves null — pages render their own error states
+  } finally {
+    set(settingsReadyAtom, true);
   }
 });
 
@@ -68,6 +73,7 @@ export const updateSettingsAtom = atom(null, (get, set, patch: Partial<AppSettin
     const current = get(settingsAtom);
     if (!current) throw Error("Settings are not available");
     await bridge.settingsSet({ ...current, ...patch });
+    if (typeof patch.theme === "string") writeThemePref(normalizeThemePref(patch.theme), localStore());
     set(settingsAtom, latest => latest ? { ...latest,...patch } : latest);
   });
   writes = request.catch(() => undefined);
@@ -131,6 +137,9 @@ export interface TimelineEntry {
   role: "user" | "assistant" | "error" | "thinking" | "tool" | "aborted";
   text: string;
   streaming?: boolean;
+  /** Assistant message contains a toolCall block (or streamed a toolcall_* frame):
+      it is interim narration inside the execution process, never the final reply. */
+  hasToolCall?: boolean;
   /// pi tree-entry id — the revert/fork/delete anchor. present on history-
   /// scanned messages; absent on freshly-sent ones (resolved by text match).
   entryId?: string;
@@ -253,6 +262,10 @@ export const clearActiveSessionAtom = atom(null, (get, set, sessionId: string) =
 /// so a user's manual expand/collapse choices survive restarts.
 export const collapsedProjectsAtom = atomWithStorage<Record<string, boolean>>("apix.ui.collapsed", {});
 
+/// Re-rolling the draft backdrop bumps this — NewChatBackdrop re-rolls its
+/// variant off it (only one draft tab exists at a time, so a global epoch is safe).
+export const backdropEpochAtom = atom(0);
+
 /// New-session draft shared by the sidebar tree and the sessions dashboard:
 /// a virtual session object — empty path signals the detail page to spawn fresh.
 export const createDraftSessionAtom = atom(null, (_get, set, projectPath: string) => {
@@ -268,15 +281,12 @@ export const createDraftSessionAtom = atom(null, (_get, set, projectPath: string
   };
   set(openSessionAtom, draft);
   set(pageAtom, "sessions");
+  set(backdropEpochAtom, (n) => n + 1);
 });
 
 /// The single new-session entry — sidebar brand click and the session host's
 /// auto-home both funnel through here. cwd resolution order: sidebar's active
 /// project → default workspace (the catch-all) → first project as last resort.
-/// Re-rolling the draft backdrop bumps this — NewChatBackdrop re-rolls its
-/// variant off it (only one draft tab exists at a time, so a global epoch is safe).
-export const backdropEpochAtom = atom(0);
-
 /// A fresh session must never land invisibly inside an archived workspace —
 /// creating one resurrects the workspace. The projects atom updates optimistically
 /// (the tree reacts this frame) while the backend write trails behind fire-and-forget.
@@ -453,7 +463,10 @@ systemLight.onMount = set => {
   return ()=>query.removeEventListener('change',update);
 };
 export const themeAtom = atom(
-  (get) => (get(settingsAtom)?.theme === "light" || (get(settingsAtom)?.theme==='system' && get(systemLight)) ? "light" : "dark"),
+  (get) => {
+    const pref = get(settingsAtom)?.theme ?? readThemePref(localStore());
+    return resolveThemePref(normalizeThemePref(pref), get(systemLight));
+  },
   (get, set, next: "dark" | "light") => {
     const cur = get(settingsAtom);
     if (!cur) return;

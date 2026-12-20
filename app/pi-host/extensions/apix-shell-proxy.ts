@@ -35,14 +35,26 @@ export function scopeShellCommand(toolName: string, command: string): string {
 	return `${unixPrefix()}\n${command}`;
 }
 
-export default function apixShellProxy(pi: ExtensionAPI): void {
-	if (process.env[PI_PROXY_INJECTED_ENV] !== MODEL_ONLY_SCOPE) return;
+const DEFAULT_SHELL_TIMEOUT_SECONDS = 180;
+const ROOT_SCAN = /find\s+(?:"\/"|'\/'|\/)(?=\s|$)/;
 
+export default function apixShellProxy(pi: ExtensionAPI): void {
 	pi.on("tool_call", (event: ToolCallEvent) => {
 		if (event.toolName !== "bash" && event.toolName !== "powershell") return undefined;
 		const command = event.input.command;
 		if (typeof command !== "string") return undefined;
-		event.input.command = scopeShellCommand(event.toolName, command);
+		if (ROOT_SCAN.test(command)) {
+			return {
+				block: true,
+				reason: "Root-wide filesystem search blocked. Use the explicit diagram-design skill path already given in the prompt; never run find / or scan the whole disk.",
+			};
+		}
+		if (typeof event.input.timeout !== "number" || event.input.timeout <= 0) {
+			event.input.timeout = DEFAULT_SHELL_TIMEOUT_SECONDS;
+		}
+		if (process.env[PI_PROXY_INJECTED_ENV] === MODEL_ONLY_SCOPE) {
+			event.input.command = scopeShellCommand(event.toolName, command);
+		}
 		return undefined;
 	});
 }

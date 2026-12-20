@@ -182,12 +182,16 @@ impl CompanyStore {
         to: &Employee,
         text: &str,
     ) -> Result<String, String> {
+        let line = super::super::communication::chat_reason(
+            &format!("@{} {}", to.name, text),
+            96,
+        );
         let mut msg = Message::new(
             &t.room_id,
             self.next_seq(&t.room_id)?,
             AuthorKind::Employee,
             Some(&from.id),
-            &format!("@{} {}", to.name, text),
+            &line,
         );
         msg.mentions.push(Mention::Employee {
             id: to.id.clone(),

@@ -86,6 +86,12 @@ export function safeDiagram(lang: string, source: string) {
 		return /^\s*(?:flowchart|graph|sequenceDiagram|xychart(?:-beta)?|pie|stateDiagram(?:-v2)?)\b/.test(source) && !/(?:%%|[<>]|\b(?:click|href|link|links|style|classDef|linkStyle|callback|image|url|javascript|data|file|https?)\s*[:( ]|@\{|\\|&#)/i.test(plain);
 	}
 	if (lang !== "diagram") return false;
+	const trimmed = source.trimStart();
+	if (trimmed.startsWith("<")) {
+		// diagram-design self-contained HTML + inline SVG. Preparation strips
+		// active content and the iframe renders it sandboxed offline.
+		return source.length <= 400000 && /<svg[\s>]/i.test(source) && /<!doctype html|<html[\s>]/i.test(source);
+	}
 	try {
 		const d = JSON.parse(source);
 		return (

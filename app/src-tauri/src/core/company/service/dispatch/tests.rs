@@ -196,3 +196,86 @@ async fn ordinary_release_respects_aging_and_unknown_outcomes_never_offer_a_tran
     );
     assert_eq!(db.list_chain("side").unwrap()[0].status, TurnStatus::Queued);
 }
+
+#[test]
+fn independent_nodes_run_in_parallel_and_aggregate_plus_one_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let s = fixture();
+    s.ensure_leader().unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO room_teams(room,leader) VALUES('r',?1)",
+            [LEADER_ID],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "UPDATE rooms SET cwd=?1, parallel_limit=4, employee_ids=?2 WHERE id='r'",
+            rusqlite::params![
+                project.to_str().unwrap(),
+                json!(["chen", "xu", "lin"]).to_string()
+            ],
+        )
+        .unwrap();
+    let plan: Plan = serde_json::from_value(json!({
+        "id":"parallel",
+        "kind":"main",
+        "goal":"创建三个文件",
+        "criteria":"三个文件都创建",
+        "nodes":[
+            {"owner":"chen","title":"创建 docs/a.md","after":[]},
+            {"owner":"xu","title":"创建 docs/b.md","after":[]},
+            {"owner":"lin","title":"创建 docs/c.md","after":[]}
+        ]
+    }))
+    .unwrap();
+    s.create_plan("r", plan).unwrap();
+    let svc = CompanyService::new(
+        s,
+        dir.path().join("mem"),
+        dir.path().join("ws"),
+        None,
+        None,
+        true,
+    );
+    let (first, dir_a) = svc.claim_next("r").unwrap().unwrap();
+    let (second, dir_b) = svc.claim_next("r").unwrap().unwrap();
+    let (third, dir_c) = svc.claim_next("r").unwrap().unwrap();
+    assert_eq!(dir_a, dir_b);
+    assert_eq!(dir_b, dir_c);
+    assert_eq!(svc.running.lock().unwrap().len(), 3, "three independent nodes are claimed concurrently");
+    let leader_name = svc.lock().get_employee(LEADER_ID).unwrap().unwrap().name;
+    for (mut turn, output) in [
+        (first.clone(), "full delivery A"),
+        (second.clone(), "full delivery B"),
+        (third.clone(), "full delivery C"),
+    ] {
+        turn.status = TurnStatus::Done;
+        turn.output = Some(output.into());
+        assert!(svc.lock().settle_managed(&turn).unwrap());
+    }
+    let messages = svc.list_messages("r", None, 50).unwrap();
+    let employee_messages: Vec<_> = messages
+        .iter()
+        .filter(|m| m.author_kind == AuthorKind::Employee)
+        .collect();
+    assert_eq!(employee_messages.len(), 1, "only the first finisher posts a completion bubble");
+    let anchor = employee_messages[0];
+    assert_eq!(anchor.body, format!("@{} 做好了", leader_name));
+    let mut reactors: Vec<_> = anchor
+        .reactions
+        .iter()
+        .filter(|r| r.emoji == "+1")
+        .map(|r| r.employee_id.clone())
+        .collect();
+    reactors.sort();
+    let mut expected = vec![second.employee_id.clone(), third.employee_id.clone()];
+    expected.sort();
+    assert_eq!(reactors, expected, "later completions append +1 avatars");
+    let board = svc.work_plans("r").unwrap().remove(0);
+    assert_eq!(board.turns[0].as_ref().unwrap().output.as_deref(), Some("full delivery A"));
+    assert_eq!(board.turns[1].as_ref().unwrap().output.as_deref(), Some("full delivery B"));
+    assert_eq!(board.turns[2].as_ref().unwrap().output.as_deref(), Some("full delivery C"));
+}

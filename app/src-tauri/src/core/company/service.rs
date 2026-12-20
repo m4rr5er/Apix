@@ -794,6 +794,19 @@ impl CompanyService {
             }
             return;
         }
+        // Text reviewers bypass the tool-enabled employee session and its personal context.
+        // This must run before the leader-dialogue branch because the project leader
+        // can itself be the final reviewer node for a managed group plan.
+        let review = self.lock().review_request(&turn);
+        let result=match review {
+            Ok(None)=>None,
+            Ok(Some(request))=>Some(self.run_review(&host,&turn,request).await),
+            Err(e)=>Some(Err(e)),
+        };
+        if let Some(result)=result {
+            self.finish_turn(&mut turn,&employee.id,&employee.name,result,0,vec![]).await;
+            return;
+        }
         if employee.leader() {
             let result=self.leader_dialogue(&host,&room,&employee,&turn,self.memory.read_core(&employee.id)).await;
             if let Err(error)=result {
@@ -803,17 +816,6 @@ impl CompanyService {
         }
         if let Err(e)=self.check_worktree(&room).await {
             self.finish_turn(&mut turn,&employee.id,&employee.name,Err(e),0,vec![]).await;
-            return;
-        }
-        // Text reviewers bypass the tool-enabled employee session and its personal context.
-        let review = self.lock().review_request(&turn);
-        let result=match review {
-            Ok(None)=>None,
-            Ok(Some(request))=>Some(self.run_review(&host,&turn,request).await),
-            Err(e)=>Some(Err(e)),
-        };
-        if let Some(result)=result {
-            self.finish_turn(&mut turn,&employee.id,&employee.name,result,0,vec![]).await;
             return;
         }
         // 上下文快照（锁内取数据，锁外拼串）
@@ -1256,6 +1258,22 @@ impl CompanyService {
         if let Some(result)=managed {
             match result {
                 Ok(true)=>{
+                    let leader_rework = {
+                        let store = self.lock();
+                        match store.finalize_leader_review(&turn.room_id, &turn.chain_id, &turn.id) {
+                            Ok(needs_pump) => needs_pump,
+                            Err(error) => {
+                                let _ = store.insert_message(&Message::new(
+                                    &turn.room_id,
+                                    store.next_seq(&turn.room_id).unwrap_or(0),
+                                    AuthorKind::System,
+                                    None,
+                                    &format!("Leader 复核处理失败：{error}"),
+                                ));
+                                false
+                            }
+                        }
+                    };
                     if let Ok(text)=&outcome {
                         let _=self.compact_room(&turn.room_id);
                         if turn.session_id.is_some() && matches!(self.lock().has_knowledge(&turn.chain_id),Ok(false)) {self.collect_memory_candidates(employee_id,&turn.room_id,&turn.id,text);}
@@ -1263,6 +1281,9 @@ impl CompanyService {
                         self.system_message(&turn.room_id,&format!("{employee_name}：{}",friendly_turn_error(reason)));
                     }
                     self.emit(json!({"kind":"messages","roomId":turn.room_id}));
+                    if leader_rework {
+                        self.pump(turn.room_id.clone());
+                    }
                 }
                 Err(error)=>{
                     let store=self.lock();
@@ -1280,6 +1301,17 @@ impl CompanyService {
         if let Ok(text) = &outcome {
             // 消息落库
             let room = self.get_room(&turn.room_id).ok();
+            let posted_text = if room.as_ref().is_some_and(|r| r.kind == RoomKind::Group) {
+                let addressed = super::communication::apply_owner_address(
+                    text,
+                    room.as_ref()
+                        .and_then(|r| r.team.as_ref())
+                        .and_then(|team| team.address.as_deref()),
+                );
+                super::communication::clamp_group_chat(&addressed)
+            } else {
+                text.to_string()
+            };
             let employees = self.list_employees().unwrap_or_default();
             let members: Vec<(String, String)> = room
                 .as_ref()
@@ -1291,14 +1323,14 @@ impl CompanyService {
                 })
                 .unwrap_or_default();
 
-            let handoffs = super::mentions::reply_mentions(text, &members);
+            let handoffs = super::mentions::reply_mentions(&posted_text, &members);
             let msg = {
                 let store = self.lock();
                 let Ok(seq)=store.next_seq(&turn.room_id) else{return};
-                let mut msg=Message::new(&turn.room_id,seq,AuthorKind::Employee,Some(employee_id),text);
+                let mut msg=Message::new(&turn.room_id,seq,AuthorKind::Employee,Some(employee_id),&posted_text);
                 msg.mentions=handoffs.clone();msg.turn_id=Some(turn.id.clone());
                 if store.insert_message(&msg).is_err(){return}
-                let preview: String = text.chars().take(40).collect();
+                let preview: String = posted_text.chars().take(40).collect();
                 let _ = store.touch_room(&turn.room_id, &preview, true);
                 msg
             };

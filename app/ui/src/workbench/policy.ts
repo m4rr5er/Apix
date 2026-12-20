@@ -109,7 +109,7 @@ export function progress(p: BoardPlan) {
 			p.state === "accepted"
 				? held || !p.acceptance || (!!p.plan.delivery_owner && (packet?.phase !== "accepted" || packet.rev !== p.rev || !packet.digest))
 					? "交付依据待核对"
-					: "已验收"
+					: "已完成"
 				: p.state === "cancelled"
 					? "已取消"
 					: p.knowledge_stale

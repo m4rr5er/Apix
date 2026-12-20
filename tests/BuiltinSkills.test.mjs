@@ -1,12 +1,12 @@
 // Apix bundled skill distribution contract.
 // These skills are product behavior, not user customization: context handoff is
-// referenced by the compaction extension, and diagram-json is the renderer-native
-// drawing discipline. A clean install must carry them inside pi-host resources.
+// referenced by the compaction extension, and diagram-design is the full
+// editorial diagram authoring system. A clean install carries both inside pi-host resources.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const REQUIRED = ["apix-context-handoff", "diagram-json"];
+const REQUIRED = ["apix-context-handoff", "diagram-design"];
 
 function readRepo(path) {
 	return readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -20,6 +20,11 @@ test("required product skills ship inside pi-host resources", () => {
 		assert.match(body, new RegExp("^name: " + name + "$", "m"));
 		assert.match(body, /^description: .+/m);
 	}
+});
+
+test("diagram-design ships its type references, templates, scripts and license", () => {
+	for (const path of ["app/pi-host/skills/diagram-design/references/type-flowchart.md", "app/pi-host/skills/diagram-design/references/style-guide.md", "app/pi-host/skills/diagram-design/assets/template.html", "app/pi-host/skills/diagram-design/scripts/export_svg.py", "app/pi-host/skills/diagram-design/LICENSE"])
+		assert.ok(existsSync(new URL("../" + path, import.meta.url)), path + " must be packaged");
 });
 
 test("host injects bundled skills as fallback paths without mutating the user's pi home", () => {

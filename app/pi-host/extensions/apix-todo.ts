@@ -52,6 +52,7 @@ import {
 	countTodoStatuses,
 	decodeTodoState,
 	emptyTodoState,
+	firstBareTopLevel,
 	formatTodoPlanModelText,
 	formatTodoWidgetLine,
 	reduceTodoState,
@@ -83,13 +84,17 @@ const TodoParams = Type.Object(
 		text: Type.Optional(Type.String({ description: "Todo text (for add / update)" })),
 		status: Type.Optional(StringEnum(TODO_STATUSES)),
 		id: Type.Optional(Type.Number({ description: "Todo ID (for update / delete)" })),
+		parentId: Type.Optional(Type.Number({ description: "Parent todo ID (for add, creating a subtask under an existing item)" })),
 		items: Type.Optional(
 			Type.Array(
 				Type.Object({
 					text: Type.String({ description: "Todo text in a replacement plan" }),
 					status: Type.Optional(StringEnum(TODO_STATUSES)),
+					depth: Type.Optional(
+						Type.Number({ description: "Hierarchy depth in a replacement plan: 0 top-level task, 1 required subtask, 2 optional grand-subtask. Items are ordered depth-first (preorder)." }),
+					),
 				}),
-				{ description: "Complete replacement plan (required for replace)" },
+				{ description: "Complete replacement plan (required for replace), ordered depth-first. Every depth 0 item MUST have at least one depth 1 child before the next depth 0 item." },
 			),
 		),
 	},
@@ -115,6 +120,18 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 	let state: TodoState = emptyTodoState();
 	// A third-party `todo` tool owns the name once it replaces ours. Stop publishing widget/reminders.
 	let yielded = false;
+	// First-step planning gate: for every new user turn we require a visible
+	// plan before other tools execute. The gate is enforced in `tool_call` (not
+	// by removing tools from the active loadout): every registered tool stays
+	// active and executable for the session, and a premature bash/write call
+	// gets a clear planning instruction instead of `Tool bash not found`.
+	// The gate clears inside the first successful todo mutation (and defensively
+	// at agent_settled if the run aborts or answers without planning).
+	let planGate = false;
+
+	function clearPlanGate(): void {
+		planGate = false;
+	}
 
 	function resetState(): void {
 		state = emptyTodoState();
@@ -253,15 +270,21 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 		name: "todo",
 		label: "Todo",
 		description:
-			"Manage the current todo plan. Actions: list, add, update (id + status/text), delete (id, removing a single item), replace (atomically begin a new plan), restore (undo the latest replacement), and clear (intentionally remove it).",
-		promptSnippet: "List or change the current todo plan (list / add / update / delete / replace / restore / clear)",
+			"Create and maintain the current task's hierarchical thought chain and todo plan. At the start of answering a new task, before any other tool call or final reply, call action=replace with 2–5 top-level subtasks (depth 0); every depth-0 item MUST include at least one depth-1 child step, and may include depth-2 grandchildren. Each top-level row is collapsible in the UI, so flat plans are rejected during the first-plan gate. Actions: list, add, update (id + status/text), delete (id, removes a subtree), replace (atomically begin a new plan), restore (undo the latest replacement), and clear (intentionally remove it).",
+		promptSnippet: "List or change the current todo plan (hierarchical thought chain: list / add / update / delete / replace / restore / clear)",
 		promptGuidelines: [
-			"Maintain the actionable plan with the todo tool. After finishing an item, call action=update with its id and status=completed. Remove one obsolete item with action=delete and its id. Use action=replace only to rebuild the whole plan. If an id is uncertain, call action=list first.",
-			"Start a new or materially re-scoped task with one action=replace call containing the complete new plan. Never infer that boundary from completed items, idle time, a user message, or session start.",
-			"If a replacement was mistaken, call action=restore immediately. Use action=clear only when intentionally discarding the active plan.",
+			"At the start of answering a new or materially re-scoped request, BEFORE running tools or writing the final answer, call action=replace once to create the current task's hierarchical thought chain: split the problem into 2–5 top-level subtasks (depth 0), and give EVERY depth-0 subtask at least one depth-1 child step. Add depth-2 grandchildren when a child step itself has multiple concrete actions. Keep it focused on the current task only; never carry an old task's plan into a new request. The host rejects non-todo tool calls with a clear error until the plan is saved — call action=replace first instead of attempting other tools.",
+			"Each plan item is one clear step or sub-question with concise text. NEVER submit a flat plan: every depth-0 item must be followed by at least one depth-1 item. Use depth 0 for main subtasks, depth 1 for subtasks under the preceding depth-0 item, depth 2 for grandchildren under the preceding depth-1 item; replace items are preorder (parent before children).",
+			"Progress updates are mandatory and must be immediate: BEFORE starting a concrete step, call action=update on that depth-1 subtask with status=in_progress (the parent big item becomes in_progress automatically). IMMEDIATELY after the step really finishes, call action=update on the same subtask with status=completed; the parent big item becomes completed automatically when all its children are complete. NEVER batch all status updates until the final answer. The thought-chain sidebar names the current big item and subtask from status=in_progress, so stale statuses make the UI lie. Use action=add with parentId to append a newly discovered child under an existing item. Delete obsolete items with action=delete (removing a parent removes its subtree). If an id is uncertain, call action=list first.",
+			"If a step fails or new evidence changes the approach, call action=replace with the revised complete plan instead of silently editing around it; the UI keeps the superseded route crossed out and shows the new route. If a replacement was mistaken, call action=restore immediately. Use action=clear only when intentionally discarding the active plan.",
 			"Todo state is per-branch: switching branches restores that branch's plan.",
 		],
 		parameters: TodoParams,
+		// Sibling todo calls in one assistant message mutate shared plan state.
+		// Parallel execution produced stale full-plan snapshots whose arrival
+		// order could overwrite a completed item back to pending in the UI.
+		// Serialization makes each update/result a consistent step.
+		executionMode: "sequential",
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const mutation = {
@@ -269,6 +292,7 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 				text: params.text,
 				status: params.status,
 				id: params.id,
+				parentId: params.parentId,
 				items: params.items,
 			};
 			const result = reduceTodoState(state, mutation);
@@ -276,11 +300,26 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 				// 校验失败抛错：不写快照、不改状态；由 pi 转 isError。
 				throw new Error(result.error);
 			}
+			if (planGate && params.action === "replace") {
+				const bare = firstBareTopLevel(result.state.activePlan ?? { id: 0, todos: [] });
+				if (bare) {
+					throw new Error(
+						`top-level todo "${bare.text}" needs at least one depth 1 child step; ` +
+							"split every main task into concrete subtasks before saving the plan",
+					);
+				}
+			}
 			if (result.changed) {
 				state = result.state;
 				persistState();
 			}
 			updateWidget(ctx);
+			// Arm the gate only after a real plan exists; list-only or rejected
+			// calls keep it so the model cannot bypass planning. Active tools are
+			// never removed, so the full toolset remains available on the next call.
+			if (planGate && params.action !== "list" && state.activePlan) {
+				clearPlanGate();
+			}
 			// 模型可见的计划视图由最近一次变更的 toolResult 携带（append-only，
 			// 前缀缓存零影响）：每次真实变更后附加计划全文，替代旧版每轮注入提醒。
 			let text = todoResultText(params.action, result);
@@ -367,7 +406,16 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 		return removedLegacy ? { messages } : undefined;
 	});
 
-	pi.on("before_agent_start", async (_event, ctx) => {
+	pi.on("before_agent_start", async (event, ctx) => {
+		// Every new user turn must produce a visible plan before any other tool
+		// runs. Keep the active loadout intact (apix-tool-health repairs missing
+		// tools on load/before each run) and block non-todo tool calls in the
+		// tool_call hook instead of declaring a reduced toolset.
+		clearPlanGate();
+		if (event.messageType === "user" && isOwnTodo()) {
+			const known = new Set(pi.getAllTools().map((tool) => tool.name));
+			if (known.has("todo")) planGate = true;
+		}
 		// 压缩/分支摘要会冲掉历史里的计划视图（toolResult 被摘要替换），而该事件
 		// 本身已使提示缓存全部失效——此刻持久追加一条简报是零缓存成本的。
 		// 返回值 {message} 会写入会话历史（goal-mode 同款持久机制），配合
@@ -385,11 +433,28 @@ export default function apixTodoExtension(pi: ExtensionAPI): void {
 		};
 	});
 
+	pi.on("tool_call", async (event) => {
+		if (!planGate || !isOwnTodo() || event.toolName === "todo") return;
+		return {
+			block: true,
+			reason:
+				"Planning required before other tools: call the todo tool with action=replace to save the current task's hierarchical plan first (2–5 top-level items; every top-level item needs at least one child step). All other tools are already available as soon as the plan is saved.",
+		};
+	});
+
+	pi.on("agent_settled", async () => {
+		// Safety valve for aborted/plain-text runs that never reached a todo
+		// mutation. Clearing only the hook keeps every tool active for the next turn.
+		clearPlanGate();
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
+		clearPlanGate();
 		restoreForCurrentBranch(ctx);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
+		clearPlanGate();
 		restoreForCurrentBranch(ctx);
 	});
 }

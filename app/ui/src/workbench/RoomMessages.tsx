@@ -1,6 +1,6 @@
 import { ReplyBubbles } from "./ReplyBubbles";
 import { LeaderProposal } from "./LeaderProposal";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ct } from "../companyCopy";
 import { Avatar } from "../components/RoomPortrait";
 import { companyApi, type Employee, type Message, type Turn } from "../company";
@@ -8,6 +8,7 @@ import { bridge } from "../bridge";
 import { SentPicture } from "./Pictures";
 import { MIcon } from "../components/MIcon";
 import { roleCard, samplePortrait } from "../roomAppearance";
+import { readdress } from "../pages/groupPolicy";
 type Roster = Record<string, Employee>;
 export function MessageRow({
  intake,
@@ -18,6 +19,7 @@ export function MessageRow({
 	turn,
 	roster,
 	roomCwd,
+	currentAddress,
  live, latest, read,
 	expanded,
 	onToggleProcess,
@@ -31,17 +33,26 @@ export function MessageRow({
 	turn?: Turn;
 	roster: Roster;
 	roomCwd: string | null;
+	currentAddress?: string;
  live:boolean; latest:boolean; read:()=>void;
 	expanded: boolean;
 	onToggleProcess: () => void;
 	onRetry?: () => void;
 }) {
+	// Keep the entry animation alive across immediate turn/reaction re-renders,
+	// then clear it so remounts (paging/search) never replay it.
+	const [fresh, setFresh] = useState(live);
+	useEffect(() => {
+		if (!fresh) return;
+		const timer = window.setTimeout(() => setFresh(false), 420);
+		return () => window.clearTimeout(timer);
+	}, [fresh]);
 	if (message.author_kind === "system") {
 		return <div className="co-sys">{message.body}</div>;
 	}
 	if (message.author_kind === "owner") {
 		return (
-			<div className="co-me">
+			<div className={"co-me" + (fresh ? " is-fresh" : "")}>
 				<div className="max-w-[82%]">
 					{message.image_reader && <SentPicture message={message} name={roster[message.image_reader]?.name ?? ct("成员已离开")} />}
 					<div className="co-bubble-me max-w-full rounded-[15px_4px_15px_15px] bg-[var(--room-mine)] px-[14px] py-2 text-body leading-[1.65] text-ink">
@@ -75,7 +86,17 @@ export function MessageRow({
 						</button>
 					)}
 				</div>
-				<ReplyBubbles latest={latest} id={message.id} body={card ? card.intro ?? "" : message.body} address={group ? message.address : undefined} live={live && !card && !message.proposal && !message.leader_card && !turn?.error} read={read} input={message.reply_picture ? {room:message.room_id,message:message.reply_picture}:undefined}/>
+				<ReplyBubbles
+					latest={latest}
+					id={message.id}
+					enter={live}
+					body={card ? card.intro ?? "" : group ? readdress(message.body, message.address, currentAddress) : message.body}
+					address={group ? undefined : message.address}
+					live={live && !card && !message.proposal && !message.leader_card && !turn?.error}
+					read={read}
+					input={message.reply_picture ? {room:message.room_id,message:message.reply_picture}:undefined}
+				/>
+				{!!message.reactions?.length && <MessageReactions reactions={message.reactions} roster={roster}/>}
                 {intake}
                 {message.leader_card && !group && emp?.id==="builtin-project-leader" && <LeaderProposal key={message.leader_card.revision+message.leader_card.state} card={message.leader_card} room={message.room_id} message={message.id} active={!!canRegister}/> }
                 {card && (
@@ -256,6 +277,46 @@ export function TypingRow({ turn, employee }: { turn: Turn; employee?: Employee 
 				{turn.status === "running" && <div className="co-typing" aria-hidden="true"><i /><i /><i /></div>}
 			</div>
 		</div>
+	);
+}
+
+function MessageReactions({ reactions, roster }: { reactions: NonNullable<Message["reactions"]>; roster: Roster }) {
+	const plus = reactions.filter((reaction) => reaction.emoji === "+1");
+	const grouped = new Map<string, string[]>();
+	for (const reaction of reactions.filter((item) => item.emoji !== "+1")) {
+		const list = grouped.get(reaction.emoji) ?? [];
+		list.push(roster[reaction.employee_id]?.name ?? reaction.employee_id);
+		grouped.set(reaction.emoji, list);
+	}
+	return (
+		<>
+			{!!grouped.size && (
+				<div className="co-reactions" aria-label={ct("表情回应")}>
+					{[...grouped].map(([emoji, names]) => (
+						<span className="co-reaction" key={emoji} title={names.join("、")} aria-label={`${emoji} ${names.join(", ")}`}>
+							<span className="co-reaction-emoji">{emoji}</span>
+							{names.length > 1 && <span className="co-reaction-count">{names.length}</span>}
+						</span>
+					))}
+				</div>
+			)}
+			{!!plus.length && (
+				<div className="co-plusone" aria-label="+1">
+					<span className="co-plusone-bubble">+1</span>
+					<span className="co-plusone-avatars">
+						{plus.map((reaction) => {
+							const employee = roster[reaction.employee_id];
+							const name = employee ? ct(employee.name) : reaction.employee_id;
+							return (
+								<span className="co-plusone-avatar" key={reaction.employee_id} title={name} aria-label={name}>
+									<Avatar avatar={employee?.avatar ?? null} name={employee?.name ?? reaction.employee_id} size="s18" />
+								</span>
+							);
+						})}
+					</span>
+				</div>
+			)}
+		</>
 	);
 }
 

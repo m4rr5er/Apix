@@ -63,6 +63,7 @@ export function App() {
   const currentRoomId = useAtomValue(currentRoomIdAtom);
   const [notebook, setNotebook] = useAtom(notebookOpenAtom);
   const splashPhase = useAtomValue(splashPhaseAtom);
+  const shellReady = splashPhase === "exit" || splashPhase === "done";
   const [, loadProjects] = useAtom(loadProjectsAtom);
   const [, loadSessions] = useAtom(loadSessionsAtom);
   const [, loadSettings] = useAtom(loadSettingsAtom);
@@ -93,15 +94,17 @@ export function App() {
   const setPending = useSetAtom(pendingMemoriesAtom);
   const setPendingError = useSetAtom(pendingErrorAtom);
   useEffect(() => {
+    if (!shellReady) return;
     let live = true;
     void companyApi.pendingMemories().then(rows => {
       if (live) { setPending(rows); setPendingError(""); }
     }).catch(error => { if (live) setPendingError(String(error)); });
     return () => { live = false; };
-  }, [inboxRevision, setPending, setPendingError]);
+  }, [shellReady, inboxRevision, setPending, setPendingError]);
   const bumpCompany = useSetAtom(companyRevisionAtom);
   const bumpEmployees = useSetAtom(employeesRevisionAtom);
   useEffect(() => {
+    if (!shellReady) return;
     let un: (() => void) | undefined;
     void listen<{ kind?: string }>("company://changed", (ev) => {
       const kind = ev.payload?.kind ?? "";
@@ -115,18 +118,22 @@ export function App() {
       un = fn;
     });
     return () => un?.();
-  }, [bumpCompany, refreshInbox, bumpEmployees]);
+  }, [shellReady, bumpCompany, refreshInbox, bumpEmployees]);
 
   useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+  useEffect(() => {
+    if (!shellReady) return;
     void loadProjects();
     void loadSessions();
-    void loadSettings();
-  }, [loadProjects, loadSessions, loadSettings]);
+  }, [shellReady, loadProjects, loadSessions]);
 
   // 数字员工缓存预热：队列泵、草稿首次 spawn 都可能发生在会话页挂载之前，
   // 缓存空着会让已绑定的身份静默退化成通用助手。开机取一次，公司库变更再刷新。
   const employeesRev = useAtomValue(employeesRevisionAtom);
   useEffect(() => {
+    if (!shellReady) return;
     void companyApi
       .listEmployees()
       .then((list) => {
@@ -134,13 +141,14 @@ export function App() {
         pruneEmployeeBindings(list.map((e) => e.id));
       })
       .catch(() => undefined);
-  }, [employeesRev]);
+  }, [shellReady, employeesRev]);
 
   // The mid-turn queue must drain even when its session is not on screen — the
   // pump listens at module scope (idempotent; StrictMode-safe by that guard).
   useEffect(() => {
+    if (!shellReady) return;
     startQueuePump();
-  }, []);
+  }, [shellReady]);
 
   // theme lives on <html data-theme> — every token override and the brand
   // crossfade key off it; settings.theme is the persisted source of truth.
@@ -148,16 +156,23 @@ export function App() {
   // (permanent transitions would drag every hover to 400ms)
   const theme = useAtomValue(themeAtom);
   const prevTheme = useRef(theme);
+  const themeSyncRef = useRef(false);
   useEffect(() => {
     const root = document.documentElement;
-    const first = prevTheme.current === theme && root.dataset.theme !== theme;
+    if (!themeSyncRef.current) {
+      themeSyncRef.current = true;
+      prevTheme.current = theme;
+      root.dataset.theme = theme;
+      return;
+    }
+    if (prevTheme.current === theme) return;
     prevTheme.current = theme;
     // diagonal circular reveal (top-left → bottom-right) via view transitions:
     // the screenshots carry the metamorphosis so live colors must SNAP — the
     // 400ms crossfade class would double-expose the wipe, it stays off.
     // no support → fall back to the surface crossfade.
     const vt = document.startViewTransition?.bind(document);
-    if (vt && !first) {
+    if (vt) {
       // theme-vt suppresses the switch's own transitions for the flip — the
       // capture must show the FINAL state (thumb slid, sun up) because the
       // live animation is invisible under the snapshot overlay anyway; the
@@ -168,6 +183,10 @@ export function App() {
       root.classList.add("theme-vt");
       const t = vt(() => {
         root.dataset.theme = theme;
+        // The live liquid toggle snaps its thumb to the destination inside the
+        // VT callback so the new snapshot is captured at the end position; the
+        // UA view-transition group then glides old→new on the wipe's clock.
+        window.dispatchEvent(new Event("apix-theme-vt-swap"));
       });
       t.finished.finally(() => {
         vtDepth -= 1;
@@ -193,13 +212,13 @@ export function App() {
     update();window.addEventListener('apix-room-times',update);
     return ()=>window.removeEventListener('apix-room-times',update);
   },[]);
-  const shellReady = splashPhase === "exit" || splashPhase === "done";
 
   return (
     <div className="app-root">
       <Splash />
       <TooltipLayer />
-      <div className={`app-shell ${shellReady ? "app-shell-visible" : ""}`} style={notebook ? {display:"none"} : undefined}>
+      {shellReady && (
+      <div className="app-shell app-shell-visible" style={notebook ? {display:"none"} : undefined}>
         <Sidebar />
         <div className="app-col">
           {!notebook && <TitleBar />}
@@ -221,9 +240,10 @@ export function App() {
           </main>
         </div>
       </div>
-      {notebook && <Suspense fallback={<div className="page-suspense" />}><DocsPage /></Suspense>}
-      <SecurityApprovalLayer />
-      <AutoCheck />
+      )}
+      {shellReady && notebook && <Suspense fallback={<div className="page-suspense" />}><DocsPage /></Suspense>}
+      {shellReady && <SecurityApprovalLayer />}
+      {shellReady && <AutoCheck />}
       <ExitGuard />
       <WindowResizeHandles />
     </div>

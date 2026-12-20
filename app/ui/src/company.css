@@ -27,6 +27,55 @@
 .co-sub { margin-top: 5px; font-size: var(--fs-meta, 12px); color: var(--fg-50); }
 .co-actions { display: flex; align-items: center; gap: var(--s2); flex: 0 0 auto; }
 
+.co-reactions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 6px;
+	padding-left: 2px;
+}
+.co-reaction {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--bg-3);
+	color: var(--fg-70);
+	font-size: 12px;
+	line-height: 1;
+	animation: co-reaction-in 180ms var(--ease) both;
+}
+.co-reaction:hover {
+	border-color: var(--line-strong);
+	background: color-mix(in srgb, var(--fg-100) 8%, var(--bg-3));
+}
+.co-reaction-emoji { font-size: 13px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Symbol", sans-serif; }
+.co-plusone { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-left: 2px; animation: co-reaction-in 180ms var(--ease) both; }
+.co-plusone-bubble {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: 12px 12px 12px 4px;
+  background: var(--bg-3); color: var(--fg-70); font-size: 12px; font-weight: 600; line-height: 1;
+}
+.co-plusone-avatars { display: flex; align-items: center; gap: 4px; }
+.co-plusone-avatar { display: inline-flex; animation: co-reaction-in 180ms var(--ease) both; }
+.co-reaction-count { font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--fg-50); }
+@keyframes co-reaction-in {
+	from { opacity: 0; transform: scale(.86) translateY(2px); }
+	to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .co-reaction, .co-plusone, .co-plusone-avatar { animation: none; } }
+
+.co-intake-goal.is-clamped {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+}
+
 .co-btn {
 	display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 	height: 28px; padding: 0 11px; border-radius: var(--radius-sm);
@@ -251,6 +300,26 @@
 .co-me { display: flex; justify-content: flex-end; }
 .co-bubble-me { white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-time { margin-top: 3px; text-align: right; font-size: 10.5px; color: var(--fg-50); }
+
+/* New bubbles enter from the side they belong to: owner from below-right,
+   colleague from below-left. Only transform/opacity; never replay history. */
+.co-me.is-fresh {
+  animation: co-bubble-send 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.co-turn .reply-bubble.is-entering {
+  animation: co-bubble-receive 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes co-bubble-send {
+  0% { opacity: 0; transform: translate3d(6px, 12px, 0); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes co-bubble-receive {
+  0% { opacity: 0; transform: translate3d(-4px, 8px, 0); }
+  100% { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .co-me.is-fresh, .co-turn .reply-bubble.is-entering { animation: none; }
+}
 
 .co-turn { display: flex; gap: 9px; }
 .co-turn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }

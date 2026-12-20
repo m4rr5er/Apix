@@ -54,10 +54,11 @@ impl CompanyStore {
                 .as_ref()
                 .filter(|t| delivered(t))
                 .ok_or("Missing delivery")?;
-            if !r.employee_ids.contains(&t.employee_id)
+            let leader_reviewer = p.plan.is_leader_reviewer(&r) && p.plan.is_reviewer(&t.employee_id);
+            if (!r.employee_ids.contains(&t.employee_id) && !leader_reviewer)
                 || self
                     .get_employee(&t.employee_id)?
-                    .is_none_or(|e| !e.executor())
+                    .is_none_or(|e| !(e.executor() || (leader_reviewer && e.leader())))
             {
                 return Err("Member unavailable".into());
             }
@@ -214,6 +215,39 @@ impl CompanyStore {
         Ok(true)
     }
 }
+impl CompanyStore {
+    /// Leader review already checked the delivery text; for ordinary local
+    /// workspace tasks that is completion. Seal the packet silently and mark
+    /// the plan complete without a manual submit/sign-off step.
+    pub(in crate::core::company) fn complete_reviewed_delivery(
+        &self,
+        room: &str,
+        p: &BoardPlan,
+        evidence: &str,
+        message_id: &str,
+    ) -> Result<(), String> {
+        let quality = self.quality_report(room, p)?;
+        let digest = if p.plan.delivery_owner.is_some() {
+            let packet = self.packet(room, p, quality.as_ref())?;
+            let raw = packet.to_string();
+            let digest = fingerprint(&raw);
+            if self.saved_packet(room, p)?.is_none() {
+                let owner = p.plan.delivery_owner.as_deref().ok_or("Missing delivery owner")?;
+                self.conn
+                    .execute(
+                        "INSERT INTO work_deliveries(room,plan_id,rev,owner,digest,manifest,message,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![room, p.plan.id, p.rev, owner, digest, raw, message_id, now_ms()],
+                    )
+                    .map_err(db)?;
+            }
+            Some(digest)
+        } else {
+            None
+        };
+        self.accept_packet(room, &p.plan.id, p.rev, evidence, digest.as_deref())
+    }
+}
+
 impl CompanyService {
     pub fn submit_delivery(
         &self,

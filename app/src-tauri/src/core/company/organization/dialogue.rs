@@ -1,5 +1,6 @@
 //! Tool-free, bounded leader conversations. Never spawn an agent in a workspace.
 use super::*;
+use super::super::communication::{ensure_owner_mention, normalize_lines, owner_mention};
 use crate::core::pihost::PiHostManager;
 use std::time::Duration;
 
@@ -66,7 +67,25 @@ impl CompanyStore {
             return Err("Leader reply exceeds limit".into());
         }
         let reply: Reply = serde_json::from_str(raw).map_err(|_| "Invalid leader response")?;
-        let body = super::super::communication::compose(&reply.lines, 4, reply.visual, reply.draft.is_none())?;
+        let mut lines = normalize_lines(&reply.lines, 3, 72);
+        if lines.is_empty() {
+            lines.push("我在，请继续说。".into());
+        }
+        let source_for_language = self.trigger(&room.id, &t.trigger_message_id)?;
+        let chinese = source_for_language
+            .body
+            .chars()
+            .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let mention = owner_mention(room.team.as_ref().and_then(|team| team.address.as_deref()), chinese);
+        ensure_owner_mention(&mut lines, &mention);
+        let conversation = reply.draft.is_none();
+        let body = match super::super::communication::compose(&lines, 3, reply.visual.clone(), conversation) {
+            Ok(body) => body,
+            Err(_) if conversation && reply.visual.is_some() => {
+                super::super::communication::compose(&lines, 3, None, true)?
+            }
+            Err(error) => return Err(error),
+        };
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let live = self.get_room(&room.id)?.ok_or("Missing room")?;
         let staff = self.get_employee(&e.id)?.ok_or("Missing employee")?;

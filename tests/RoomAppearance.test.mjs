@@ -3,7 +3,7 @@ import test from "node:test";
 import { loadTsCommonJs } from "./helpers/loadTsCommonJs.mjs";
 
 const { coverSource, cropSquare, avatarKey } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
-const { roleCard, rollPortrait, samplePortrait, uploadedPortrait, chatLines, filterChat, visibleChat } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
+const { roleCard, rollPortrait, samplePortrait, uploadedPortrait, chatLines, filterChat, visibleChat, typingTurns } = loadTsCommonJs("app/ui/src/roomAppearance.ts");
 const hr = { id: "builtin-hr", avatar: { style: "personas", seed: "HR", options: { radius: 10 } } };
 const next = { ...hr, avatar: { ...hr.avatar, options: { radius: 20 } } };
 
@@ -62,11 +62,15 @@ test("dispatch anchors leave chat, while user-visible system notices remain", ()
 		{ id: "plan", author_kind: "system", body: "1 · 陈屿 · 确认范围" },
 		{ id: "reply", author_kind: "employee", body: "范围已确认", turn_id: "t1" },
 		{ id: "stop", author_kind: "system", body: "已请求停止，已发出的操作需核对。" },
-		{ id: "later", author_kind: "system", body: "v2 · 离线报表" },
+		{ id: "later", author_kind: "system", body: "已暂停，等待人工核对。" },
 	];
 	const turns = [{ id: "t1", trigger_message_id: "plan", status: "done" }];
 	assert.deepEqual(
 		visibleChat(rows, turns).map((m) => m.id),
+		["reply", "stop", "later"],
+	);
+	assert.deepEqual(
+		visibleChat([...rows, { id: "rev", author_kind: "system", body: "v2 · 离线报表" }], turns).map((m) => m.id),
 		["reply", "stop", "later"],
 	);
 	assert.deepEqual(
@@ -106,4 +110,25 @@ test("a labeled HR proposal preserves the intro and all fields without inventing
 test("uploaded covers crop a centered square without stretching", () => {
 	assert.deepEqual([...cropSquare(900, 500)], [200, 0, 500, 500]);
 	assert.deepEqual([...cropSquare(600, 800)], [0, 100, 600, 600]);
+});
+
+test("managed task and review turns do not render chat typing dots", () => {
+	const turns = [
+		{ id: "task", chain_id: "plan", trigger_message_id: "sys", status: "running" },
+		{ id: "review", chain_id: "plan", trigger_message_id: "sys2", status: "queued" },
+		{ id: "chat", chain_id: "owner-msg", trigger_message_id: "owner-msg", status: "running" },
+	];
+	const rows = [
+		{ id: "sys", author_kind: "system" },
+		{ id: "sys2", author_kind: "system" },
+		{ id: "owner-msg", author_kind: "owner" },
+	];
+	assert.deepEqual(
+		typingTurns(turns, rows, ["plan"]).map((t) => t.id),
+		["chat"],
+	);
+	assert.deepEqual(
+		typingTurns(turns, rows).map((t) => t.id),
+		["chat"],
+	);
 });

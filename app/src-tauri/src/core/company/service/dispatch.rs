@@ -201,6 +201,11 @@ impl CompanyService {
             .map(|(_, x)| x);
         let local = live.iter().filter(|t| t.room_id == room_id).count()
             + draining.clone().filter(|x| x.room_id == room_id).count();
+        let local_chains: HashSet<String> = live
+            .iter()
+            .filter(|t| t.room_id == room_id)
+            .map(|t| t.chain_id.clone())
+            .collect();
         if available_slots(
             room.parallel_limit,
             local as u32,
@@ -241,7 +246,6 @@ impl CompanyService {
                 )
                 .map_err(|e| e.to_string())?;
         if store.directory_held(&directory)?
-            || (local > 0 && exclusive)
             || pool
                 .values()
                 .any(|t| t.room_id != room_id && overlap(&directory, &t.directory))
@@ -283,14 +287,29 @@ impl CompanyService {
                     .is_some_and(|team| team.leader == t.employee_id)
                     && store.manager(&t.employee_id).is_ok()
             } else {
-                room.employee_ids.contains(&t.employee_id)
-                    && store.get_employee(&t.employee_id)?.is_some()
+                let leader_review =
+                    store.is_leader_review_turn(&room.id, &t.chain_id, &t.employee_id)?;
+                (room.employee_ids.contains(&t.employee_id)
+                    && store.get_employee(&t.employee_id)?.is_some())
+                    || (leader_review
+                        && store
+                            .get_employee(&t.employee_id)?
+                            .is_some_and(|e| e.leader()))
             };
             if !eligible {
                 t.status = TurnStatus::Blocked;
                 t.error = Some("Assignee unavailable".into());
                 t.ended_at = Some(now_ms());
                 store.update_turn(&t)?;
+                continue;
+            }
+            // A shared explicit workspace still runs different plans/chat
+            // serially, but independent nodes of the same approved plan may
+            // run in parallel in the same dependency wave.
+            if exclusive
+                && t.reason != TurnReason::Leader
+                && local_chains.iter().any(|chain| chain != &t.chain_id)
+            {
                 continue;
             }
             if !store.execution_ready(&t)? {

@@ -71,6 +71,18 @@
   --err: #f87171;
   --info: #60a5fa;
   --thinking: #818cf8;
+  /* dedicated tool-call colors (dark) */
+  --tool-read: #7dd3fc;
+  --tool-search: #5eead4;
+  --tool-write: #86efac;
+  --tool-edit: #d8b4fe;
+  --tool-run: #fb923c;
+  --tool-web: #93c5fd;
+  --tool-image: #f9a8d4;
+  --tool-agent: #c4b5fd;
+  --tool-budget: #facc15;
+  --tool-danger: #cbd5e1;
+  --tool-other: #cbd5e1;
 
   /* ---- borders: white ink at three alphas (v1) ---- */
   --line: rgba(255, 255, 255, 0.09);
@@ -199,6 +211,18 @@ html[data-theme="light"] {
   --err: #b42318;
   --info: #0e7490;
   --thinking: #6454a8;
+  /* dedicated tool-call colors (light, AA on paper surfaces) */
+  --tool-read: #0369a1;
+  --tool-search: #0f766e;
+  --tool-write: #15803d;
+  --tool-edit: #7e22ce;
+  --tool-run: #c2410c;
+  --tool-web: #1d4ed8;
+  --tool-image: #be185d;
+  --tool-agent: #6d28d9;
+  --tool-budget: #a16207;
+  --tool-danger: #475569;
+  --tool-other: #475569;
 
   /* borders invert to black ink at three alphas (v1 values) */
   --line: rgba(13, 13, 13, 0.13);

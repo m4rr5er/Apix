@@ -135,10 +135,10 @@ createInterface({input:process.stdin}).on('line',line=>{
         [
             "@xu Width?",
             "@chen 960 px",
-            "candidate 1",
+            "@项目经理 Done",
             "@chen Width?",
             "@xu 960 px",
-            "candidate 2"
+            "@项目经理 Done"
         ]
     );
     assert_eq!(svc.list_turns("r").unwrap().len(), 2);

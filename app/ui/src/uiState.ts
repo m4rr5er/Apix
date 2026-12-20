@@ -100,3 +100,36 @@ export function writeCurrentRoomId(storage: StorageLike | null | undefined, room
 	}
 	return value;
 }
+
+// ---- theme preference cache -------------------------------------------------
+// The backend settings file is loaded asynchronously; the splash must already
+// know dark/light at first paint, so every confirmed setting is mirrored here.
+export type ThemePref = "dark" | "light" | "system";
+export type EffectiveTheme = "dark" | "light";
+export const THEME_PREF_KEY = "apix.ui.theme";
+
+export function normalizeThemePref(raw: string | null | undefined): ThemePref {
+	return raw === "light" || raw === "system" ? raw : "dark";
+}
+
+export function readThemePref(storage: StorageLike | null | undefined): ThemePref {
+	try {
+		return normalizeThemePref(storage?.getItem(THEME_PREF_KEY));
+	} catch {
+		return "dark";
+	}
+}
+
+export function writeThemePref(pref: ThemePref, storage: StorageLike | null | undefined): ThemePref {
+	const value = normalizeThemePref(pref);
+	try {
+		storage?.setItem(THEME_PREF_KEY, value);
+	} catch {
+		/* private mode — in-memory state still applies */
+	}
+	return value;
+}
+
+export function resolveThemePref(pref: ThemePref, prefersLight: boolean): EffectiveTheme {
+	return pref === "light" || (pref === "system" && prefersLight) ? "light" : "dark";
+}

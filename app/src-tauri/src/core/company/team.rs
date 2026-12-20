@@ -2,7 +2,7 @@
 //! project grant or queued draft just because the management binding changed.
 mod brief;
 use super::{service::CreateRoomInput, store::now_ms, types::*, CompanyService, CompanyStore};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -46,6 +46,56 @@ pub(super) fn migrate(tx: &Connection) -> Result<(), String> {
  OR EXISTS(SELECT 1 FROM work_dispatches x JOIN turns t ON t.id=x.turn_id LEFT JOIN work_settlements z ON z.turn_id=x.turn_id LEFT JOIN work_directories d ON d.turn_id=x.turn_id WHERE t.room_id=r.id AND z.turn_id IS NULL AND COALESCE(d.phase,'')!='reviewed'))
  FROM rooms r WHERE kind='group' AND json_valid(employee_ids) AND NOT EXISTS(SELECT 1 FROM json_each(employee_ids) WHERE value=?2)",[LEADER_ID,HR_EMPLOYEE_ID]).map_err(db)?;
     tx.pragma_update(None, "user_version", 3).map_err(db)
+}
+
+fn readdress_preview(text: &str, old: Option<&str>, new: Option<&str>, reserved: &[String]) -> String {
+    let chinese = text
+        .chars()
+        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    let next = new
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| if chinese { "老板".into() } else { "Boss".into() });
+    let mut names: Vec<String> = Vec::new();
+    if let Some(old) = old.map(str::trim).filter(|value| !value.is_empty()) {
+        names.push(old.to_string());
+    }
+    for name in ["老板", "Boss"] {
+        if !names.iter().any(|existing| existing == name) {
+            names.push(name.to_string());
+        }
+    }
+    for name in &names {
+        if let Some(rest) = text.strip_prefix(&format!("@{}", name)) {
+            if rest
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || "，,：:！!。.".contains(c))
+            {
+                return format!("@{}{}", next, rest);
+            }
+        }
+    }
+    for name in &names {
+        if let Some(rest) = text.strip_prefix(name) {
+            if rest.chars().next().is_some_and(|c| "，,：:".contains(c)) {
+                return format!("{}{}", next, rest);
+            }
+        }
+    }
+    // Legacy previews may predate the address snapshot; only rewrite a leading
+    // @mention when it is not a known member/leader name.
+    if let Some(rest) = text.strip_prefix('@') {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || "，,：:！!。.".contains(c))
+            .unwrap_or(rest.len());
+        let token = &rest[..end];
+        if !token.is_empty() && !reserved.iter().any(|name| name == token) {
+            return format!("@{}{}", next, &rest[end..]);
+        }
+    }
+    text.to_string()
 }
 
 pub(super) fn address(raw: &str) -> Result<Option<String>, String> {
@@ -205,9 +255,36 @@ impl CompanyStore {
         let t = r.team.as_ref().ok_or("群聊不可用")?;
         match action {
             TeamAction::Address { revision, value } => {
-                let changed=tx.execute("UPDATE room_teams SET address=?1,revision=revision+1 WHERE room=?2 AND revision=?3",params![address(&value)?,room,revision]).map_err(db)?;
+                let next_address = address(&value)?;
+                let changed=tx.execute("UPDATE room_teams SET address=?1,revision=revision+1 WHERE room=?2 AND revision=?3",params![next_address,room,revision]).map_err(db)?;
                 if changed != 1 {
                     return Err("称呼已改变，请重新打开设置".into());
+                }
+                let preview: Option<String> = tx
+                    .query_row("SELECT last_preview FROM rooms WHERE id=?1", [room], |row| row.get(0))
+                    .optional()
+                    .map_err(db)?
+                    .flatten();
+                if let Some(preview) = preview {
+                    let mut reserved: Vec<String> = Vec::new();
+                    if let Some(leader) = self.get_employee(&t.leader)? {
+                        reserved.push(leader.name);
+                    }
+                    for id in &r.employee_ids {
+                        if let Some(person) = self.get_employee(id)? {
+                            reserved.push(person.name);
+                        }
+                    }
+                    let updated = readdress_preview(
+                        &preview,
+                        t.address.as_deref(),
+                        next_address.as_deref(),
+                        &reserved,
+                    );
+                    if updated != preview {
+                        tx.execute("UPDATE rooms SET last_preview=?1 WHERE id=?2", params![updated, room])
+                            .map_err(db)?;
+                    }
                 }
             }
             TeamAction::Preview { next } => return self.transfer_snapshot(&r, &next),

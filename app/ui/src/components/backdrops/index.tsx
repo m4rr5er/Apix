@@ -117,10 +117,16 @@ const FILL: CSSProperties = { minWidth: 0, minHeight: 0 };
 /// feel curated rather than dice-rolled, and every variant gets its turn.
 let rotation: BackdropVariant[] | null = null;
 let rotationIdx = 0;
-function roll(): BackdropVariant {
+const epochPicks = new Map<number, BackdropVariant>();
+/// One committed pick per draft epoch. Loading-state remounts and StrictMode
+/// double renders must observe the same variant instead of advancing the deck.
+function roll(epoch: number): BackdropVariant {
+	const cached = epochPicks.get(epoch);
+	if (cached) return cached;
 	if (!rotation) rotation = shuffledRotation();
 	const pick = rotation[rotationIdx % rotation.length];
 	rotationIdx++;
+	epochPicks.set(epoch, pick);
 	return pick;
 }
 
@@ -152,7 +158,7 @@ function deepMix(a: unknown, b: unknown, t: number): unknown {
 
 export function NewChatBackdrop({ theme, variant: pinned }: { theme: BackdropTheme; variant?: BackdropVariant }) {
 	const epoch = useAtomValue(backdropEpochAtom);
-	const rolled = useMemo(roll, [epoch]);
+	const rolled = useMemo(() => roll(epoch), [epoch]);
 	const variant = pinned ?? rolled;
 
 	// continuous palette blending: on theme change the palette itself lerps

@@ -67,6 +67,7 @@ export type Room = {
 export type Mention = { kind: "employee"; id: string; name: string } | { kind: "all" };
 
 export type Intake = {scope:string; stale?:boolean} & ({kind:"plan";plan:import("./workbench/policy").Plan;assistance?:import("./workbench/policy").HelpSuggestion[]}|{kind:"revise";id:string;rev:number;change:string});
+export type MessageReaction = { emoji: string; employee_id: string };
 export type Message = {
  proposal?:Intake;
  address?:string;
@@ -78,6 +79,7 @@ export type Message = {
 	author_id: string | null;
 	body: string;
 	mentions: Mention[];
+	reactions?: MessageReaction[];
 	image_reader?: string | null;
 	reply_picture?: string;
 	turn_id: string | null;

@@ -6,7 +6,7 @@
 //! Performance gate: scan 1000 sessions in <500ms.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -673,6 +673,12 @@ pub enum HistoryEntry {
         level: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        /// assistant messages that also emit toolCall blocks are interim
+        /// narration inside the process group, never the final reply.
+        #[serde(default)]
+        has_tool_call: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
     },
     /// The turn's full stop: the operator ended this themselves. dual-form
     /// detection below — structured fields only, never copy-matching alone.
@@ -749,11 +755,87 @@ pub fn read_tool_image(path: &Path, tool_call_id: &str) -> Option<serde_json::Va
     None
 }
 
+fn extract_line_meta(line: &str) -> Option<(String, Option<String>)> {
+    let mut id = extract_light_field(line, "id");
+    let mut parent = extract_light_field(line, "parentId");
+    if id.is_none() {
+        // Extension-written custom lines serialize their data payload first;
+        // metadata lives at the end, outside the fast prefix window.
+        const PARSE_FALLBACK_CAP: usize = 8 * 1024 * 1024;
+        if line.len() <= PARSE_FALLBACK_CAP {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                id = v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string());
+                parent = v.get("parentId").and_then(|x| x.as_str()).map(|s| s.to_string());
+            }
+        }
+    }
+    let id = id?;
+    if id.is_empty() {
+        return None;
+    }
+    let parent = parent.filter(|p| !p.is_empty());
+    Some((id, parent))
+}
+
+/// Rough output count for one JSONL message line, used only to decide how far
+/// back the tail reader must go. Over/under-counting by a few entries is safe:
+/// the final pass applies the exact `max` cap.
+fn estimate_history_outputs(line: &str) -> usize {
+    if !line.contains("\"type\":\"message\"") {
+        return 0;
+    }
+    if line.contains("\"role\":\"toolResult\"") {
+        return 0;
+    }
+    if line.contains("\"role\":\"assistant\"") {
+        let mut n = line.matches("\"type\":\"toolCall\"").count()
+            + line.matches("\"type\":\"thinking\"").count();
+        if line.contains("\"type\":\"text\",\"text\":\"") && !line.contains("\"type\":\"text\",\"text\":\"\"") {
+            n += 1;
+        }
+        if line.contains("\"stopReason\":\"aborted\"") {
+            n += 1;
+        }
+        return n.max(if line.contains("\"content\":[]") { 0 } else { 1 });
+    }
+    if line.contains("\"role\":\"user\"") {
+        return 1;
+    }
+    0
+}
+
+fn ingest_chunk_lines(
+    region: &[u8],
+    map: &mut std::collections::HashMap<String, (Option<String>, String)>,
+    leaf: &mut Option<String>,
+) {
+    for raw in region.split(|&b| b == b'\n').rev() {
+        let raw = if raw.last() == Some(&b'\n') { &raw[..raw.len() - 1] } else { raw };
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(raw) else { continue };
+        let Some((id, parent)) = extract_line_meta(text) else { continue };
+        if leaf.is_none() {
+            *leaf = Some(id.clone());
+        }
+        map.entry(id).or_insert((parent, text.to_string()));
+    }
+}
+
+fn history_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(PathBuf, usize), (u64, Option<SystemTime>, Vec<HistoryEntry>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(PathBuf, usize), (u64, Option<SystemTime>, Vec<HistoryEntry>)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 /// Read timeline entries from a session JSONL: user/assistant text, thinking
 /// blocks, and tool calls paired with their results.
 ///
-/// Files grow to tens of MB in real usage — stream line-by-line, parse only
-/// `"type":"message"` lines, keep at most the last `max` entries (tail-biased).
+/// Files grow to tens of MB+ in real usage. Walk the active parent chain
+/// backwards from the tail in 4MB chunks and stop once enough output potential
+/// is collected, then parse only those tail chain lines forward — giant old
+/// history never gets re-read or re-parsed on every session switch.
 pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
     #[derive(Deserialize)]
     struct Line {
@@ -782,60 +864,106 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
         error_message: Option<String>,
     }
 
-    // pi sessions are TREES, not linear logs: every line carries id+parentId,
-    // and tree navigation (revert/delete) leaves the abandoned branch in the
-    // file. the active timeline is the ancestor chain of the file's LAST line —
-    // linear reading would resurrect dead branches. two passes keep memory flat
-    // on 90MB+ production sessions: pass 1 extracts only id/parentId from each
-    // line's small prefix (ids precede the heavy content), pass 2 full-parses
-    // just the lines that landed on the active chain.
-    let light = scan_line_light(path);
-    if light.is_empty() {
+    if max == 0 {
         return Vec::new();
     }
-
-    // walk the parent chain backwards from the last line — the active branch.
-    let parents: std::collections::HashMap<&str, Option<&str>> =
-        light.iter().map(|l| (l.id.as_str(), l.parent.as_deref())).collect();
-    let mut chain: Vec<&str> = Vec::new();
-    {
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        let mut cur: Option<&str> = light.last().map(|l| l.id.as_str());
-        while let Some(id) = cur {
-            if !seen.insert(id) {
-                break; // corrupt file with a parent cycle — stop rather than spin
-            }
-            chain.push(id);
-            if chain.len() > light.len() + 1 {
-                break;
-            }
-            cur = parents.get(id).copied().flatten();
-        }
-        chain.reverse();
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(_) => return Vec::new(),
+    };
+    let file_len = meta.len();
+    if file_len == 0 {
+        return Vec::new();
     }
-    // tail-bias: only the last `max` chain entries can render — earlier members
-    // are dropped before any content extraction, so giant sessions stay cheap.
-    let chain_set: std::collections::HashSet<&str> = chain.iter().copied().collect();
-
-    let file = match fs::File::open(path) {
+    let file_modified = meta.modified().ok();
+    let cache_key = (path.to_path_buf(), max);
+    if let Ok(cache) = history_cache().lock() {
+        if let Some((cached_len, cached_modified, entries)) = cache.get(&cache_key) {
+            if *cached_len == file_len && *cached_modified == file_modified {
+                return entries.clone();
+            }
+        }
+    }
+    let mut file = match fs::File::open(path) {
         Ok(f) => f,
         Err(_) => return Vec::new(),
     };
+
+    // Reverse tail read: active branch = parent chain of the last line.
+    // Collect tail lines in chunks until the chain yields enough potential
+    // output entries (max + small margin), then parse just this chain tail.
+    const TAIL_CHUNK: u64 = 4 * 1024 * 1024;
+    const OUTPUT_MARGIN: usize = 32;
+    let max_outputs = max.saturating_add(OUTPUT_MARGIN);
+    let mut line_map: std::collections::HashMap<String, (Option<String>, String)> =
+        std::collections::HashMap::new();
+    let mut leaf: Option<String> = None;
+    let mut carry: Vec<u8> = Vec::new();
+    let mut pos = file_len;
+    let mut cursor: Option<String> = None;
+    let mut started = false;
+    let mut potential = 0usize;
+    let mut chain_rev: Vec<String> = Vec::new();
+    while pos > 0 {
+        let start = pos.saturating_sub(TAIL_CHUNK);
+        let mut buf = vec![0u8; (pos - start) as usize];
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut buf).is_err() {
+            break;
+        }
+        if !carry.is_empty() {
+            buf.extend_from_slice(&carry);
+            carry.clear();
+        }
+        if start > 0 {
+            if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                carry = buf[..nl].to_vec();
+                ingest_chunk_lines(&buf[nl + 1..], &mut line_map, &mut leaf);
+            } else {
+                carry = buf;
+            }
+        } else {
+            ingest_chunk_lines(&buf, &mut line_map, &mut leaf);
+        }
+        pos = start;
+        if !started {
+            if let Some(id) = leaf.clone() {
+                cursor = Some(id);
+                started = true;
+            }
+        }
+        if started {
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            while potential < max_outputs {
+                let Some(id) = cursor.clone() else { break };
+                if !seen.insert(id.clone()) {
+                    // corrupt parent cycle — stop safely
+                    cursor = None;
+                    break;
+                }
+                let Some((parent, raw)) = line_map.get(&id) else { break };
+                let raw = raw.clone();
+                let parent = parent.clone();
+                potential += estimate_history_outputs(&raw);
+                chain_rev.push(raw);
+                cursor = parent;
+            }
+            if cursor.is_none() || potential >= max_outputs {
+                break;
+            }
+        }
+    }
+    if chain_rev.is_empty() {
+        return Vec::new();
+    }
+    chain_rev.reverse();
     let mut out: Vec<HistoryEntry> = Vec::new();
     // toolCall id → index in `out`, for pairing results into their call entry.
     let mut tool_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for line in BufReader::new(file).lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break,
-        };
+    for line in chain_rev {
         if !line.contains("\"type\":\"message\"") {
             continue;
         }
         let id = extract_light_field(&line, "id").unwrap_or_default();
-        if !chain_set.contains(id.as_str()) {
-            continue;
-        }
         let ts = extract_light_field(&line, "timestamp");
         let parsed: Line = match serde_json::from_str(&line) {
             Ok(p) => p,
@@ -889,6 +1017,11 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
         }
 
         let mut text = String::new();
+        // Tool calls of one assistant message are appended after the message text
+        // (thinking -> interim text -> tools) so a reloaded mid-turn file keeps the
+        // same order as the live stream instead of rendering tool rows before text.
+        let mut pending_tools: Vec<(String, HistoryEntry)> = Vec::new();
+        let mut has_tool_call = false;
         if let Some(serde_json::Value::Array(parts)) = msg.content {
             for part in parts {
                 let ptype = part.get("type").and_then(|t| t.as_str()).unwrap_or("");
@@ -911,13 +1044,13 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                         }
                     }
                     "toolCall" => {
+                        has_tool_call = true;
                         let id = part.get("id").and_then(|t| t.as_str()).unwrap_or("").to_string();
                         let name = part.get("name").and_then(|t| t.as_str()).unwrap_or("tool").to_string();
                         let args = part.get("arguments").cloned().unwrap_or(serde_json::Value::Null);
                         let summary = summarize_tool_args(&name, &args);
-                        let idx = out.len();
-                        out.push(HistoryEntry::Tool {
-                            id: id.clone(),
+                        pending_tools.push((id.clone(), HistoryEntry::Tool {
+                            id,
                             name,
                             summary,
                             args: cap_tool_args(&args),
@@ -925,16 +1058,14 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                             is_error: false,
                             duration_ms: None,
                             has_image: false,
-                        });
-                        if !id.is_empty() {
-                            tool_index.insert(id, idx);
-                        }
+                        }));
                     }
                     _ => {}
                 }
             }
         }
         let is_assistant = role == "assistant";
+        let stop_reason = msg.stop_reason.clone();
         if !text.trim().is_empty() {
             out.push(HistoryEntry::Message {
                 provider: msg.provider.clone(),
@@ -945,7 +1076,16 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                 text,
                 entry_id: if id.is_empty() { None } else { Some(id) },
                 timestamp: ts,
+                has_tool_call,
+                stop_reason,
             });
+        }
+        for (tool_id, entry) in pending_tools {
+            let idx = out.len();
+            out.push(entry);
+            if !tool_id.is_empty() {
+                tool_index.insert(tool_id, idx);
+            }
         }
         // aborted-turn marker — dual-form for pi version drift: modern pi
         // writes stopReason "aborted"; 2026-11 era wrote "error" with the
@@ -960,11 +1100,12 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                 out.push(HistoryEntry::Aborted {});
             }
         }
-        while out.len() > max {
-            // Tail-biased cap: drop oldest. Vec::remove(0) is O(n) but n is
-            // small (cap 500) and sessions rarely exceed it in practice.
-            out.remove(0);
-        }
+    }
+    // Tail-biased cap AFTER pairing: dropping entries during the loop would
+    // leave tool_index pointing at shifted rows and lose late tool results.
+    if out.len() > max {
+        let drop = out.len() - max;
+        out.drain(0..drop);
     }
     // sidecar merge: live-settled thinking durations keyed by fnv1a(text).
     // the sidecar is OUR annotation, never pi's data — co-located so it
@@ -980,6 +1121,12 @@ pub fn read_session_history(path: &Path, max: usize) -> Vec<HistoryEntry> {
                 }
             }
         }
+    }
+    if let Ok(mut cache) = history_cache().lock() {
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(cache_key, (file_len, file_modified, out.clone()));
     }
     out
 }
@@ -1189,6 +1336,80 @@ mod tests {
         // The Phase 2 performance gate.
         assert!(elapsed.as_millis() < 500, "1000-session scan blew budget: {:?}", elapsed);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn history_marks_interim_tooluse_text_and_keeps_it_before_the_tool() {
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("apix-history-order-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2026-01-01T00-00-00-000Z_00000000-0000-0000-0000-000000000002.jsonl");
+        let content = concat!(
+            "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"C:\\x\"}
+",
+            "{\"type\":\"message\",\"id\":\"u1\",\"parentId\":null,\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"go\"}]}}
+",
+            "{\"type\":\"message\",\"id\":\"a1\",\"parentId\":\"u1\",\"timestamp\":\"2026-01-01T00:00:02.000Z\",\"message\":{\"role\":\"assistant\",\"provider\":\"p\",\"model\":\"m\",\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"hmm\"},{\"type\":\"text\",\"text\":\"wait a round\"},{\"type\":\"toolCall\",\"id\":\"t1\",\"name\":\"bash\",\"arguments\":{\"command\":\"sleep 1\"}}]}}
+",
+        );
+        fs::write(&path, content).unwrap();
+        let entries = read_session_history(&path, 2000);
+        assert_eq!(entries.len(), 4, "user + thinking + message + tool, got {:?}", entries);
+        assert!(matches!(&entries[0], HistoryEntry::Message { role, .. } if role == "user"));
+        assert!(matches!(&entries[1], HistoryEntry::Thinking { text, .. } if text == "hmm"));
+        assert!(matches!(
+            &entries[2],
+            HistoryEntry::Message { role, text, has_tool_call, stop_reason, duration_ms, .. }
+                if role == "assistant" && text == "wait a round" && *has_tool_call
+                    && stop_reason.as_deref() == Some("toolUse") && duration_ms.is_none()
+        ));
+        assert!(matches!(&entries[3], HistoryEntry::Tool { id, name, .. } if id == "t1" && name == "bash"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn tail_history_keeps_last_max_and_pairs_tool_results() {
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("apix-tail-history-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2026-01-01T00-00-00-000Z_00000000-0000-0000-0000-000000000003.jsonl");
+        let mut body = String::new();
+        body.push_str("{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"C:\\x\"}
+");
+        let mut parent = "s".to_string();
+        for i in 0..12 {
+            let uid = format!("u{i}");
+            body.push_str(&format!(
+                "{{\"type\":\"message\",\"id\":\"{uid}\",\"parentId\":\"{parent}\",\"timestamp\":\"2026-01-01T00:00:{:02}.000Z\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"question {i}\"}}]}}}}
+",
+                i * 3
+            ));
+            let aid = format!("a{i}");
+            body.push_str(&format!(
+                "{{\"type\":\"message\",\"id\":\"{aid}\",\"parentId\":\"{uid}\",\"timestamp\":\"2026-01-01T00:00:{:02}.000Z\",\"message\":{{\"role\":\"assistant\",\"provider\":\"p\",\"model\":\"m\",\"stopReason\":\"toolUse\",\"content\":[{{\"type\":\"toolCall\",\"id\":\"t{i}\",\"name\":\"bash\",\"arguments\":{{\"command\":\"echo {i}\"}}}}]}}}}
+",
+                i * 3 + 1
+            ));
+            let tid = format!("r{i}");
+            body.push_str(&format!(
+                "{{\"type\":\"message\",\"id\":\"{tid}\",\"parentId\":\"{aid}\",\"timestamp\":\"2026-01-01T00:00:{:02}.000Z\",\"message\":{{\"role\":\"toolResult\",\"toolCallId\":\"t{i}\",\"content\":[{{\"type\":\"text\",\"text\":\"out {i}\"}}]}}}}
+",
+                i * 3 + 2
+            ));
+            parent = tid;
+        }
+        fs::write(&path, body).unwrap();
+        let entries = read_session_history(&path, 10);
+        assert!(entries.len() <= 10 && entries.len() >= 4, "tail cap: {}", entries.len());
+        let last_tool = entries.iter().rev().find_map(|e| match e {
+            HistoryEntry::Tool { id, result_text, .. } => Some((id.clone(), result_text.clone())),
+            _ => None,
+        });
+        assert_eq!(last_tool, Some(("t11".to_string(), Some("out 11".to_string()))));
+        // cached second call returns identical output without changing file
+        let again = read_session_history(&path, 10);
+        assert_eq!(again.len(), entries.len());
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

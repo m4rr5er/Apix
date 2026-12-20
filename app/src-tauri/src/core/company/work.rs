@@ -40,15 +40,39 @@ mod review;
 mod routing;
 
 use super::CompanyService;
+use super::communication::{clip_chars, short_task};
 use super::{
     store::{now_ms, CompanyStore},
     types::*,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// Dependency stage: nodes with no predecessors share stage 0; downstream
+/// nodes advance one stage. Completions in the same wave share one +1 anchor.
+fn node_stage(nodes: &[Node], index: usize, memo: &mut Vec<Option<usize>>) -> usize {
+    if let Some(value) = memo.get(index).and_then(|value| *value) {
+        return value;
+    }
+    let value = nodes
+        .get(index)
+        .map(|node| {
+            node.after
+                .iter()
+                .filter(|parent| **parent < index)
+                .map(|parent| 1 + node_stage(nodes, *parent, memo))
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    if let Some(slot) = memo.get_mut(index) {
+        *slot = Some(value);
+    }
+    value
+}
 
 impl CompanyService {
     pub fn rework_step(self: &Arc<Self>, room: &str, id: &str, rev: i64, node: usize, turn: &str, title: &str) -> Result<(), String> {
@@ -152,14 +176,14 @@ impl CompanyService {
 
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub owner: String,
     pub title: String,
     pub after: Vec<usize>,
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -336,6 +360,8 @@ impl CompanyStore {
         p.validate_quality()?;
         p.execution.validate(p)?;
         for (i, n) in p.nodes.iter().enumerate() {
+            let leader_reviewer = p.is_reviewer(&n.owner)
+                && r.team.as_ref().is_some_and(|team| team.leader == n.owner);
             if !short(&n.title, 1024)
                 || n.after.len() > i
                 || n.after
@@ -343,8 +369,10 @@ impl CompanyStore {
                     .enumerate()
                     .any(|(k, &parent)| parent >= i || n.after[..k].contains(&parent))
                 || n.owner == HR_EMPLOYEE_ID
-                || !r.employee_ids.contains(&n.owner)
-                || self.get_employee(&n.owner)?.is_none_or(|e| !e.executor())
+                || (!r.employee_ids.contains(&n.owner) && !leader_reviewer)
+                || self
+                    .get_employee(&n.owner)?
+                    .is_none_or(|e| !(e.executor() || (leader_reviewer && e.leader())))
             {
                 return Err("Invalid dependency or assignee".into());
             }
@@ -352,15 +380,35 @@ impl CompanyStore {
         Ok(r)
     }
     pub fn create_plan(&self, room: &str, p: Plan) -> Result<(), String> {
-        self.create_plan_from(room,p,None)
-    }
-    fn create_plan_from(&self,room:&str,p:Plan,proposal:Option<&str>)->Result<(),String>{
         let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.create_plan_inner(room, p, None, true)?;
+        tx.commit().map_err(db)
+    }
+    fn create_plan_from(&self, room: &str, p: Plan, proposal: Option<&str>) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(db)?;
+        self.create_plan_inner(room, p, proposal, proposal.is_none())?;
+        tx.commit().map_err(db)
+    }
+    /// Create a plan from an already-approved group intake turn. The caller owns
+    /// the surrounding transaction and the owner trigger message already exists.
+    pub(super) fn create_plan_auto(&self, room: &str, p: Plan) -> Result<(), String> {
+        self.create_plan_inner(room, p, None, false)
+    }
+    fn create_plan_inner(
+        &self,
+        room: &str,
+        p: Plan,
+        proposal: Option<&str>,
+        record_owner_goal: bool,
+    ) -> Result<(), String> {
         let r = self.validate_plan(room, &p)?;
         r.check_team_ready()?;
-        if let Some(token)=proposal {self.consume_proposal(room,token,&p)?;}
+        if let Some(token) = proposal {
+            self.consume_proposal(room, token, &p)?;
+        }
         let raw = serde_json::to_string(&p).map_err(|e| e.to_string())?;
-        let inserted = tx
+        let inserted = self
+            .conn
             .execute(
                 "INSERT INTO work_plans(id,room_id,rev,state,plan,created) VALUES(?1,?2,1,'active',?3,?4) ON CONFLICT(id) DO NOTHING",
                 params![p.id, room, raw, now_ms()],
@@ -372,7 +420,8 @@ impl CompanyStore {
             }
             return Ok(());
         }
-        let current: i64 = tx
+        let current: i64 = self
+            .conn
             .query_row(
                 "SELECT count(*) FROM work_plans WHERE room_id=?1 AND state IN ('active','paused')",
                 [room],
@@ -382,13 +431,19 @@ impl CompanyStore {
         if current > 32 || !self.list_chain(&p.id)?.is_empty() {
             return Err("Active task limit or duplicate chain".into());
         }
-        self.allow_consult(&r,&p)?;
-        self.allow_help(&r,&p)?;
-        if proposal.is_none(){
-            self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::Owner, None, &p.goal))?;
+        self.allow_consult(&r, &p)?;
+        self.allow_help(&r, &p)?;
+        if record_owner_goal {
+            self.insert_message(&Message::new(
+                room,
+                self.next_seq(room)?,
+                AuthorKind::Owner,
+                None,
+                &p.goal,
+            ))?;
         }
         self.enqueue_ready(&r, &self.plan_row(room, &p.id)?)?;
-        tx.commit().map_err(db)
+        Ok(())
     }
     fn enqueue_ready(&self, r: &Room, p: &BoardPlan) -> Result<(), String> {
         if p.state != "active" || r.archived {
@@ -407,11 +462,21 @@ impl CompanyStore {
             if !self.quality_dependencies_ready(p, &n.after) {
                 continue;
             }
-            if !r.employee_ids.contains(&n.owner) || self.get_employee(&n.owner)?.is_none_or(|e| !e.executor()) {
+            let leader_reviewer = p.plan.is_reviewer(&n.owner)
+                && r.team.as_ref().is_some_and(|team| team.leader == n.owner);
+            if (!r.employee_ids.contains(&n.owner) && !leader_reviewer)
+                || self
+                    .get_employee(&n.owner)?
+                    .is_none_or(|e| !(e.executor() || (leader_reviewer && e.leader())))
+            {
                 return Err("Assignee is no longer a member".into());
             }
             let mut body = format!(
-                "【任务】{}\n【验收要求】{}\n【本节点 {}】{}\n只完成此节点，简短汇报交付结果、证据与未完成项。其他节点由工作台调度。",
+                "【任务】{}
+【验收要求】{}
+【计划状态】老板已确认当前计划和分工，本节点已获执行授权。原始目标中“先给方案/等待确认后再执行”等前置要求已经满足；请直接执行本节点，不要再次等待确认或只交方案。原始目标中的禁止项（不联网、不提交、不推送、不发外部消息等）仍须遵守，只修改本节点要求的文件。
+【本节点 {}】{}
+只完成此节点。开始后直接写入目标文件（write 会自动创建父目录），不要先对目标路径执行 ls/read 等可能因不存在而失败的探查命令，也不要先列目录摸底；写入后再校验。即使某次只读探查返回非零，也不要反复重试，继续完成任务并在交付中说明。在交付记录中简明写清：实际写了什么、文件路径与关键内容/结果、验证和限制，供文本复核核对；不要将后续节点、独立复核或人工签收列为未完成，也不要逐条复述过程。群聊由系统发送一句简短完成回执，不需要在交付里写长篇聊天。其他节点由工作台调度。",
                 p.plan.goal,
                 p.plan.criteria,
                 i + 1,
@@ -494,7 +559,14 @@ impl CompanyStore {
         if !matches!(p.state.as_str(), "active" | "paused") || !p.turns.iter().flatten().any(|x| x.id == t.id) {
             return Ok(false);
         }
-        if p.knowledge_stale || !r.employee_ids.contains(&t.employee_id) || self.get_employee(&t.employee_id)?.is_none_or(|e| !e.executor()) {
+        let leader_reviewer = p.plan.is_reviewer(&t.employee_id)
+            && r.team.as_ref().is_some_and(|team| team.leader == t.employee_id);
+        if p.knowledge_stale
+            || (!r.employee_ids.contains(&t.employee_id) && !leader_reviewer)
+            || self
+                .get_employee(&t.employee_id)?
+                .is_none_or(|e| !(e.executor() || (leader_reviewer && e.leader())))
+        {
             let mut blocked = current;
             blocked.status = TurnStatus::Blocked;
             blocked.ended_at = Some(now_ms());
@@ -526,22 +598,120 @@ impl CompanyStore {
         self.update_turn(t)?;
         if delivered(t) {
             let output = t.output.as_deref().ok_or("Missing output")?;
-            let summary;
-            let body = if p.plan.is_reviewer(&t.employee_id) {
-                summary = review::summary(output)?;
-                summary.as_str()
-            } else {
-                output
-            };
-            let mut msg = Message::new(&r.id, self.next_seq(&r.id)?, AuthorKind::Employee, Some(&t.employee_id), body);
-            // A reply can quote a restricted input. Keep it in the task, outside
-            // room history, digests, candidate extraction and future chat sessions.
-            if !p.plan.knowledge.is_empty() {
-                msg.body = "交付已保存，请在任务中核对本次依据。".into();
+            let leader_review = p.plan.is_leader_reviewer(&r) && p.plan.is_reviewer(&t.employee_id);
+            let mut body: Option<String> = None;
+            if !leader_review {
+                if p.plan.is_reviewer(&t.employee_id) {
+                    body = Some(clip_chars(
+                        &super::communication::chat_reason(&review::summary(output)?, 72),
+                        72,
+                    ));
+                } else {
+                    // Detailed delivery text stays in the workbench/review payload.
+                    // The first completed node in a dependency wave posts a tiny
+                    // @leader receipt; later nodes in the same wave append a +1
+                    // reaction with their avatar instead of posting more bubbles.
+                    let chinese = p
+                        .plan
+                        .goal
+                        .chars()
+                        .any(|c| (c as u32) >= 0x4e00 && (c as u32) <= 0x9fff);
+                    let leader_name = r
+                        .team
+                        .as_ref()
+                        .and_then(|team| self.get_employee(&team.leader).ok().flatten())
+                        .map(|e| e.name)
+                        .unwrap_or_else(|| if chinese { "项目负责人".into() } else { "Lead".into() });
+                    let index = p
+                        .turns
+                        .iter()
+                        .position(|x| x.as_ref().is_some_and(|x| x.id == t.id))
+                        .unwrap_or(0);
+                    let title = p
+                        .plan
+                        .nodes
+                        .get(index)
+                        .map(|n| n.title.as_str())
+                        .unwrap_or("任务");
+                    let rework = title.trim_start().starts_with("按复核意见返工");
+                    let mut memo = vec![None; p.plan.nodes.len()];
+                    let stage = node_stage(&p.plan.nodes, index, &mut memo);
+                    let anchor: Option<String> = self
+                        .conn
+                        .query_row(
+                            "SELECT message_id FROM work_completion_anchors WHERE plan_id=?1 AND rev=?2 AND stage=?3",
+                            params![p.plan.id, p.rev, stage as i64],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?;
+                    if let Some(anchor) = anchor {
+                        let author: Option<String> = self
+                            .conn
+                            .query_row(
+                                "SELECT author_id FROM messages WHERE id=?1 AND room_id=?2",
+                                params![anchor, r.id],
+                                |row| row.get(0),
+                            )
+                            .optional()
+                            .map_err(db)?
+                            .flatten();
+                        if author.as_deref() != Some(t.employee_id.as_str()) {
+                            self.add_reaction(&anchor, &t.employee_id, "+1")?;
+                        }
+                    } else {
+                        let receipt = if chinese {
+                            if rework {
+                                format!("@{} 改好了", leader_name)
+                            } else {
+                                format!("@{} 做好了", leader_name)
+                            }
+                        } else if rework {
+                            format!("@{} Fixed it", leader_name)
+                        } else {
+                            format!("@{} Done", leader_name)
+                        };
+                        let line = if p.plan.knowledge.is_empty() {
+                            clip_chars(&receipt, 72)
+                        } else {
+                            "交付已保存，请在任务中核对本次依据。".into()
+                        };
+                        let mut msg = Message::new(
+                            &r.id,
+                            self.next_seq(&r.id)?,
+                            AuthorKind::Employee,
+                            Some(&t.employee_id),
+                            &line,
+                        );
+                        msg.turn_id = Some(t.id.clone());
+                        self.insert_message(&msg)?;
+                        self.conn
+                            .execute(
+                                "INSERT INTO work_completion_anchors(plan_id,rev,stage,message_id) VALUES(?1,?2,?3,?4)",
+                                params![p.plan.id, p.rev, stage as i64, msg.id],
+                            )
+                            .map_err(db)?;
+                        self.touch_room(&r.id, &line.chars().take(40).collect::<String>(), true)?;
+                    }
+                }
             }
-            msg.turn_id = Some(t.id.clone());
-            self.insert_message(&msg)?;
-            self.touch_room(&r.id, &msg.body.chars().take(40).collect::<String>(), true)?;
+            if let Some(body) = body {
+                let mut msg = Message::new(
+                    &r.id,
+                    self.next_seq(&r.id)?,
+                    AuthorKind::Employee,
+                    Some(&t.employee_id),
+                    &body,
+                );
+                // A reply can quote a restricted input. Keep it in the task, outside
+                // room history, digests, candidate extraction and future chat sessions.
+                if !p.plan.knowledge.is_empty() {
+                    msg.body = "交付已保存，请在任务中核对本次依据。".into();
+                }
+                msg.turn_id = Some(t.id.clone());
+                self.insert_message(&msg)?;
+                self.touch_room(&r.id, &msg.body.chars().take(40).collect::<String>(), true)?;
+            }
             self.enqueue_ready(&r, &self.plan_row(&r.id, &t.chain_id)?)?;
         }
         tx.commit().map_err(db)?;

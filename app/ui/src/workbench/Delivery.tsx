@@ -30,7 +30,7 @@ export function Delivery({ roomId, item, members, reload }: { roomId: string; it
 	const historical = history.find((r) => r.rev === revision);
 	const name = (id: string) => members.find((m) => m.id === id)?.name ?? ct("成员已离开");
 	const changed = !!preview && (preview.rev !== item.rev || preview.delivery?.digest !== d?.digest || preview.delivery?.phase !== d?.phase);
-	const phaseLabel = (phase?: string) => (phase === "ready" ? "待提交交付包" : phase === "submitted" ? "待你验收" : phase === "accepted" ? "已验收" : "交付依据待核对");
+	const phaseLabel = (phase?: string) => (phase === "ready" ? "待提交交付包" : phase === "submitted" ? "待你验收" : phase === "accepted" ? "已完成" : "交付依据待核对");
 	const prior = history.reduce<(typeof history)[number] | undefined>((last, r) => (!last || r.rev > last.rev ? r : last), undefined);
 	const delivered = preview?.turns.filter((t) => t?.status === "done" && t.output?.trim()).length ?? 0;
 	const results = preview?.quality?.results ?? [];

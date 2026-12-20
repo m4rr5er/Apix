@@ -254,6 +254,12 @@ pub struct MessageSearchHit {
     pub created_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub employee_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -269,6 +275,8 @@ pub struct Message {
     pub author_id: Option<String>,
     pub body: String,
     pub mentions: Vec<Mention>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<MessageReaction>,
     #[serde(default)]
     pub image_reader: Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -290,6 +298,7 @@ impl Message {
             author_id: author_id.map(|s| s.to_string()),
             body: body.to_string(),
             mentions: Vec::new(),
+            reactions: Vec::new(),
             image_reader: None,
             reply_picture: None,
             turn_id: None,

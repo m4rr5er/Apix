@@ -317,7 +317,7 @@ export function Tasks({
 					{plans
 						.filter((p) => p.plan.kind === kind)
 						.map((p) => {
-							const { review, label, delivered } = progress(p);
+							const { label, delivered } = progress(p);
 							return (
 								<details key={p.plan.id} className="mb-2 rounded-lg py-1" open={reviewing || p.state === "active" || p.state === "paused"}>
 									<summary className="cursor-pointer break-words">
@@ -354,7 +354,7 @@ export function Tasks({
 									<ExecutionStatus item={p} members={members}/>
                                     <Cooperation item={p} members={members}/>
 									<QualityResults plan={p} />
-                                    <Delivery roomId={room.id} item={p} members={members} reload={reload}/>
+                                    {p.state !== "accepted" && p.review_passed !== true && <Delivery roomId={room.id} item={p} members={members} reload={reload}/>}
 									{p.acceptance && (
 										<p className="my-2 whitespace-pre-wrap break-words text-caption">
 											{ct("验收依据")} · {new Date(p.acceptance.accepted).toLocaleString()}
@@ -417,11 +417,6 @@ export function Tasks({
 											{(p.knowledge_stale || !p.turns.some((t) => t && !["queued", "done", "running"].includes(t.status))) && (
 												<button className="co-btn is-sm" onClick={() => revise(p)}>
 													{ct("修订任务")}
-												</button>
-											)}
-											{review && (
-												<button className="co-btn is-sm is-primary" onClick={() => ask({ item: p, action: "accept" })}>
-													{ct("人工验收")}
 												</button>
 											)}
 											<button className="co-btn is-sm is-ghost" onClick={() => ask({ item: p, action: "cancel" })}>

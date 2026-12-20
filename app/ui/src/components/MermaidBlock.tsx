@@ -18,6 +18,8 @@ import { useEffect, useRef, useState, createContext, useContext } from "react";
 /// the streaming flag is set at the Streamdown call site — during streaming a
 /// mermaid fence is incomplete syntax and must not be parse-attempted
 import { DiagramLightbox } from "./DiagramLightbox";
+import { saveSvgImage } from "./diagramImage";
+import { MIcon } from "./MIcon";
 import { useT } from "../i18n";
 export const MermaidStreamingContext = createContext(false);
 
@@ -151,7 +153,7 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
-  const [copied, setCopied] = useState<"src" | "img" | null>(null);
+  const [copied, setCopied] = useState<"src" | "img" | "saved" | null>(null);
   const seqRef = useRef(0);
 
   // mermaid's config is global to the library instance — a theme switch needs
@@ -237,7 +239,6 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
   return (
     <div className="mmd-block">
       <div className="mmd-toolbar">
-        {compact && <button type="button" className="mmd-tool" onClick={()=>setZoom(true)}>{t("放大查看")}</button>}
         <button
           type="button"
           className="mmd-tool"
@@ -248,7 +249,7 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
             window.setTimeout(() => setCopied((c) => (c === "src" ? null : c)), 1200);
           }}
         >
-          {copied === "src" ? t("已复制") : t("复制源码")}
+          <MIcon name={copied === "src" ? "check" : "content_copy"} size={13} /><span>{copied === "src" ? t("已复制") : t("复制源码")}</span>
         </button>
         <button
           type="button"
@@ -256,13 +257,41 @@ export function MermaidBlock({ source, compact=false }: { source: string; compac
           data-tip={t("复制为图片")}
           onClick={() => void copyAsImage(svg, setCopied)}
         >
-          {copied === "img" ? t("已复制") : t("复制图片")}
+          <MIcon name={copied === "img" ? "check" : "image"} size={13} /><span>{copied === "img" ? t("已复制") : t("复制图片")}</span>
+        </button>
+        <button
+          type="button"
+          className="mmd-tool"
+          data-tip={t("保存图片")}
+          onClick={() => void saveAsImage(svg, setCopied)}
+        >
+          <MIcon name={copied === "saved" ? "check" : "download"} size={13} /><span>{copied === "saved" ? t("已保存") : t("保存图片")}</span>
         </button>
       </div>
-      <div className={compact?"mmd-canvas dg-clickable":"mmd-canvas"} onClick={compact?()=>setZoom(true):undefined} dangerouslySetInnerHTML={{ __html: svg }} />
-      {zoom && <DiagramLightbox svg={svg} onClose={()=>setZoom(false)} onCopyImage={()=>void copyAsImage(svg,setCopied)}/>}
+      <div
+        className="mmd-canvas dg-clickable"
+        title={t("点击放大")}
+        onClick={(event) => {
+          const selection = window.getSelection();
+          if (selection && !selection.isCollapsed) {
+            const inside = (node: Node | null) => Boolean(node && event.currentTarget.contains(node));
+            if (inside(selection.anchorNode) || inside(selection.focusNode)) return;
+          }
+          setZoom(true);
+        }}
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+      {zoom && <DiagramLightbox svg={svg} onClose={()=>setZoom(false)} onCopyImage={()=>void copyAsImage(svg,setCopied)} onSaveImage={()=>void saveAsImage(svg,setCopied)}/>}
     </div>
   );
+}
+
+async function saveAsImage(svg: string, setCopied: (v: "saved" | null) => void): Promise<void> {
+  const light = document.documentElement.dataset.theme === "light";
+  if (await saveSvgImage(svg, light ? "#ffffff" : "#1a1a1c")) {
+    setCopied("saved");
+    window.setTimeout(() => setCopied(null), 1200);
+  }
 }
 
 // rasterize the svg into a png on an offscreen canvas and put it on the

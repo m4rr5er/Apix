@@ -37,7 +37,24 @@ export function chatLines(body: string) {
 /** Managed dispatch anchors stay durable for routing and idempotency, not as chat noise. */
 export function visibleChat(rows: Message[], turns: Turn[] = []) {
 	const anchors = new Set(turns.map((t) => t.trigger_message_id).filter(Boolean));
-	return rows.filter((m) => !(m.author_kind === "system" && anchors.has(m.id)));
+	return rows.filter(
+		(m) =>
+			!(
+				m.author_kind === "system" &&
+				(anchors.has(m.id) || /^v\d+ · /.test(m.body))
+			),
+	);
+}
+
+/** Managed task/review turns run in the workbench, never as chat typing dots. */
+export function isManagedWorkTurn(turn: Turn, rows: Message[], planIds: Iterable<string> = []) {
+	const plans = new Set(planIds);
+	if (plans.has(turn.chain_id)) return true;
+	return rows.some((m) => m.id === turn.trigger_message_id && m.author_kind === "system");
+}
+
+export function typingTurns(turns: Turn[], rows: Message[], planIds: Iterable<string> = []) {
+	return turns.filter((turn) => !isManagedWorkTurn(turn, rows, planIds));
 }
 
 /** Filter already loaded chat rows without mutating pagination or approvals. */

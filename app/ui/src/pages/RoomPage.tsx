@@ -9,7 +9,7 @@ import { TeamSettings } from "./RoomTeam";
 import { isLeader } from "./staffPolicy";
 import { MessageRow, ApprovalCard, TypingRow, dayLabel, dayKey } from "../workbench/RoomMessages";
 import { RoomHeader, ChatFilter, ComposerTools, QuickActions } from "../workbench/RoomChrome";
-import { filterChat, visibleChat } from "../roomAppearance";
+import { filterChat, typingTurns, visibleChat } from "../roomAppearance";
 import { useRoomImage } from "../workbench/Pictures";
 import { Workbench, useRoomPlans } from "../workbench/Workbench";
 import { ProjectLead } from '../workbench/ProjectLead';
@@ -96,10 +96,14 @@ function RoomView() {
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const readRef = useRef<string | null>(null);
 	const [source,openSource]=useState<string|null>(null);
-	const lastSequence=useRef<number|null>(null);
+	const lastSequence=useRef<{room:string;seq:number|null}>({room:"",seq:null});
 	const newest=conversation.at(-1);
-	const fresh=lastSequence.current!==null && newest && newest.seq>lastSequence.current && !sender && !query && !document.hidden ? newest.id : null;
-	useLayoutEffect(()=>{ if(room)lastSequence.current=newest?.seq??0; },[room,newest]);
+	const freshIds=useMemo(()=>{
+		const seen=lastSequence.current;
+		if(seen.room!==roomId || seen.seq===null || sender || query || document.hidden) return new Set<string>();
+		return new Set(conversation.filter((m)=>m.seq>seen.seq!).map((m)=>m.id));
+	},[conversation,roomId,sender,query]);
+	useLayoutEffect(()=>{ if(roomId)lastSequence.current={room:roomId,seq:newest?.seq??0}; },[roomId,newest]);
 	/** 已加载的最早一条 seq（用于「加载更早」） */
 	const [earliest, setEarliest] = useState<number | null>(null);
 	const [loadingMore, setLoadingMore] = useState(false);
@@ -214,6 +218,8 @@ function RoomView() {
 	const queued = turns.filter((t) => t.status === "queued");
 	const answeredTurnIds = new Set(messages.map((m) => m.turn_id).filter(Boolean) as string[]);
 	const pendingTurns = [...running, ...queued].filter((t) => !answeredTurnIds.has(t.id));
+	const planIds = useMemo(() => board.plans.map((p) => p.plan.id), [board.plans]);
+	const typing = typingTurns(pendingTurns, messages, planIds);
 
 	const attachment = useRoomImage(room, members);
 	const draftImages = useMemo(
@@ -294,6 +300,7 @@ function RoomView() {
 	const workingCount = new Set(running.map((t) => t.employee_id)).size;
 	const manager = !group && members[0] && isLeader(members[0]);
  const canPlan = !changed && !room.archived && members.some((m) => !m.builtin && !isLeader(m));
+ const pendingIntake = group && !!newest?.proposal && newest.author_id === leader?.id;
 
 	const closeTab = (id: string) => {
 		const rest = openRoomIds.filter((x) => x !== id);
@@ -516,7 +523,7 @@ function RoomView() {
 									return (
 										<div key={m.id} style={{ display: "contents" }}>
 											{newDay && <div className="co-day">{dayLabel(m.created_at)}</div>}
-                                            <MessageRow latest={newest?.id===m.id} live={fresh===m.id} read={()=>{openSource(m.id);setDrawer("timeline")}}
+                                            <MessageRow latest={newest?.id===m.id} live={freshIds.has(m.id)} read={()=>{openSource(m.id);setDrawer("timeline")}}
                                                 intake={group && m.proposal && m.author_id===leader?.id && <IntakeCard room={room} members={members} message={m} card={m.proposal} plans={board.plans} edit={openPlan} stale={room.archived||m.id!==conversation.at(-1)?.id||!board.ready||!!board.error} reload={async()=>{board.refresh(n=>n+1);await load()}}/>}
             canRegister={!!manager && !room.archived && !pendingTurns.length && m.id===conversation.at(-1)?.id}
 												hrDraft={
@@ -532,6 +539,7 @@ function RoomView() {
 												turn={m.turn_id ? turns.find((t) => t.id === m.turn_id) : undefined}
 												roster={roster}
 												roomCwd={room.cwd}
+												currentAddress={group ? room.team?.address ?? undefined : undefined}
 												expanded={!!expanded[m.id]}
 												onToggleProcess={() => setExpanded((x) => ({ ...x, [m.id]: !x[m.id] }))}
 												onRetry={() => void load()}
@@ -540,7 +548,7 @@ function RoomView() {
 									);
 								})}
 								{group && board.ready && !board.error && board.plans.map(p=>p.help && p.state==='active' && ['reviewing','pending','approved','consulting'].includes(p.help.phase) && <HelpRequest key={p.help.request+':'+p.help.phase} room={room} plan={p} help={p.help} roster={roster} reload={()=>board.refresh(n=>n+1)}/>)}
-                                {pendingTurns.map((t) => (
+                                {typing.map((t) => (
 									<div key={t.id}>
 										<TypingRow turn={t} employee={roster[t.employee_id]} />
 										<div style={{ paddingLeft: 38, marginTop: 2 }}>
@@ -593,8 +601,8 @@ function RoomView() {
 						/>
 					)}
 					<div className="co-composer-wrap mx-auto w-full max-w-[900px] px-[clamp(16px,2.2vw,32px)] pb-[10px] pt-3">
-						{group && leader && !attachment.picture && <div className="mb-1 truncate text-caption text-dim" title={ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}>{ct(leader.name)} · {ct("需求和团队资料发送至负责人模型，可能产生费用。确认前不派工。")}</div>}
-      {canPlan && !attachment.picture && (
+						{group && leader && !attachment.picture && <div className="mb-1 truncate text-caption text-dim" title={ct("需求和团队资料发送至负责人模型，可能产生费用。负责人会直接 @ 成员派工。")}>{ct(leader.name)} · {ct("需求和团队资料发送至负责人模型，可能产生费用。负责人会直接 @ 成员派工。")}</div>}
+      {canPlan && !attachment.picture && !pendingIntake && (
 							<QuickActions
         lead={eligible?requestBrief:undefined}
         primary={board.primary}

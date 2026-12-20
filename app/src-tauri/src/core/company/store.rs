@@ -136,7 +136,17 @@ CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
 CREATE TABLE IF NOT EXISTS work_nodes(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, turn_id TEXT UNIQUE NOT NULL, PRIMARY KEY(plan_id,ordinal));
 CREATE TABLE IF NOT EXISTS hr_receipts(operation_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, employee_id TEXT NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS room_images(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,employee_id TEXT NOT NULL,png BLOB NOT NULL CHECK(length(png)<=3145728));
+CREATE TABLE IF NOT EXISTS room_images(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,employee_id TEXT NOT NULL,png BLOB NOT NULL CHECK(length(png)<=3145728));CREATE TABLE IF NOT EXISTS work_pending_revisions(room TEXT PRIMARY KEY,plan_id TEXT NOT NULL,goal TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS work_completion_anchors(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,stage INTEGER NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(plan_id,rev,stage));
+CREATE TABLE IF NOT EXISTS message_reactions(
+ message_id TEXT NOT NULL,
+ employee_id TEXT NOT NULL,
+ emoji TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(message_id, employee_id, emoji)
+);
+CREATE INDEX IF NOT EXISTS idx_message_reactions_message ON message_reactions(message_id);
+
 CREATE TABLE IF NOT EXISTS work_inputs(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work_revisions(plan_id TEXT NOT NULL, rev INTEGER NOT NULL, plan TEXT NOT NULL, changed_at INTEGER NOT NULL, PRIMARY KEY(plan_id,rev));
 CREATE TABLE IF NOT EXISTS work_amendments(turn_id TEXT PRIMARY KEY,plan_id TEXT NOT NULL,rev INTEGER NOT NULL,ordinal INTEGER NOT NULL,reviewed_rev INTEGER,evidence TEXT,reviewed_at INTEGER);
@@ -725,6 +735,16 @@ impl CompanyStore {
             .map_err(|e| format!("insert message: {e}"))
     }
 
+    pub(super) fn add_reaction(&self, message_id: &str, employee_id: &str, emoji: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO message_reactions(message_id, employee_id, emoji, created_at) VALUES(?1,?2,?3,?4)",
+                params![message_id, employee_id, emoji, now_ms() as i64],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("insert reaction: {e}"))
+    }
+
     /// 最新在前的一页（`before_seq` = 上一页最小 seq，None 取最新一页）。
     pub fn list_messages(&self, room_id: &str, before_seq: Option<i64>, limit: i64) -> Result<Vec<Message>, String> {
         let limit = limit.clamp(1, 200);
@@ -737,7 +757,9 @@ impl CompanyStore {
                         (SELECT address FROM message_addresses WHERE message=messages.id),
                         (SELECT p.message_id FROM turns t JOIN room_images p ON p.message_id=t.trigger_message_id
                          WHERE t.id=messages.turn_id AND t.employee_id=messages.author_id
-                         AND t.room_id=messages.room_id AND p.room_id=t.room_id AND p.employee_id=t.employee_id)
+                         AND t.room_id=messages.room_id AND p.room_id=t.room_id AND p.employee_id=t.employee_id),
+                        COALESCE((SELECT json_group_array(json_object('emoji', emoji, 'employee_id', employee_id))
+                         FROM (SELECT emoji, employee_id FROM message_reactions WHERE message_id=messages.id ORDER BY created_at, rowid)), '[]')
                  FROM messages WHERE room_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
             )
             .map_err(|e| e.to_string())?;
@@ -754,6 +776,7 @@ impl CompanyStore {
                     author_id: r.get(4)?,
                     body: r.get(5)?,
                     mentions: parse_vec::<Mention>(&r.get::<_, String>(6)?),
+                    reactions: parse_vec::<MessageReaction>(&r.get::<_, String>(12)?),
                     image_reader:r.get(9)?,
                     reply_picture:r.get(11)?,
                     turn_id: r.get(7)?,

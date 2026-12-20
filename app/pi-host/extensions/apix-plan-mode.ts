@@ -200,6 +200,14 @@ export default function apixPlanModeExtension(pi: ExtensionAPI): void {
 	let toolsBeforePlanMode: string[] | undefined;
 	let activationSource: PlanModeActivationSource | undefined;
 
+	function publishPlanModeState(): void {
+		try {
+			pi.events.emit("apix:plan-mode-state", { restricted: planModeEnabled });
+		} catch {
+			// Event bus is optional on older pi hosts; tool health falls back to normal repair.
+		}
+	}
+
 	function updateWidget(ctx: ExtensionContext): void {
 		// 规划阶段生成 Plan 后就应显示；以前只在 executionMode 才 setWidget，
 		// 导致用户选「继续只读/关闭弹框」时 Plan 分区永远空白。
@@ -275,6 +283,7 @@ export default function apixPlanModeExtension(pi: ExtensionAPI): void {
 		}
 		updateWidget(ctx);
 		persistState();
+		publishPlanModeState();
 	}
 
 	pi.registerCommand("plan", {
@@ -322,6 +331,7 @@ export default function apixPlanModeExtension(pi: ExtensionAPI): void {
 		enablePlanModeTools();
 		updateWidget(ctx);
 		persistState();
+		publishPlanModeState();
 		return {
 			action: "transform" as const,
 			text: event.text.slice(APIX_PLAN_MODE_MARKER.length).replace(/^\s+/, ""),
@@ -455,6 +465,7 @@ export default function apixPlanModeExtension(pi: ExtensionAPI): void {
 				restoreNormalModeTools();
 				updateWidget(ctx);
 				persistState();
+				publishPlanModeState();
 				pi.sendMessage(
 					{ customType: "apix-plan-todos", content: `**Plan Steps (${todoItems.length})**\n\n${todoListText}`, display: true },
 					{ deliverAs: "followUp" },
@@ -501,6 +512,7 @@ export default function apixPlanModeExtension(pi: ExtensionAPI): void {
 		// 激活来源是运行时状态，不随会话恢复（plan 模式本身不跨会话），重置避免残留。
 		activationSource = undefined;
 		updateWidget(ctx);
+		publishPlanModeState();
 		// 丢弃草案时同步写回：否则会话文件里的旧 todos 会一直被后来的恢复读到，
 		// 每次重开都要再过滤一遍（#393 里「关标签再打开又回来」的直接来源）。
 		if (droppedStaleTodos) persistState();

@@ -22,7 +22,11 @@ impl CompanyStore {
         self.verify_review(&p)?;
         let room_record = self.get_room(room)?.filter(|r| !r.archived).ok_or("Room unavailable")?;
         for (index, t) in p.turns.iter().flatten().enumerate() {
-            if !room_record.employee_ids.contains(&t.employee_id) || !self.tool_receipts_complete(t)? {
+            let leader_reviewer = p.plan.is_leader_reviewer(&room_record)
+                && p.plan.is_reviewer(&t.employee_id);
+            if (!room_record.employee_ids.contains(&t.employee_id) && !leader_reviewer)
+                || !self.tool_receipts_complete(t)?
+            {
                 return Err("Unconfirmed attempt or unavailable member".into());
             }
             self.verify_delivery(&p, index, t)?;
@@ -122,8 +126,9 @@ impl CompanyStore {
         let tx = self.conn.unchecked_transaction().map_err(db)?;
         let r = self.validate_plan(room, &next)?;
         let old = self.plan_row(room, &next.id)?;
+        let reopen = old.state == "accepted";
         if old.rev != rev
-            || !matches!(old.state.as_str(), "active" | "paused")
+            || (!matches!(old.state.as_str(), "active" | "paused") && !reopen)
             || (old.plan.delivery_owner.is_some() && next.delivery_owner.is_none())
             || old.plan.kind != next.kind
             || old.plan.allow_fallback != next.allow_fallback
@@ -159,7 +164,7 @@ impl CompanyStore {
         }
         let now = now_ms();
         tx.execute(
-            "INSERT INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",
+            "INSERT OR IGNORE INTO work_revisions(plan_id,rev,plan,changed_at) SELECT id,rev,plan,?1 FROM work_plans WHERE id=?2 AND rev=?3",
             params![now, next.id, rev],
         )
         .map_err(db)?;
@@ -206,16 +211,15 @@ impl CompanyStore {
         let data = serde_json::to_string(&next).map_err(|e| e.to_string())?;
         if tx
             .execute(
-                "UPDATE work_plans SET plan=?1,rev=rev+1,state=CASE WHEN ?5 THEN 'paused' ELSE state END WHERE id=?2 AND room_id=?3 AND rev=?4",
-                params![data, next.id, room, rev,interrupt || old.knowledge_stale],
+                "UPDATE work_plans SET plan=?1,rev=rev+1,state=CASE WHEN ?5 THEN 'paused' WHEN ?6 THEN 'active' ELSE state END WHERE id=?2 AND room_id=?3 AND rev=?4",
+                params![data, next.id, room, rev,interrupt || old.knowledge_stale, reopen],
             )
             .map_err(db)?
             != 1
         {
             return Err("Stale plan".into());
         }
-        let notice = format!("v{} · {}", rev + 1, next.goal);
-        self.insert_message(&Message::new(room, self.next_seq(room)?, AuthorKind::System, None, &notice))?;
+        // Revision notices belong to the workbench history, not as chat noise.
         self.enqueue_ready(&r, &self.plan_row(room, &next.id)?)?;
         tx.commit().map_err(db)?;
         Ok(interrupted)
