@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod arsenal;
 pub mod extension_files;
 pub mod skill_library;

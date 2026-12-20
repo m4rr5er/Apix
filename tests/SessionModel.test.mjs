@@ -9,7 +9,7 @@ test("session spawn uses persisted model and thinking preferences", () => {
 	assert.match(preference, /THINKING_STORAGE_KEY\s*=\s*"apix\.thinking"/);
 	assert.match(source, /const\s+model\s*=\s*readModelPref\(\)/);
 	assert.match(source, /const\s+level\s*=\s*readThinkingPref\(\)/);
-	assert.match(source, /piSpawnSession\(sessionId,\s*sessionCwd,\s*sessionPath\s*\|\|\s*undefined,\s*model\s*\|\|\s*undefined,\s*spawnPrompt\s*\|\|\s*undefined,\s*level\s*\|\|\s*undefined\)/);
+	assert.match(source, /piSpawnSession\(sessionId,\s*sessionCwd,\s*sessionPath\s*\|\|\s*undefined,\s*model\s*\|\|\s*undefined,\s*spawnPrompt\s*\|\|\s*undefined,\s*level\s*\|\|\s*undefined,\s*spawnHrTool\)/);
 	assert.doesNotMatch(source, /piSpawnSession\(sessionId,\s*sessionCwd,\s*[^,]+,\s*undefined,/);
 });
 test("runtime selection drives the displayed model and switching failures surface", () => {

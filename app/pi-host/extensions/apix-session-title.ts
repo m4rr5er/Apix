@@ -212,8 +212,19 @@ function stripVisionBridgeBlocksForTitle(text: string): string {
 	return cleaned.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+function stripTurnIdentityEnvelope(text: string): string {
+	const open = "<apix_turn_identity>";
+	if (!text.startsWith(open)) return text;
+	const close = "</apix_turn_identity>";
+	const end = text.indexOf(close, open.length);
+	if (end < 0) return text;
+	return text.slice(end + close.length).replace(/^
+?
+/, "");
+}
+
 export function titleTextFromUserInput(text: string): { text: string; blockOnly: boolean } {
-	const stripped = stripVisionBridgeBlocksForTitle(text);
+	const stripped = stripVisionBridgeBlocksForTitle(stripTurnIdentityEnvelope(text));
 	if (!stripped.includes("<")) return { text: stripped, blockOnly: false };
 	const blocks = findTitleTextBlocks(stripped);
 	if (blocks.length === 0) return { text: stripped, blockOnly: false };

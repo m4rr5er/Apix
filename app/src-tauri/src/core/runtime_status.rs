@@ -1,6 +1,6 @@
 //! Read-only runtime discovery. No caller-provided URLs, commands or packages.
 pub mod install;
-use super::pihost::locate::locate_pi;
+use super::pihost::locate::{host_script_path, locate_pi, node_available, node_npm_available};
 pub use install::managed;
 use semver::Version;
 use serde::Serialize;
@@ -28,6 +28,9 @@ pub struct Status {
     newer: bool,
     selected: Option<&'static str>,
     lines: Vec<Line>,
+    node: bool,
+    npm: bool,
+    host: bool,
 }
 fn version(bytes: &[u8]) -> Option<Version> {
     if bytes.len() > LIMIT {
@@ -54,7 +57,7 @@ fn installed(entry: &Path) -> Option<Version> {
     version(&data)
 }
 #[cfg(windows)]
-pub(super) fn proxy_url() -> Option<String> {
+pub(crate) fn proxy_url() -> Option<String> {
     let key = windows_registry::CURRENT_USER
         .open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
         .ok()?;
@@ -75,7 +78,7 @@ pub(super) fn proxy_url() -> Option<String> {
     Some(format!("http://{host}"))
 }
 #[cfg(not(windows))]
-pub(super) fn proxy_url() -> Option<String> {
+pub(crate) fn proxy_url() -> Option<String> {
     None
 }
 async fn fetch(route: &str, url: &str, limit: usize) -> Option<Vec<u8>> {
@@ -128,13 +131,16 @@ pub async fn runtime_status(route: String, online: bool) -> Result<Status, Strin
     if !matches!(route.as_str(), "auto" | "direct" | "proxy" | "mirror") {
         return Err("invalid route".into());
     }
-    let (local, invalid) = tokio::task::spawn_blocking(|| {
+    let (local, invalid, node, npm, host) = tokio::task::spawn_blocking(|| {
+        let node = node_available();
+        let npm = node_npm_available();
+        let host = host_script_path().is_some();
         let Some(pi) = locate_pi() else {
-            return (None, false);
+            return (None, false, node, npm, host);
         };
         let local = installed(Path::new(&pi.sdk_entry));
         let invalid = local.is_none();
-        (local, invalid)
+        (local, invalid, node, npm, host)
     })
     .await
     .map_err(|_| "runtime lookup failed")?;
@@ -166,6 +172,9 @@ pub async fn runtime_status(route: String, online: bool) -> Result<Status, Strin
         newer,
         selected: best.map(|l| l.route),
         lines,
+        node,
+        npm,
+        host,
     })
 }
 

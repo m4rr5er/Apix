@@ -38,7 +38,7 @@ export const terms: [Page, string, string, string][] = [
 	["safety", "hr", "招聘与入职", "HR 权限"],
 	["data", "local", "应用数据", "本机 ApixData"],
 	["updates", "pi", "pi 运行时", "升级 检测 安装 更新 npm"],
-	["updates", "app", "Apix-beta", "应用更新 GitHub Releases"],
+	["updates", "app", "Apix", "应用更新 GitHub Releases autoApp"],
 	["updates", "agent_idle_timeout_secs", "会话空闲回收", "超时 休眠 timeout"],
 	["network", "route", "下载策略", "代理 直连 镜像 clash 测速 npm proxy"],
 ];

@@ -14,7 +14,9 @@
 // its normal send path (optimistic echo + working latch); otherwise the pump
 // sends directly, so delivery never depends on what the operator is looking at.
 import { getDefaultStore } from "jotai";
-import { employeeSpawnPrompt, messageQueueFamily, openSessionAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
+import { messageQueueFamily, openSessionAtom, sessionEmployeeBindings, sessionsAtom, type QueuedMessage } from "../atoms";
+import { freshEmployeeSpawnPrompt, isHrBinding } from "../employeeContext";
+import { wrapTurnMessage } from "../turnIdentity";
 import { bridge, onPiHostEvent } from "../bridge";
 import { composeQueueWire } from "./queueWire";
 import { releaseQueued } from "./queuePersistence";
@@ -156,8 +158,11 @@ export async function kickQueue(sessionId: string): Promise<void> {
 async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boolean> {
 	const text = composeQueueWire(item.text, item.pastes ?? []);
 	const images = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
+	const binding = sessionEmployeeBindings.get(sessionId);
+	const identityPrompt = await freshEmployeeSpawnPrompt(binding);
+	const wireText = wrapTurnMessage(identityPrompt, text);
 	try {
-        return (await bridge.piPrompt(sessionId, text, images))?.accepted===true;
+        return (await bridge.piPrompt(sessionId, wireText, images))?.accepted===true;
     } catch (error) {
         if (String(error)!=="unknown session: "+sessionId) {
 			console.warn("[queue] background drain failed:", String(error));
@@ -173,8 +178,8 @@ async function sendDirect(sessionId: string, item: QueuedMessage): Promise<boole
 	try {
 		// the persona is spawn-time payload: dropping it here would silently turn
 		// a forged identity into a generic assistant for the rest of the session
-		await bridge.piSpawnSession(sessionId, meta.cwd, meta.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId)), readThinkingPref() || undefined);
-        return (await bridge.piPrompt(sessionId, text, images))?.accepted===true;
+		await bridge.piSpawnSession(sessionId, meta.cwd, meta.path || undefined, readModelPref() || undefined, identityPrompt || undefined, readThinkingPref() || undefined, isHrBinding(binding));
+        return (await bridge.piPrompt(sessionId, wireText, images))?.accepted===true;
     } catch (error) {
         console.warn("[queue] background drain respawn failed:", String(error));
 		return false;

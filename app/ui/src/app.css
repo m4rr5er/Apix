@@ -4384,7 +4384,7 @@ html[data-theme="light"] .theme-switch-thumb {
 .cib-av {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: var(--radius-avatar);
   flex-shrink: 0;
   object-fit: cover;
   background: var(--bg-active);
@@ -4442,7 +4442,7 @@ html[data-theme="light"] .theme-switch-thumb {
 .ident-av {
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: var(--radius-avatar);
   flex: 0 0 auto;
   object-fit: cover;
   background: var(--bg-active);
@@ -11645,6 +11645,7 @@ html[data-theme="light"] .composer-image-stack .csw-tray-remove { background: rg
   margin: 4px 0 -8px;
   color: var(--fg-50);
   font-size: 11px;
+  line-height: 1;
 }
 .apix-agent-mark {
   width: 22px;
@@ -11655,16 +11656,16 @@ html[data-theme="light"] .composer-image-stack .csw-tray-remove { background: rg
   color: var(--fg-100);
 }
 .apix-agent-mark.is-apix { background: transparent; border: 0; }
-.apix-agent-mark.is-apix img { width: 20px; height: 20px; object-fit: contain; display: block; border-radius: 4px; }
+.apix-agent-mark.is-apix img { width: 20px; height: 20px; object-fit: contain; display: block; border-radius: var(--radius-avatar); }
 .apix-agent-mark.is-employee {
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: var(--radius-avatar);
   overflow: hidden;
   background: var(--bg-3);
 }
 .apix-agent-mark.is-employee img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .apix-agent-mark.is-employee span { font-size: 10px; color: var(--fg-70); }
-.apix-agent-name { color: var(--fg-70); font-weight: 500; font-size: 12.5px; }
+.apix-agent-name { color: var(--fg-70); font-weight: 500; font-size: 12.5px; line-height: 1; display: inline-flex; align-items: center; }
 
 /* working indicator: status orb + live professional phrase + timer */
 .working-indicator {

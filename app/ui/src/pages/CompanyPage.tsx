@@ -19,6 +19,7 @@ import { Avatar } from "../components/RoomPortrait";
 import { AvatarSheet } from "./EmployeeAvatar";
 import { StaffMemory, Runs } from "./StaffActivity";
 import { StaffInbox } from "./StaffInbox";
+import { SelectMenu } from "../components/controls/SelectMenu";
 import { B, Search, Sheet, Details, ChainConfig, SkillConfig, ModelRows, type Close } from "./StaffControls";
 
 import { isLeader } from "./staffPolicy";
@@ -185,8 +186,12 @@ function Directory({
 		<div className="work">
 			<section className="directory">
 				<header className="heading">
-					<h1>{ct("数字员工")}</h1>
-					<div className="row">
+					<div className="heading-copy">
+						<span className="eyebrow">WORKFORCE</span>
+						<h1>{ct("数字员工")}</h1>
+						<p className="heading-sub">{ct("管理员工、职责与协作。")}</p>
+					</div>
+					<div className="row heading-actions">
 						<B c="outline" i="group" onClick={() => show("group")}>
 							{ct("发起群聊")}
 						</B>
@@ -214,18 +219,17 @@ function Directory({
 							);
 						})}
 					</div>
-					<div className="row">
+					<div className="row tools-end">
 						<Search value={q} change={search} />
-						<label className={"sort " + (order ? "chosen" : "")} title={ct(sorts[order])}>
-							<MIcon name="tune" />
-							<select aria-label={ct("排序")} value={order} onChange={(e) => sort(+e.target.value)}>
-								{sorts.map((t, i) => (
-									<option key={t} value={i}>
-										{ct(t)}
-									</option>
-								))}
-							</select>
-						</label>
+						<SelectMenu
+							compact
+							label={ct("排序")}
+							value={String(order)}
+							options={sorts.map((t, i) => ({ value: String(i), label: ct(t) }))}
+							icon="tune"
+							menuWidth={184}
+							onChange={(value) => sort(Number(value))}
+						/>
 					</div>
 				</div>
 				<div className="grid head">
@@ -359,12 +363,13 @@ function Directory({
 								<Tags p={p} />
 								<div className="between">
 									<b>{ct("岗位职责")}</b>
-									<B c="link" onClick={() => show("details", p)}>
+									<B c="link folder-link" onClick={() => show("details", p)}>
+										<MIcon name="folder_open" size={15} />
 										{ct("员工详情")}
-										<MIcon name="chevron_right" />
+										<MIcon name="chevron_right" size={15} />
 									</B>
 								</div>
-								<p>{p.purpose || "—"}</p>
+								<p className="purpose-copy">{p.purpose || "—"}</p>
 								<B c="area" i="psychology" onClick={() => setTab(1)}>
 									{ct("全局记忆")}
 									<small>{counts[p.id] ?? 0}</small>

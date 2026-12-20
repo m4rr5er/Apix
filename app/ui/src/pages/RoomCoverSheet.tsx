@@ -1,12 +1,13 @@
 import { useRef, useState } from "react";
-import { companyApi, type Employee, type Room } from "../company";
+import { companyApi, type Room } from "../company";
+import type { Portrait } from "../roomAppearance";
 import { ct } from "../companyCopy";
 import { RoomPortrait } from "../components/RoomPortrait";
 import { makeThumbnail } from "./thumbnail";
 import { B, Sheet } from "./StaffControls";
 
 /** Undefined keeps the existing cover, null restores the live mosaic. */
-export function RoomCoverSheet({ room, members, close }: {room: Room; members: Employee[]; close: () => void}) {
+export function RoomCoverSheet({ room, members, close }: {room: Room; members: Portrait[]; close: () => void}) {
 	const file = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState<string | null>();
 	const [reading, setReading] = useState(false);

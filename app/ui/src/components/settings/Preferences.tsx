@@ -109,7 +109,20 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 	const t = useT(),
 		{ go, values: v, change: set, target } = useCenter(),
 		settings = useAtomValue(settingsAtom),
-		projects = useAtomValue(projectsAtom);
+		projects = useAtomValue(projectsAtom),
+		[appVersion, setAppVersion] = useState("0.1.0");
+	useEffect(() => {
+		let live = true;
+		void bridge
+			.appVersion()
+			.then((v) => {
+				if (live) setAppVersion(v);
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, []);
 	const title = (id: string) => t(terms.find((x) => x[1] === id)?.[2] || id);
 	const field = (id: Field, desc = "", options?: string[]) => {
 		const label = title(id),
@@ -327,7 +340,9 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 					<div className="box about">
 						<img src={brand} alt="" />
 						<div className="grow">
-							<h2>Apix-beta</h2>
+							<h2>
+								Apix <span className="pill">v{appVersion}</span>
+							</h2>
 							<p>{t("你的数字员工团队，就在桌面上。")}</p>
 						</div>
 						<button className="btn" onClick={() => go("updates")}>
@@ -337,7 +352,7 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 					{section(
 						"本机环境",
 						<>
-							<Row title={t("桌面应用")}>Windows · Tauri</Row>
+							<Row title={t("桌面应用")}>Apix v{appVersion} · Windows · Tauri</Row>
 							{jump("pi 运行时", "updates", "pi")}
 						</>,
 					)}

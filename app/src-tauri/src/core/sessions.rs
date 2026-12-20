@@ -377,6 +377,20 @@ pub struct HeadScan {
 
 /// Cheap head scan: line 1 gives the session header (authoritative cwd);
 /// subsequent lines scanned for first user message text. Stops early.
+/// Strip the hidden per-turn employee identity envelope from displayed/scanned text.
+fn strip_turn_identity(text: &str) -> String {
+    const OPEN: &str = "<apix_turn_identity>";
+    const CLOSE: &str = "</apix_turn_identity>";
+    if !text.starts_with(OPEN) {
+        return text.to_string();
+    }
+    match text[OPEN.len()..].find(CLOSE) {
+        Some(offset) => text[OPEN.len() + offset + CLOSE.len()..]
+            .trim_start_matches(['\r', '\n'])
+            .to_string(),
+        None => text.to_string(),
+    }
+}
 fn scan_head(path: &Path, max_lines: usize) -> HeadScan {
     let mut result = HeadScan { has_header: false, cwd: None, first_user_text: None };
     let file = match fs::File::open(path) {
@@ -406,8 +420,9 @@ fn scan_head(path: &Path, max_lines: usize) -> HeadScan {
         if result.first_user_text.is_none() && line.contains("\"role\":\"user\"") {
             // content is an array of parts: [{"type":"text","text":"..."}] — first text part wins.
             if let Some(text) = extract_json_string(&line, "text") {
-                if !text.is_empty() {
-                    result.first_user_text = Some(text.chars().take(120).collect());
+                let visible = strip_turn_identity(&text);
+                if !visible.is_empty() {
+                    result.first_user_text = Some(visible.chars().take(120).collect());
                 }
             }
         }
@@ -1479,4 +1494,17 @@ pub fn write_thinking_durations(session_path: &Path, entries: &[(String, u64)]) 
     }
     let out = serde_json::to_string(&map).map_err(|e| e.to_string())?;
     std::fs::write(&sidecar, out).map_err(|e| e.to_string())
+}
+
+
+#[cfg(test)]
+mod turn_identity_scan_tests {
+    use super::strip_turn_identity;
+
+    #[test]
+    fn strip_turn_identity_removes_identity_envelope() {
+        let raw = "<apix_turn_identity>\n你是「注册链分析师」\n</apix_turn_identity>\n\n你好";
+        assert_eq!(strip_turn_identity(raw), "你好");
+        assert_eq!(strip_turn_identity("普通消息"), "普通消息");
+    }
 }

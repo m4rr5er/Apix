@@ -24,6 +24,8 @@ export interface EmployeeLite {
 	role?: string;
 	purpose?: string;
 	system_prompt?: string;
+	skills?: readonly string[];
+	memory_facts?: readonly string[];
 }
 
 interface CachedEmployee {
@@ -31,6 +33,8 @@ interface CachedEmployee {
 	role: string;
 	purpose: string;
 	systemPrompt: string;
+	skills: string[];
+	memoryFacts: string[];
 }
 
 /** 人格层上限：员工可以写长篇设定，但不能让一次 spawn 的 payload 无限膨胀 */
@@ -40,18 +44,49 @@ const employeeCache = new Map<string, CachedEmployee>();
 
 export function cacheEmployee(e: EmployeeLite | null | undefined): void {
 	if (!e || typeof e.id !== "string" || !e.id) return;
+	const prev = employeeCache.get(e.id);
+	const clean = (values: readonly string[] | undefined) =>
+		Array.isArray(values) ? [...new Set(values.map((v) => String(v).trim()).filter(Boolean))] : undefined;
 	employeeCache.set(e.id, {
 		name: e.name ?? "",
 		role: e.role ?? "",
 		purpose: e.purpose ?? "",
 		systemPrompt: e.system_prompt ?? "",
+		skills: clean(e.skills) ?? prev?.skills ?? [],
+		memoryFacts: Array.isArray(e.memory_facts) ? e.memory_facts.map((f) => String(f).trim()).filter(Boolean) : prev?.memoryFacts ?? [],
 	});
 }
 
 /** 用一次完整名单重建缓存：员工被删/改名后，残留的旧人格不会再被 spawn 取到 */
 export function refreshEmployeeCache(list: readonly EmployeeLite[]): void {
+	const previous = new Map(employeeCache);
 	employeeCache.clear();
-	for (const e of list) cacheEmployee(e);
+	for (const e of list) {
+		const prior = previous.get(e.id);
+		cacheEmployee(
+			prior && !Array.isArray(e.memory_facts)
+				? { ...e, memory_facts: prior.memoryFacts }
+				: e,
+		);
+	}
+}
+
+export function cacheEmployeeMemory(employeeId: string, facts: readonly string[], fallbackName = ""): void {
+	if (!employeeId) return;
+	const prev = employeeCache.get(employeeId);
+	const cleaned = facts.map((f) => String(f).trim()).filter(Boolean);
+	if (prev) {
+		prev.memoryFacts = cleaned;
+		return;
+	}
+	employeeCache.set(employeeId, {
+		name: fallbackName,
+		role: "",
+		purpose: "",
+		systemPrompt: "",
+		skills: [],
+		memoryFacts: cleaned,
+	});
 }
 
 export function cachedEmployeeCount(): number {
@@ -75,14 +110,46 @@ export function employeePersona(employeeId: string | undefined): string {
 }
 
 /**
- * spawn 时用的身份 prompt。缓存尚未就绪（开机竞态 / 名单还没回来）时退化成
- * 「你是「名字」。」—— 至少身份不会静默消失；缓存落地后下一次 spawn 自动升级。
+ * spawn 时用的完整身份 system prompt：
+ * 当前是谁 → 必须用该身份回答 → 岗位/职责/自定义人格 → Skills → 全局记忆。
+ * 即使缓存未就绪，也先钉住名字，避免静默退化成通用助手或 Apix。
  */
 export function employeeSpawnPrompt(binding: EmployeeBindingLite | undefined): string {
 	if (!binding?.employeeId) return "";
-	const full = employeePersona(binding.employeeId);
-	if (full) return full;
-	return binding.name ? `你是「${binding.name}」。` : "";
+	const cached = employeeCache.get(binding.employeeId);
+	const name = cached?.name?.trim() || binding.name || binding.employeeId;
+	const parts: string[] = [
+		"【当前身份 · 必须遵守】",
+		`你现在是「${name}」。你正在以「${name}」的身份与用户对话，必须始终用这个身份、视角、口吻和职责边界回答；不要自称 Apix、桌面助手、通用 AI 或模型。被问到你是谁时，只回答你是「${name}」。`,
+	];
+	if (!cached) {
+		parts.push("【你的全局记忆（跨会话，任何会话中成立）】", "（暂无）");
+		return parts.join('\n');
+	}
+	if (cached.role.trim()) parts.push(`岗位：${cached.role.trim()}。`);
+	if (cached.purpose.trim()) parts.push(`职责：${cached.purpose.trim()}。`);
+	if (cached.systemPrompt.trim()) parts.push(cached.systemPrompt.trim());
+	if (cached.skills.length) {
+		parts.push(`相关任务优先使用以下已启用的 Skills（若可用）：${cached.skills.join("、")}。`);
+	}
+	parts.push("【你的全局记忆（跨会话，任何会话中成立）】");
+	if (cached.memoryFacts.length) {
+		const memoryLines: string[] = [];
+		let used = 0;
+		for (const fact of cached.memoryFacts.slice(0, 200)) {
+			const line = `- ${fact}`;
+			if (used + line.length > 8000) {
+				memoryLines.push("- …（其余记忆在存档中，需要时查阅）");
+				break;
+			}
+			memoryLines.push(line);
+			used += line.length + 1;
+		}
+		parts.push(...memoryLines);
+	} else {
+		parts.push("（暂无）");
+	}
+	return parts.join('\n');
 }
 
 /**
@@ -102,4 +169,43 @@ export function pruneEmployeeBindingsIn(
 		}
 	}
 	return dropped;
+}
+
+
+export interface ReplyEmployeeLite<A = unknown> {
+	id: string;
+	name?: string;
+	avatar?: A | null;
+}
+
+export interface ReplyIdentityLite<A = unknown> {
+	employeeId?: string;
+	name: string;
+	avatar?: A | null;
+}
+
+/**
+ * Resolve the identity shown on an assistant reply header.
+ * - explicit session binding wins and always uses the employee's current name/avatar
+ * - legacy / room-originated session files whose first prompt is the employee
+ *   persona header fall back to the matching employee in the directory
+ */
+export function resolveReplyIdentity<A>(
+	binding: EmployeeBindingLite | undefined,
+	directory: readonly ReplyEmployeeLite<A>[],
+	firstUserText?: string,
+): ReplyIdentityLite<A> | null {
+	if (binding?.employeeId) {
+		const current = directory.find((e) => e.id === binding.employeeId);
+		return {
+			employeeId: binding.employeeId,
+			name: current?.name?.trim() || binding.name || binding.employeeId,
+			avatar: current?.avatar,
+		};
+	}
+	const match = firstUserText?.match(/^\s*【身份】\s*你是「([^」\r\n]{1,64})」/);
+	if (!match) return null;
+	const employee = directory.find((e) => e.name === match[1]);
+	if (!employee) return null;
+	return { employeeId: employee.id, name: employee.name ?? match[1], avatar: employee.avatar };
 }

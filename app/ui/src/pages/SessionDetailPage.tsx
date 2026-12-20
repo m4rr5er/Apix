@@ -9,6 +9,9 @@ import { Streamdown, defaultUrlTransform } from "streamdown";
 import { code } from "@streamdown/code";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { isLeader } from "./staffPolicy";
+import { resolveReplyIdentity } from "../employeeIdentity";
+import { freshEmployeeSpawnPrompt, isHrBinding } from "../employeeContext";
+import { alignTurnIdentities, appendTurnIdentity, readTurnIdentities, rekeyTurnIdentities, stripTurnMessageIdentity, wrapTurnMessage, type TurnIdentitySnapshot } from "../turnIdentity";
 import { ordinaryDraftsAtom, arsenalRevisionAtom, bindSessionEmployee, cacheEmployee, employeeSpawnPrompt, employeesRevisionAtom, pruneEmployeeBindings, refreshEmployeeCache, loadSessionsAtom, messageQueueFamily, openSessionAtom, patchOpenSessionAtom, projectsAtom, rekeySessionEmployeeBinding, sessionEmployeeBindings, setDraftCwdAtom, settingsAtom, themeAtom, toastAtom, unbindSessionEmployee, type QueuedMessage, type TimelineEntry } from "../atoms";
 import { bridge, onPiHostEvent, type FetchedModel, type HistoryEntry, type SessionModelState } from "../bridge";
 import { companyApi, type Employee } from "../company";
@@ -78,7 +81,8 @@ function mapHistoryEntries(history: HistoryEntry[]): TimelineEntry[] {
               endedAt: h.timestamp ? new Date(h.timestamp).getTime() : undefined,
             }
           : undefined;
-      return [{ key: nextKey(), role: h.role as "user" | "assistant", text: h.text, entryId: h.entry_id, ts: h.timestamp, meta, hasToolCall: h.has_tool_call === true }];
+      const visibleText = h.role === "user" ? stripTurnMessageIdentity(h.text) : h.text;
+      return [{ key: nextKey(), role: h.role as "user" | "assistant", text: visibleText, entryId: h.entry_id, ts: h.timestamp, meta, hasToolCall: h.has_tool_call === true }];
     }
     if (h.kind === "aborted") {
       return [{ key: nextKey(), role: "aborted", text: "" }];
@@ -103,6 +107,19 @@ function mapHistoryEntries(history: HistoryEntry[]): TimelineEntry[] {
         },
       },
     ];
+  });
+}
+
+/** Attach persisted per-turn reply identities after mapping history rows. */
+function attachStoredIdentities(entries: TimelineEntry[], key: string): TimelineEntry[] {
+  const records = readTurnIdentities(key);
+  if (!records.length) return entries;
+  const aligned = alignTurnIdentities(entries, records);
+  let turn = 0;
+  return entries.map((entry) => {
+    if (entry.role !== "user") return entry;
+    const identity = aligned[turn++];
+    return identity === undefined ? entry : { ...entry, replyIdentity: identity };
   });
 }
 
@@ -191,6 +208,7 @@ export function SessionDetailPage() {
   // spawn-time system prompt (pi_spawn_session already carries the channel)
   const [arsenalSkills, setArsenalSkills] = useState<{ name: string; description?: string }[]>([]);
   const [employeeList, setEmployeeList] = useState<Employee[]>([]);
+  const [identityDirectory, setIdentityDirectory] = useState<Employee[]>([]);
   const [employeesLoaded, setEmployeesLoaded] = useState(false);
   const [identityRespawning, setAgentRespawning] = useState(false);
   // quick phrases — operator-authored snippets inserted at the caret
@@ -450,6 +468,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     timelineRef.current?.scrollTo({ top: timelineRef.current.scrollHeight, behavior: "smooth" });
   }, []);
   const spawnedRef = useRef(false);
+  const spawnedPromptRef = useRef<{ sessionId: string; prompt: string; hrTool: boolean } | null>(null);
+  const respawnPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const modelUpdates = useRef<Promise<void>>(Promise.resolve());
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortPendingRef = useRef(false);
@@ -794,7 +814,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     setEntries([]);
     const cachedHistory = sessionPath ? peekSessionHistory(sessionPath) : undefined;
     if (cachedHistory) {
-      setEntries(mapHistoryEntries(cachedHistory));
+      setEntries(attachStoredIdentities(mapHistoryEntries(cachedHistory), sessionPath || sessionId));
       setLoadState("ready");
     } else if (virginDraft) {
       setLoadState("ready");
@@ -813,11 +833,11 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // Draft sessions have no file yet — empty path means spawn fresh, no history.
         let mapped: TimelineEntry[];
         if (cachedHistory) {
-          mapped = mapHistoryEntries(cachedHistory);
+          mapped = attachStoredIdentities(mapHistoryEntries(cachedHistory), sessionPath || sessionId);
         } else if (sessionPath && !virginDraft) {
           const history = await loadSessionHistory(sessionPath);
           if (cancelled) return;
-          mapped = mapHistoryEntries(history);
+          mapped = attachStoredIdentities(mapHistoryEntries(history), sessionPath || sessionId);
           setEntries(mapped);
           setLoadState("ready");
         } else {
@@ -831,14 +851,25 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         try {
           const model = readModelPref();
           const level = readThinkingPref();
-          const spawnPrompt = employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId));
-          let state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, model || undefined, spawnPrompt || undefined, level || undefined).catch((err: unknown) => {
+          const spawnBinding = sessionEmployeeBindings.get(sessionId);
+          const spawnPrompt = await freshEmployeeSpawnPrompt(spawnBinding);
+          const spawnHrTool = isHrBinding(spawnBinding);
+          if (cancelled) return;
+          let reusedExisting = false;
+          let state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, model || undefined, spawnPrompt || undefined, level || undefined, spawnHrTool).catch((err: unknown) => {
             // A tab can outlive its view. Read the existing runtime instead of
             // replacing its model with another tab's last-used preference.
-            if (String(err).includes("session already exists:")) return bridge.piGetState(sessionId);
+            if (String(err).includes("session already exists:")) {
+              reusedExisting = true;
+              return bridge.piGetState(sessionId);
+            }
             throw err;
           });
           if (cancelled) return;
+          const priorRuntime = spawnedPromptRef.current?.sessionId === sessionId ? spawnedPromptRef.current : null;
+          spawnedPromptRef.current = reusedExisting
+            ? priorRuntime
+            : { sessionId, prompt: spawnPrompt, hrTool: spawnHrTool };
           // identity adoption: a draft spawns under a provisional client uuid,
           // but pi assigns the file's real uuid at creation. adopt it now —
           // before the first turn — so scan identity == runtime identity and
@@ -849,6 +880,10 @@ const [tlMenu, openTlMenu] = useContextMenuState();
             try {
               await bridge.piRekeySession(sessionId, piId);
               rekeySessionEmployeeBinding(sessionId, piId);
+              rekeyTurnIdentities(sessionPath || sessionId, piFile || piId);
+              if (spawnedPromptRef.current?.sessionId === sessionId) {
+                spawnedPromptRef.current = { ...spawnedPromptRef.current, sessionId: piId };
+              }
               // The composer is keyed by session id, and adoption CHANGES the
               // id: without carrying the stash the operator loses whatever they
               // typed while pi was booting (the restore is unconditional now, so
@@ -870,15 +905,20 @@ const [tlMenu, openTlMenu] = useContextMenuState();
           spawnedRef.current = true;
           // …or bind a persona: pi boot takes seconds, the + menu pick takes one.
           // the spawn captured whatever binding existed at launch — if it drifted
-          // since, destroy + respawn once so the identity genuinely governs.
-          if (!cancelled && (employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId))) !== spawnPrompt) {
+          // since (identity, skills, or global memory), destroy + respawn once so
+          // the identity genuinely governs the next reply.
+          const desiredBinding = sessionEmployeeBindings.get(sessionId);
+          const desiredPrompt = await freshEmployeeSpawnPrompt(desiredBinding);
+          const desiredHrTool = isHrBinding(desiredBinding);
+          if (!cancelled && (desiredPrompt !== spawnPrompt || desiredHrTool !== spawnHrTool)) {
             spawnedRef.current = false;
             try { await bridge.piDestroySession(sessionId); } catch { /* host may have lost it already */ }
             if (cancelled) return;
             try {
-              state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, latest || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(sessionId)), readThinkingPref() || undefined);
+              state = await bridge.piSpawnSession(sessionId, sessionCwd, sessionPath || undefined, latest || undefined, desiredPrompt || undefined, readThinkingPref() || undefined, desiredHrTool);
               spawnedRef.current = true;
-            } catch { /* degraded: the next natural respawn carries the binding */ }
+              spawnedPromptRef.current = { sessionId, prompt: desiredPrompt, hrTool: desiredHrTool };
+            } catch { spawnedPromptRef.current = null; /* degraded: next respawn retries */ }
           }
           if (latest && (latest !== model || readThinkingPref() !== level)) {
             const update = bridge.piSetModel(sessionId, latest, readThinkingPref() || undefined);
@@ -1462,7 +1502,45 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     return atts.length > 0 ? atts : undefined;
   };
 
-  const dispatchNow = async (text: string, outgoing: DeckImage[], echoNote?: string, attachments?: import("../atoms").BubbleAttachment[]) => {
+  /** Make sure the live runtime was spawned with the employee's current identity/memory/skills. */
+  async function syncRuntimePrompt(expectedSessionId: string, desiredPrompt: string, desiredHrTool: boolean) {
+    await respawnPromiseRef.current;
+    if (!session || session.id !== expectedSessionId) return;
+    if (!spawnedRef.current) return; // initial spawn / pending respawn path will carry the fresh prompt
+    const known = spawnedPromptRef.current;
+    if (known?.sessionId === expectedSessionId && known.prompt === desiredPrompt && known.hrTool === desiredHrTool) return;
+    setAgentRespawning(true);
+    try {
+      await bridge.piDestroySession(expectedSessionId);
+    } catch {
+      /* host may have lost it already */
+    }
+    try {
+      await bridge.piSpawnSession(
+        expectedSessionId,
+        session.cwd,
+        session.path || undefined,
+        readModelPref() || undefined,
+        desiredPrompt || undefined,
+        readThinkingPref() || undefined,
+        desiredHrTool,
+      );
+      spawnedRef.current = true;
+      spawnedPromptRef.current = { sessionId: expectedSessionId, prompt: desiredPrompt, hrTool: desiredHrTool };
+    } catch {
+      spawnedRef.current = false;
+      spawnedPromptRef.current = null;
+    }
+    setAgentRespawning(false);
+  }
+
+  const dispatchNow = async (
+    text: string,
+    outgoing: DeckImage[],
+    echoNote?: string,
+    attachments?: import("../atoms").BubbleAttachment[],
+    identityOverride?: TurnIdentitySnapshot | null,
+  ) => {
     invalidateSessionHistory(session.path || undefined);
     // a draft's first send baptizes it: the header stops reading 新会话
     // immediately, the sidebar scan catches up on turn_end
@@ -1473,10 +1551,17 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     settledRunRef.current = null;
     const run = beginRun();
     const note = echoNote ?? (outgoing.length > 0 ? `${text}${text ? "\n" : ""}[${outgoing.length} 张图片]` : text);
-    setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: note, ts: new Date().toISOString(), attachments }]);
+    const turnIdentity = identityOverride === undefined ? captureTurnIdentity() : identityOverride;
+    appendTurnIdentity(session.path || session.id, text, turnIdentity);
+    setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: note, ts: new Date().toISOString(), attachments, replyIdentity: turnIdentity }]);
     try {
+      const desiredBinding = sessionEmployeeBindings.get(session.id);
+      const desiredPrompt = await freshEmployeeSpawnPrompt(desiredBinding);
+      const desiredHrTool = isHrBinding(desiredBinding);
+      await syncRuntimePrompt(session.id, desiredPrompt, desiredHrTool);
+      const wireText = wrapTurnMessage(desiredPrompt, text);
       const imgs = outgoing.map((img) => ({ data: img.data, mimeType: img.mimeType }));
-      const ack = await bridge.piPrompt(session.id, text, imgs).catch(async (e: unknown) => {
+      const ack = await bridge.piPrompt(session.id, wireText, imgs).catch(async (e: unknown) => {
         // runtime registry is volatile by nature — a host restart forgets every
         // session, and the open-time spawn can lose the race or silently degrade.
         // unknown-session is therefore a RETRYABLE condition, not a failure:
@@ -1484,9 +1569,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         // once more. anything else is a real error and surfaces honestly.
         if (String(e)!=="unknown session: "+session.id) throw e;
         if (liveRun.current !== run) return;
-        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
+        const retryBinding = sessionEmployeeBindings.get(session.id);
+        const retryPrompt = await freshEmployeeSpawnPrompt(retryBinding);
+        const retryHrTool = isHrBinding(retryBinding);
+        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, retryPrompt || undefined, readThinkingPref() || undefined, retryHrTool);
+        spawnedRef.current = true;
+        spawnedPromptRef.current = { sessionId: session.id, prompt: retryPrompt, hrTool: retryHrTool };
         if (liveRun.current !== run) return;
-        return bridge.piPrompt(session.id, text, imgs);
+        return bridge.piPrompt(session.id, wrapTurnMessage(retryPrompt, text), imgs);
       });
       // Some slash commands are handled by pi without an agent run at all.
       if (ack?.status === "handled" && liveRun.current === run && !run.rows) {
@@ -1510,14 +1600,23 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   const bindRespawnPending = useRef(false);
   const respawnForBinding = () => {
     if (!session || !spawnedRef.current) return;
+    const sid = session.id;
+    const target = session;
     spawnedRef.current = false;
     setAgentRespawning(true);
-    void (async () => {
-      try { await bridge.piDestroySession(session.id); } catch { /* host may have lost it already */ }
+    respawnPromiseRef.current = (async () => {
+      const binding = sessionEmployeeBindings.get(sid);
+      const prompt = await freshEmployeeSpawnPrompt(binding);
+      const hrTool = isHrBinding(binding);
+      try { await bridge.piDestroySession(sid); } catch { /* host may have lost it already */ }
       try {
-        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
+        await bridge.piSpawnSession(sid, target.cwd, target.path || undefined, readModelPref() || undefined, prompt || undefined, readThinkingPref() || undefined, hrTool);
         spawnedRef.current = true;
-      } catch { /* degraded: the next natural respawn carries the binding */ }
+        spawnedPromptRef.current = { sessionId: sid, prompt, hrTool };
+      } catch {
+        spawnedPromptRef.current = null;
+        /* degraded: the next natural respawn carries the binding */
+      }
       setAgentRespawning(false);
     })();
   };
@@ -1544,12 +1643,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     companyApi.listEmployees()
       .then((rows) => {
         if (!live) return;
-        const list=rows.filter(e=>!isLeader(e));
         // 全量重建：员工被删/改名后，缓存里不会留下过期人格
-        refreshEmployeeCache(list);
+        refreshEmployeeCache(rows);
         // 绑定指向已删除员工的会话，身份直接作废（UI 不该显示查无此人的身份）
-        pruneEmployeeBindings(list.map((e) => e.id));
-        setEmployeeList(list);
+        pruneEmployeeBindings(rows.map((e) => e.id));
+        setIdentityDirectory(rows);
+        setEmployeeList(rows.filter((e) => !isLeader(e)));
         setEmployeesLoaded(true);
       })
       .catch(() => {
@@ -1559,6 +1658,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       live = false;
     };
   }, [employeesRev]);
+
+  // Per-turn reply identity snapshot: captured when the user sends this turn,
+  // never mutated by later identity switches.
+  const captureTurnIdentity = (): TurnIdentitySnapshot | null => {
+    if (!session) return null;
+    const binding = sessionEmployeeBindings.get(session.id);
+    if (!binding) return null;
+    const resolved = resolveReplyIdentity(binding, identityDirectory);
+    return resolved ? { employeeId: resolved.employeeId, name: resolved.name } : { employeeId: binding.employeeId, name: binding.name };
+  };
 
   // 身份选择 —— + 菜单与工具行身份 pill 共用。人格不进 localStorage：
   // 绑定只记 employeeId，spawn 时从员工缓存现取，员工改了人格立即生效。
@@ -1587,7 +1696,7 @@ const [tlMenu, openTlMenu] = useContextMenuState();
     // composer is immediately reusable. the strip above the composer carries
     // steer/edit/cancel; clean settlement auto-drains the head.
     if (working) {
-      setQueue((prev) => [...prev, { id: crypto.randomUUID(), text, images, pastes: pasteChips, createdAt: Date.now() }]);
+      setQueue((prev) => [...prev, { id: crypto.randomUUID(), text, images, pastes: pasteChips, replyIdentity: captureTurnIdentity(), createdAt: Date.now() }]);
       if (overrideText === undefined) {
         setDraft("");
         if (composerRef.current) composerRef.current.style.height = "";
@@ -1621,7 +1730,8 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   queueSenderRef.current = (item) => {
     const pastes = (item.pastes ?? []) as PasteChipData[];
     const wire = composeWire(item.text, pastes);
-    return dispatchNow(wire, item.images, item.text, buildAttachments(item.images, pastes));
+    const identity = item.replyIdentity === undefined ? captureTurnIdentity() : item.replyIdentity;
+    return dispatchNow(wire, item.images, item.text, buildAttachments(item.images, pastes), identity);
   };
   useEffect(() => {
     if (!sessionId) return;
@@ -1639,11 +1749,14 @@ const [tlMenu, openTlMenu] = useContextMenuState();
       if(activeQueueId.current!==session.id)return false;
       const pastes = item.pastes ?? [];
       const wire = composeWire(item.text, pastes);
+      const turnIdentity = item.replyIdentity === undefined ? captureTurnIdentity() : item.replyIdentity;
+      appendTurnIdentity(session.path || session.id, wire, turnIdentity);
       settledRunRef.current = null;
-      setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: item.text, ts: new Date().toISOString(), attachments: buildAttachments(item.images, pastes) }]);
+      setEntries((prev) => [...prev, { key: nextKey(), role: "user", text: item.text, ts: new Date().toISOString(), attachments: buildAttachments(item.images, pastes), replyIdentity: turnIdentity }]);
       try {
+        const identityPrompt = await freshEmployeeSpawnPrompt(sessionEmployeeBindings.get(session.id));
         const imgs = item.images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
-        await bridge.piSteer(session.id, wire, imgs);
+        await bridge.piSteer(session.id, wrapTurnMessage(identityPrompt, wire), imgs);
         return true;
       } catch (e) {
         if(activeQueueId.current===session.id) setEntries((prev) => [...prev, { key: nextKey(), role: "error", text: `${queueT("插入失败：")}${String(e)}` }]);
@@ -1986,9 +2099,18 @@ const [tlMenu, openTlMenu] = useContextMenuState();
   };
 
   const label = session.custom_title?.trim() || session.first_user_text?.trim() || (isDraft ? queueT("新会话") : session.cwd);
-  const boundIdentity = session ? sessionEmployeeBindings.get(session.id) : undefined;
-  const boundEmployee = boundIdentity ? employeeList.find((x) => x.id === boundIdentity.employeeId) : undefined;
-  const identity = boundIdentity ? { name: boundIdentity.name, avatar: boundEmployee?.avatar ?? null } : null;
+  const legacyIdentity = resolveReplyIdentity(undefined, identityDirectory, session.first_user_text);
+  const turnIdentityView = (snapshot: TurnIdentitySnapshot | null | undefined) => {
+    if (snapshot === undefined) {
+      return legacyIdentity ? { name: legacyIdentity.name, avatar: legacyIdentity.avatar ?? null } : null;
+    }
+    if (snapshot === null) return null;
+    const resolved = resolveReplyIdentity(
+      { employeeId: snapshot.employeeId ?? "", name: snapshot.name },
+      identityDirectory,
+    );
+    return resolved ? { name: resolved.name, avatar: resolved.avatar ?? null } : null;
+  };
   const showChain = !isDraft || entries.length > 0;
   const workingPhase = deriveWorkingPhase(entries, { working, zh: settings?.language !== "en", runStartKey, compacting: compactingActive });
   const turnFileChanges = useMemo(() => buildTurnFileChanges(entries), [entries]);
@@ -2409,12 +2531,16 @@ const [tlMenu, openTlMenu] = useContextMenuState();
         )}
         {(() => {
           let identityShown = false;
+          let turnIdentity = turnIdentityView(undefined);
           return visibleList.map((item) => {
             const isUserItem = item.kind === "entry" && item.entry.role === "user";
-            if (isUserItem) identityShown = false;
+            if (isUserItem && item.kind === "entry") {
+              identityShown = false;
+              turnIdentity = turnIdentityView(item.entry.replyIdentity);
+            }
             const showHead = !isUserItem && !identityShown;
             if (showHead) identityShown = true;
-            const head = showHead ? <AgentIdentityHead identity={identity} /> : null;
+            const head = showHead ? <AgentIdentityHead identity={turnIdentity} /> : null;
             const wrap = (node: React.ReactNode, key: string) => (head ? <Fragment key={key}>{head}{node}</Fragment> : node);
             if (item.kind === "group") {
               return wrap(
@@ -2594,7 +2720,12 @@ const [tlMenu, openTlMenu] = useContextMenuState();
                   onClick={() => {
                     void (async () => {
                       try {
-                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, employeeSpawnPrompt(sessionEmployeeBindings.get(session.id)), readThinkingPref() || undefined);
+                        const binding = sessionEmployeeBindings.get(session.id);
+                        const prompt = await freshEmployeeSpawnPrompt(binding);
+                        const hrTool = isHrBinding(binding);
+                        await bridge.piSpawnSession(session.id, session.cwd, session.path || undefined, readModelPref() || undefined, prompt || undefined, readThinkingPref() || undefined, hrTool);
+                        spawnedRef.current = true;
+                        spawnedPromptRef.current = { sessionId: session.id, prompt, hrTool };
                       } catch {
                         // respawn failure surfaces through normal error paths
                       }

@@ -179,7 +179,7 @@
 .co-av {
 	--hue: #8e8e93;
 	position: relative; display: grid; place-items: center; flex: 0 0 auto;
-	border-radius: 50%; overflow: hidden;
+	border-radius: var(--radius-avatar); overflow: hidden;
 	background: color-mix(in oklab, var(--hue) 24%, var(--bg-2));
 	color: var(--fg-100); font-weight: 600; line-height: 1;
 	box-shadow: inset 0 0 0 0.5px var(--line);
@@ -192,7 +192,7 @@
 .co-av.s36 { width: 36px; height: 36px; font-size: 15px; }
 .co-av.s56 { width: 56px; height: 56px; font-size: 22px; }
 .co-av.s72 { width: 72px; height: 72px; font-size: 28px; }
-.co-av-btn { position: relative; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; }
+.co-av-btn { position: relative; padding: 0; border-radius: var(--radius-avatar); display: inline-grid; place-items: center; }
 .co-av-btn:hover .co-av { box-shadow: 0 0 0 3px color-mix(in oklab, var(--info) 30%, transparent); }
 .co-av-pen {
 	position: absolute; right: -3px; bottom: -3px; width: 18px; height: 18px; border-radius: 50%;
@@ -203,14 +203,14 @@
 
 /* 群组拼图 */
 .co-cluster {
-	width: 32px; height: 32px; flex: 0 0 auto; border-radius: 9px; padding: 1px;
+	width: 32px; height: 32px; flex: 0 0 auto; border-radius: var(--radius-avatar); padding: 1px;
 	display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1.5px;
 	background: var(--bg-3); box-shadow: inset 0 0 0 0.5px var(--line-subtle); overflow: hidden;
 }
-.co-cluster i { border-radius: 50%; overflow: hidden; background: var(--bg-4, #2e2e2e); display: block; }
+.co-cluster i { border-radius: var(--radius-avatar); overflow: hidden; background: var(--bg-4, #2e2e2e); display: block; }
 .co-cluster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.co-cluster.sm { width: 17px; height: 17px; padding: 1px; gap: 1px; border-radius: 5px; }
-.co-cluster.lg { width: 36px; height: 36px; border-radius: 10px; padding: 1.5px; gap: 2px; }
+.co-cluster.sm { width: 17px; height: 17px; padding: 1px; gap: 1px; border-radius: var(--radius-avatar); }
+.co-cluster.lg { width: 36px; height: 36px; border-radius: var(--radius-avatar); padding: 1.5px; gap: 2px; }
 
 /* ---- 检查器 ---- */
 .co-inspector {
@@ -456,7 +456,7 @@
 }
 .co-room-row .row-sub .txt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* 2 人群聊：两张脸并排，不摆 2x2 空位 */
-.co-cluster.preview { width: 112px; height: 112px; border-radius: 20px; padding: 4px; gap: 4px; }
+.co-cluster.preview { width: 112px; height: 112px; border-radius: var(--radius-avatar); padding: 4px; gap: 4px; }
 .co-cluster.custom { display: block; padding: 0; object-fit: cover; }
 .co-cluster i { min-width: 0; min-height: 0; display: grid; place-items: center; font-size: 10px; font-style: normal; }
 .co-cluster.pair { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; align-items: center; }

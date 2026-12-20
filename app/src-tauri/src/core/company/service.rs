@@ -105,10 +105,8 @@ impl CompanyService {
         match store.get_employee(super::types::HR_EMPLOYEE_ID)? {
             Some(mut existing) => {
                 if existing.staff_kind!=StaffKind::Hr || !existing.builtin {return Err("Reserved HR ID conflict".into())}
-                if !existing.system_prompt.trim().is_empty() && existing.avatar.is_some(){ return Ok(()) }
-                if existing.system_prompt.trim().is_empty() {
-                    existing.system_prompt = super::types::HR_SYSTEM_PROMPT.to_string();
-                }
+                if !existing.system_prompt.trim().is_empty() && existing.avatar.is_some() && existing.system_prompt == super::types::HR_SYSTEM_PROMPT { return Ok(()) }
+                existing.system_prompt = super::types::HR_SYSTEM_PROMPT.to_string();
                 // 老库里的 HR 没有头像 → 补一个稳定 seed 的（幂等：有头像就不动）
                 if existing.avatar.is_none() {
                     existing.avatar = Some(AgentAvatar {

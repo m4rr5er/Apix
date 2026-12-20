@@ -198,7 +198,7 @@ export function AvatarSheet({
 						</div>
 						{upload ? (
 							<div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-auto p-4 text-caption text-secondary">
-								{preview && <img className="h-32 w-32 rounded-full" src={preview} alt="" />}
+								{preview && <img className="h-32 w-32" style={{ borderRadius: "var(--radius-avatar)" }} src={preview} alt="" />}
 								{ct("图片居中裁成正方形，仅保存在本机。")}
 							</div>
 						) : (

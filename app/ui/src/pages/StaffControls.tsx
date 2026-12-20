@@ -6,6 +6,7 @@ import { ct } from "../companyCopy";
 import { companyApi, type Employee } from "../company";
 import { MIcon } from "../components/MIcon";
 import { configuredModels, isLeader, reorder, skillOptions } from "./staffPolicy";
+import { EmployeeDetailsFolder } from "./EmployeeDetailsFolder";
 import "./staff.css";
 
 export function B({ i, t, c = "", children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { i?: string; t?: string; c?: string }) {
@@ -88,10 +89,10 @@ export function Sheet({
 				)}
 				{save && (
 					<footer>
-						<B c="outline" disabled={busy} onClick={close}>
+						<B c="outline" i="close" disabled={busy} onClick={close}>
 							{ct("取消")}
 						</B>
-						<B c="primary" disabled={off || busy} onClick={() => void submit()}>
+						<B c="primary" i="check" disabled={off || busy} onClick={() => void submit()}>
 							{busy ? ct("保存中…") : yes || ct("保存")}
 						</B>
 					</footer>
@@ -286,19 +287,24 @@ export function SkillConfig({ p, close }: { p: Employee; close: Close }) {
 	);
 }
 export function Details({ p, close, edit = false }: { p: Employee; close: Close; edit?: boolean }) {
+	if (!edit) return <EmployeeDetailsFolder p={p} close={close} />;
+	return <DetailsEditor p={p} close={close} />;
+}
+
+function DetailsEditor({ p, close }: { p: Employee; close: Close }) {
 	const [draft, set] = useState({ name: p.name, role: p.role, purpose: p.purpose, system_prompt: p.system_prompt });
 	const fields = { name: ct("姓名"), role: ct("岗位"), purpose: ct("岗位职责"), system_prompt: ct("人格提示词") };
 	return (
 		<Sheet
-			name={edit ? ct("编辑员工") : ct("员工详情")}
+			name={ct("编辑员工")}
 			close={close}
 			off={!draft.name.trim()}
-			save={edit ? () => companyApi.patchProfile(p.id,p.builtin && isLeader(p) ? {system_prompt:draft.system_prompt}:draft) : undefined}
+			save={() => companyApi.patchProfile(p.id,p.builtin && isLeader(p) ? {system_prompt:draft.system_prompt}:draft)}
 		>
 			{(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
 				<label className="field" key={k}>
 					<b>{fields[k]}</b>
-					{!edit || (p.builtin && k!=="system_prompt") ? (
+					{p.builtin && k!=="system_prompt" ? (
 						<p>{p[k] || "—"}</p>
 					) : k === "name" || k === "role" ? (
 						<input maxLength={k === "name" ? 80 : 160} value={draft[k]} onChange={(e) => set({ ...draft, [k]: e.target.value })} />
@@ -312,14 +318,6 @@ export function Details({ p, close, edit = false }: { p: Employee; close: Close;
 					)}
 				</label>
 			))}
-			{!edit && (
-				<>
-					<b>Skills</b>
-					<p>{p.skills.join(" · ") || "—"}</p>
-					<b>{ct("模型链")}</b>
-					<p>{p.model_chain.join("\n") || ct(isLeader(p)?"请选择规划模型":"跟随默认模型")}</p>
-				</>
-			)}
 		</Sheet>
 	);
 }

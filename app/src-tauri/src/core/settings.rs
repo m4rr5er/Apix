@@ -45,6 +45,8 @@ pub struct Settings {
     pub motion: bool,
     #[serde(rename = "autoPi")]
     pub auto_pi: bool,
+    #[serde(rename = "autoApp")]
+    pub auto_app: bool,
     pub route: String,
 }
 
@@ -68,6 +70,7 @@ impl Default for Settings {
             compact: false,
             motion: false,
             auto_pi: false,
+            auto_app: false,
             route: "auto".into(),
     }
     }
@@ -299,6 +302,22 @@ mod tests {
         let reloaded = SettingsStore::load(dir);
         assert_eq!(reloaded.settings, store.settings);
         assert_eq!(reloaded.settings.migration_version, 0);
+    }
+
+    #[test]
+    fn auto_app_defaults_false_and_roundtrips_with_old_settings() {
+        let dir = temp_dir("autoapp");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.json"), r#"{"autoPi":true,"route":"direct"}"#).unwrap();
+        let mut store = SettingsStore::load(dir.clone());
+        assert!(store.settings.auto_pi);
+        assert!(!store.settings.auto_app);
+        let mut next = store.settings.clone();
+        next.auto_app = true;
+        store.commit(next).unwrap();
+        let reloaded = SettingsStore::load(dir);
+        assert!(reloaded.settings.auto_app);
+        assert!(reloaded.settings.auto_pi);
     }
 
     #[test]

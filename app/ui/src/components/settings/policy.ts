@@ -11,7 +11,7 @@ export const fields = {
 	staff: ["boundary_constraint"],
 	workspace: ["default_workspace_id", "workWidth"],
 	models: ["model", "thinking"],
-	updates: ["agent_idle_timeout_secs", "autoPi"],
+	updates: ["agent_idle_timeout_secs", "autoPi", "autoApp"],
 	network: ["route"],
 } as const;
 export type EditablePage = keyof typeof fields;

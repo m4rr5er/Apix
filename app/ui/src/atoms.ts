@@ -4,6 +4,7 @@ import { sessionActivity } from "./workbench/exitPolicy";
 import { atomWithStorage } from "jotai/utils";
 import { bridge, type AppSettings, type Project, type ScannedSession } from "./bridge";
 import { normalizeThemePref, readCurrentRoomId, readRecentSessions, readSidebarTab, readThemePref, rememberRecentSession, resolveThemePref, writeCurrentRoomId, writeRecentSessions, writeSidebarTab, writeThemePref, type SidebarTabId } from "./uiState";
+import type { TurnIdentitySnapshot } from "./turnIdentity";
 import {
   cacheEmployee as cacheEmployeePure,
   employeeSpawnPrompt as spawnPromptFor,
@@ -134,6 +135,9 @@ export interface TimelineEntry {
   /// zone, never as bracket-litter inside the text. live echoes carry them;
   /// history rows can't reconstruct bytes and stay annotation-free plain text.
   attachments?: BubbleAttachment[];
+  /// Identity used for the assistant reply after this user turn (null = Apix default).
+  /// Historical entries rehydrate this from the per-turn identity store.
+  replyIdentity?: TurnIdentitySnapshot | null;
   role: "user" | "assistant" | "error" | "thinking" | "tool" | "aborted";
   text: string;
   streaming?: boolean;
@@ -567,6 +571,8 @@ export interface QueuedMessage {
   text: string;
   images: { id: string; data: string; mimeType: string; preview: string }[];
   pastes?: { id: string; path: string; chars: number; lines: number; bytes: number; preview: string; content: string }[];
+  /// Kept in memory while queued; recovered items fall back to the binding at dispatch.
+  replyIdentity?: TurnIdentitySnapshot | null;
   createdAt: number;
 }
 

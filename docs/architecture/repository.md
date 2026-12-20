@@ -121,7 +121,7 @@ Page, open session/tabs, notebook overlay, active room/open-room tabs and sideba
 
 The stage-two audit covered group rename/limits/archive, notebook permanent deletion, MCP config persistence and enable, local channel route persistence, and HR hire_employee. HR endpoint transactions now use BEGIN IMMEDIATE so busy_timeout waits for concurrent service writes instead of failing with a WAL busy-snapshot lock. Native file dialogs, in-room approval cards and leader transfer/cover upload remain manual verification boundaries.
 
-The stage-one audit exercised the real tray-icon hidden window event (WM_USER_TRAYICON left click) to restore a hidden window with its draft intact, system VK_F4 key messages to trigger ExitGuard, and corrupt company.db startup refusal with byte-preserving evidence (corrupt_company_database_is_never_overwritten). The app update channel is disabled and has no automatic restart path; pi runtime staging only applies on next launch.
+The stage-one audit exercised the real tray-icon hidden window event (WM_USER_TRAYICON left click) to restore a hidden window with its draft intact, system VK_F4 key messages to trigger ExitGuard, and corrupt company.db startup refusal with byte-preserving evidence (corrupt_company_database_is_never_overwritten). Apix app update checks read fixed GitHub Releases metadata only (no automatic download, install or restart); pi runtime staging only applies on next launch.
 
 The twelfth desktop audit exercised the real managed-tool approval path with loopback tool_calls. Strict-mode bash requests surfaced in SecurityApprovalLayer, combined with the exit guard pending-approval warning, preserved the ask across exit cancellation, executed only after Allow, left denied commands unexecuted, and rejected Allow after the policy level changed mid-ask. Denied or invalidated tool results follow the existing unverified-send review banner contract. Policy level display names come directly from security-policy.json.
 
@@ -141,7 +141,7 @@ The sidebar opens `app/ui/src/components/SettingsModal.tsx`. Its three groups, s
 
 The archive uses the company room list, session archive scan and project store, not a second message database. Sorting uses last activity, not a fabricated archive timestamp. Message pins are a local ordered ID list independent of archive visibility. Restoring does not resubmit work. Room restores offer undo; session file moves and workspace access changes require an explicit archive operation rather than a blind rollback.
 
-The runtime check and install contracts are documented in [provider contracts](providers.md). The product label is Apix-beta, separate from build metadata. App updates remain unavailable until releases are enabled.
+The runtime check and install contracts are documented in [provider contracts](providers.md). The product label is Apix v0.1.0, sourced from `Cargo.toml`/`tauri.conf.json` and exposed through the `app_version` command. Settings -> Updates & runtime checks the public GitHub Releases endpoint (`app_update_check`) and opens the release page with `app_open_release` after explicit user action; there is no automatic install or restart. `autoApp` is an opt-in notification-only preference stored with the other update settings. Release preparation and artifact rules are documented in [release process](../release-process.md).
 
 ## Typography and composer polish contract
 
@@ -161,10 +161,19 @@ node --check app/pi-host/host.mjs
 cargo test --manifest-path app/src-tauri/Cargo.toml --locked --lib
 ```
 
-Use `npm --prefix app/ui run format` for test and script formatting. To run the desktop in development, start `npm --prefix app/ui run dev` and run `cargo run --locked --manifest-path app/src-tauri/Cargo.toml` in a second shell. Use a disposable Windows profile for interactive testing. The release build script is `scripts/build.ps1`; add `-Offline` only if the required Rust artifacts are cached. It stops on UI errors before invoking the Tauri CLI. The desktop bundle includes the sibling `pi-host` directory and embeds the UI assets. The external SDK is not bundled.
+Use `npm --prefix app/ui run format` for test and script formatting. To run the desktop in development, start `npm --prefix app/ui run dev` and run `cargo run --locked --manifest-path app/src-tauri/Cargo.toml` in a second shell. Use a disposable Windows profile for interactive testing. The release build script is `scripts/build.ps1`; add `-Offline` only if the required Rust artifacts are cached. It stops on UI errors before invoking the Tauri CLI. The desktop bundle includes the sibling `pi-host` directory and embeds the UI assets. The external SDK is not bundled. Distribute the NSIS installer (`Apix_<version>_x64-setup.exe`), which installs `pi-host` beside `apix.exe`; a raw executable copy is not a supported distribution.
+
+## Release/update and runtime discovery
+
+`core/pihost/locate.rs` resolves Windows installations deterministically without network calls: Node is discovered from PATH, standard nodejs.org locations, `NVM_SYMLINK`/`NVM_HOME`, fnm, Volta, Scoop and user install folders; npm is paired through `bundled_npm` (`node_modules/npm/bin/npm-cli.js`, avoiding Windows `.cmd` spawn issues); pi is matched from the Node prefix, `%APPDATA%\npm\node_modules`, or `npm root -g` invoked through Node itself. `host_script_path` requires the packaged `pi-host/host.mjs` beside the exe (or the dev sibling), and `runtime_status` reports `node`, `npm` and `host` presence to settings. `core/app_update.rs` compares the installed version with GitHub Releases metadata from a fixed public URL, ignores drafts/prereleases, validates release/download URLs and only opens the browser after explicit confirmation.
 
 ## Boundaries
 
 React talks to native commands through the typed bridge. Rust owns application state, resource admission and persistence. The runtime host multiplexes sessions over stdio. Only the recruiting extension has the narrow hiring capability. Stored events represent observations, not approval. Verify unexpected outcomes before resuming interrupted work.
 
 The current tests cover the shipping session view instead of a retired editor. Old editor-specific harnesses, the previous desktop implementation, its website, package manifests, generated schemas, live probes and build output are not distribution sources. See [workbench contracts](workbench.md), [provider contracts](providers.md) and [first run](../guides/start.md).
+
+
+## 普通项目会话 HR 身份（2026-12-20）
+
+`pi_spawn_session` accepts an optional `hrTool` flag preserved from the bound builtin HR identity; only those runtimes load `app/pi-host/extensions/hr/apix-hr.ts`. `hire_employee` creates a new ordinary employee or, with `employeeId`, partially updates an existing non-builtin/non-leader employee through the same loopback token endpoint (`POST /hire`). Update receipts are deduplicated in `hr_update_receipts`; HR calls still require explicit owner confirmation in chat and never accept arbitrary host control or protected employee writes.

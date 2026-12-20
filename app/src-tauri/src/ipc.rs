@@ -122,14 +122,15 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
     let mut projects = ProjectStore::new(&user_data_dir);
     projects.load()?;
 
-    let pihost = locate_pi().map(|install| {
-        PiHostManager::with_policy(PiHostConfig {
-            host_script: host_script_path(),
+    let pihost = locate_pi().and_then(|install| {
+        let host_script = crate::core::pihost::locate::host_script_path()?;
+        Some(PiHostManager::with_policy(PiHostConfig {
+            host_script,
             node_exe: install.node_exe,
             pi_sdk_path: install.sdk_entry,
             idle_timeout: Duration::from_secs(300),
             hr_config_path: Some(crate::core::company::hr_endpoint::HrEndpoint::config_path(&user_data_dir)),
-        }, Some(user_data_dir.join("security-policy.json")))
+        }, Some(user_data_dir.join("security-policy.json"))))
     });
 
     // 数字员工：库在 <userData>/company/company.db；记忆跟着 experience 目录走。
@@ -157,8 +158,8 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
             if phase=="unknown" {let _=notify.emit("apix://chat-interrupted",());}
         });
     }
-    // HR 招聘写工具的本地端点（只承载 hire_employee 一条写路由）；起不来只是没工具
-    let hr_endpoint = match crate::core::company::hr_endpoint::start(&company_db, &user_data_dir) {
+    // HR 写工具的本地端点（只承载 hire_employee 建档/更新一条写路由）；起不来只是没工具
+    let hr_endpoint = match crate::core::company::hr_endpoint::start(&company_db, &user_data_dir, Some(app.clone())) {
         Ok(ep) => Some(ep),
         Err(err) => {
             eprintln!("[hr] endpoint disabled: {err}");
@@ -210,35 +211,6 @@ pub fn assemble(user_data_dir: PathBuf, app: AppHandle) -> Result<Arc<AppState>,
 
 /// Consume worker terminal events → settlement. Every settled worker can flip task state,
 /// so each one is followed by a consult-queue drain (rework cascades may unblock checks).
-
-fn host_script_path() -> PathBuf {
-    // Packaged layout: pi-host ships inside the installer's resource payload
-    // (bundle.resources maps ../pi-host -> pi-host) and lands beside the exe.
-    // Probe the plausible resource roots FIRST — the dev path is only a
-    // fallback, so a field install never depends on a compile-time machine path.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for cand in [
-                dir.join("pi-host").join("host.mjs"),
-                dir.join("resources").join("pi-host").join("host.mjs"),
-            ] {
-                if cand.exists() {
-                    return cand;
-                }
-            }
-        }
-    }
-    // Dev layout: app/pi-host/host.mjs relative to the crate.
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("pi-host").join("host.mjs");
-    let canonical = dev.canonicalize().unwrap_or(dev);
-    // canonicalize() on Windows yields \\?\ verbatim paths which node.js cannot
-    // parse as a script argument (fails with EISDIR on 'C:') — strip the prefix.
-    let s = canonical.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(stripped) => PathBuf::from(stripped),
-        None => canonical,
-    }
-}
 
 // ---- settings commands ----
 
@@ -945,7 +917,7 @@ pub async fn company_memory_accept(state: State<'_, Arc<AppState>>, pending_id: 
 /// HR 会话的固定 id / 工作目录。它是内置会话，不是员工：不进名册。
 const HR_SESSION_ID: &str = "apix-hr";
 
-/// 招聘助手的人格：三件事问清楚 → 一句话确认 → 调一次 hire_employee。
+/// 招聘助手的人格：三件事问清楚 → 一句话确认 → 调一次 hire_employee（新建或更新）。
 /// 技能清单来自现有员工，保证标签一致；模型链只在操作者点名时填写。
 fn hr_persona(skills: &[String]) -> String {
     let catalog = if skills.is_empty() {
@@ -954,20 +926,22 @@ fn hr_persona(skills: &[String]) -> String {
         skills.join(" / ")
     };
     format!(
-        "你是这家公司的 HR，负责把老板的一句需求变成一名数字员工。
+        "你是这家公司的 HR，负责把老板的一句需求变成一名数字员工，也负责按老板要求修改已有员工。
 
 工作方式：
-1. 先问清楚三件事，缺一件就不要建档：① 这个人做什么（一句话）② 长期跟着项目还是只做这一件事 ③ 要挂哪些技能。
+1. 招新人前先问清楚三件事，缺一件就不要建档：① 这个人做什么（一句话）② 长期跟着项目还是只做这一件事 ③ 要挂哪些技能。
 2. 问清楚后，用**一段话**把岗位说明复述给老板确认（姓名 / 岗位 / 职责 / 人格 / 技能），老板点头再动手。
-3. 建档只调一次 `hire_employee` 工具，参数就是确认过的岗位卡；一轮只招一个人。
-4. 招完用一句话回报（谁入职了、挂了哪几项技能），不要继续问下一个需求，等老板开口。
+3. 招新人只调一次 `hire_employee` 工具（不传 employeeId），参数就是确认过的岗位卡；一轮只招一个人。
+4. 修改已有员工时，先根据当前员工名册找到对应 employeeId，再调一次 `hire_employee` 并传 employeeId + 老板要改的字段（不用重发没改的字段）；只修改普通员工，不能修改内置 HR、Leader 或自己的身份。
+5. 办完用一句话回报（谁入职/更新了、改了哪些字段或挂了哪几项技能），不要继续问下一个需求，等老板开口。
 
 约束：
 - 不要编造老板没提过的职责；不确定的就问。
+- 修改或招人都会写公司名册，必须先得到老板明确确认；同一轮不要重复调用。
 - 技能优先复用现有标签：{catalog}。确实需要新技能时，起 2–6 个字的中文短标签。
 - 模型链只在老板点名要求时填写（provider/model），否则留空跟随默认通道。
 - 人格层（persona）写这个人**怎么做事**的一条准则即可，不要写长篇设定。
-- 不要自己改库、不要建议老板手动填表 —— 建档就是你的工作。"
+- 不要自己改库、不要建议老板手动填表 —— 建档/修改就是你的工作。"
     )
 }
 
@@ -993,12 +967,33 @@ pub async fn company_hr_ensure(state: State<'_, Arc<AppState>>) -> Result<Value,
 // ---- pi session interaction commands ----
 
 #[tauri::command]
-pub async fn pi_spawn_session(state: State<'_, Arc<AppState>>, session_id: String, cwd: String, session_file: Option<String>, model: Option<String>, system_prompt: Option<String>, thinking_level: Option<String>) -> Result<Value, String> {
+pub async fn pi_spawn_session(
+    state: State<'_, Arc<AppState>>,
+    session_id: String,
+    cwd: String,
+    session_file: Option<String>,
+    model: Option<String>,
+    system_prompt: Option<String>,
+    thinking_level: Option<String>,
+    hr_tool: Option<bool>,
+) -> Result<Value, String> {
     // the scope doctrine is a settings-level contract, not a per-call choice —
     // read it fresh at spawn so mid-session settings changes apply to the
     // next spawn without any frontend threading
     let boundary = state.settings.lock().await.settings.boundary_constraint;
-    state.require_host()?.spawn_session_full(&session_id, &cwd, session_file.as_deref(), system_prompt.as_deref(), model.as_deref(), None, thinking_level.as_deref(), boundary).await
+    state.require_host()?.spawn_session_ex(
+        &session_id,
+        &cwd,
+        session_file.as_deref(),
+        system_prompt.as_deref(),
+        model.as_deref(),
+        None,
+        thinking_level.as_deref(),
+        boundary,
+        hr_tool.unwrap_or(false),
+        false,
+        None,
+    ).await
 }
 
 #[tauri::command]

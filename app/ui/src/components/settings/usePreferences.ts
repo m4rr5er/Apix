@@ -34,6 +34,7 @@ export function usePreferences(settings: AppSettings, toast: (s: string) => void
 		model: readModelPref(),
 		thinking: readThinkingPref(),
 		autoPi: !!settings.autoPi,
+		autoApp: !!settings.autoApp,
 		agent_idle_timeout_secs: settings.agent_idle_timeout_secs,
 		route: settings.route || "auto",
 	};

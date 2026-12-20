@@ -1,7 +1,7 @@
 //! A manually approved, side-by-side SDK. Activation is a pointer swap for
 //! the next desktop launch, never a global npm update or a host restart.
 use super::{fetch, installed, proxy_url, version, Version, LIMIT, NPM};
-use crate::core::pihost::locate::{bundled_node, locate_pi, PiInstall};
+use crate::core::pihost::locate::{bundled_node, bundled_npm, locate_pi, PiInstall};
 use crate::ipc::AppState;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha512};
@@ -135,6 +135,7 @@ async fn stage(
         return Err("official route required".into());
     }
     let node = bundled_node().ok_or("node")?;
+    let npm_cli = bundled_npm(&node).ok_or("node")?;
     let local =
         tokio::task::spawn_blocking(|| locate_pi().map(|pi| installed(Path::new(&pi.sdk_entry))))
             .await
@@ -198,7 +199,7 @@ async fn stage(
     if route == "proxy" {
         cmd.env("HTTPS_PROXY", proxy_url().ok_or("proxy")?);
     }
-    cmd.arg(node.with_file_name("node_modules/npm/bin/npm-cli.js"))
+    cmd.arg(npm_cli)
         .args([
             "install",
             "--ignore-scripts",

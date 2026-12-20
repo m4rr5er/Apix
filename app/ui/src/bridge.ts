@@ -294,14 +294,19 @@ export interface AppSettings {
   compact?: boolean;
   motion?: boolean;
   autoPi?: boolean;
+  autoApp?: boolean;
   route?: string;
 }
 
-export type RuntimeReport={installed:string|null; invalid:boolean; latest:string|null; newer:boolean; lines:{route:string; ms:number|null;version:string|null}[];selected:string|null};
+export type RuntimeReport={installed:string|null; invalid:boolean; latest:string|null; newer:boolean; lines:{route:string; ms:number|null;version:string|null}[];selected:string|null;node:boolean;npm:boolean;host:boolean};
+export type AppUpdateReport={current:string;latest:string|null;newer:boolean;tag:string|null;name:string|null;url:string|null;download:string|null;publishedAt:string|null;notes:string|null};
 export const bridge = {
   runtimeInstall:(route:string,expected:string,previous:string|null,ticket:string)=>invoke<void>('runtime_install',{route,expected,previous,ticket}),
   runtimeCancel:(ticket:string)=>invoke<boolean>('runtime_cancel',{ticket}),
   runtimeStatus:(route:string,online:boolean)=>invoke<RuntimeReport>('runtime_status',{route,online}),
+  appVersion:()=>invoke<string>('app_version'),
+  appUpdateCheck:(route:string,online:boolean)=>invoke<AppUpdateReport>('app_update_check',{route,online}),
+  appOpenRelease:(url:string)=>invoke<void>('app_open_release',{url}),
   settingsGet: () => invoke<AppSettings>("settings_get"),
   settingsSet: (settings: AppSettings) => invoke<void>("settings_set", { settings }),
 
@@ -354,8 +359,8 @@ sessionsReadHistory: (path: string, max?: number) =>
   arsenalScan: () => invoke<ArsenalScan>("arsenal_scan"),
   usageScan: (windowDays?: number, force?: boolean) => invoke<UsageReport>("usage_scan", { windowDays: windowDays ?? null, force: force ?? null }),
 
-  piSpawnSession: (sessionId: string, cwd: string, sessionFile?: string, model?: string, systemPrompt?: string, thinkingLevel?: string) =>
-    invoke<SessionRuntimeState>("pi_spawn_session", { sessionId, cwd, sessionFile, model: model ?? null, systemPrompt: systemPrompt ?? null, thinkingLevel: thinkingLevel ?? null }),
+  piSpawnSession: (sessionId: string, cwd: string, sessionFile?: string, model?: string, systemPrompt?: string, thinkingLevel?: string, hrTool?: boolean) =>
+    invoke<SessionRuntimeState>("pi_spawn_session", { sessionId, cwd, sessionFile, model: model ?? null, systemPrompt: systemPrompt ?? null, thinkingLevel: thinkingLevel ?? null, hrTool: hrTool === true }),
   securityGetLevel: () =>
     invoke<{ level: string; levels: { id: string; name: string; description: string }[] }>("security_get_level"),
   securitySetLevel: (level: string) =>

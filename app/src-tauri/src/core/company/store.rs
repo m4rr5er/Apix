@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS work_plans(id TEXT PRIMARY KEY, room_id TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS idx_work_room ON work_plans(room_id,created);
 CREATE TABLE IF NOT EXISTS work_nodes(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, turn_id TEXT UNIQUE NOT NULL, PRIMARY KEY(plan_id,ordinal));
 CREATE TABLE IF NOT EXISTS hr_receipts(operation_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, employee_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS hr_update_receipts(operation_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, employee_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS room_images(message_id TEXT PRIMARY KEY,room_id TEXT NOT NULL,employee_id TEXT NOT NULL,png BLOB NOT NULL CHECK(length(png)<=3145728));CREATE TABLE IF NOT EXISTS work_pending_revisions(room TEXT PRIMARY KEY,plan_id TEXT NOT NULL,goal TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS work_completion_anchors(plan_id TEXT NOT NULL,rev INTEGER NOT NULL,stage INTEGER NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(plan_id,rev,stage));
 CREATE TABLE IF NOT EXISTS message_reactions(

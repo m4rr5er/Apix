@@ -594,6 +594,20 @@ The bundled diagram-design skill is at ${diagramSkillFile}. When drawing any dia
   };
 }
 
+function bindHireInstruction(entry, sessionId, cmd = {}) {
+  if (!entry.bindHire) return;
+  // Standalone HR chat and ordinary project chats bound to HR identity are
+  // standalone instructions (endpoint still validates token + operation key);
+  // company room HR turns bind to their native running turn for dedupe.
+  if (sessionId === "apix-hr" || !sessionId.startsWith("company-") || !cmd.hrTurn) {
+    if (sessionId.startsWith("company-") && !cmd.hrTurn) throw Error("Missing active hiring instruction");
+    entry.bindHire("standalone:" + (cmd.operation || crypto.randomUUID()));
+  } else {
+    if (entry.session.isIdle !== true) throw Error("Missing active hiring instruction");
+    entry.bindHire(cmd.hrTurn);
+  }
+}
+
 function requireSession(sessionId) {
   const entry = sessions.get(sessionId);
   if (!entry) throw new Error(`unknown session: ${sessionId}`);
@@ -774,13 +788,7 @@ async function handle(cmd) {
         if (images && sessionId.startsWith("company-") && !entry.session.model?.input?.includes("image")) {
           throw new Error("The selected employee model does not declare image input support");
         }
-        if (entry.bindHire) {
-          if (sessionId === "apix-hr") entry.bindHire("standalone:" + (cmd.operation || crypto.randomUUID()));
-          else {
-            if (!cmd.hrTurn || entry.session.isIdle !== true) throw Error("Missing active hiring instruction");
-            entry.bindHire(cmd.hrTurn);
-          }
-        }
+        bindHireInstruction(entry, sessionId, cmd);
         entry.meter?.bind(cmd.usageScope);
         // Only the host that accepted this particular operation can confirm it.
         // Store no message or attachment bytes and discard receipts with the session.
@@ -811,6 +819,7 @@ async function handle(cmd) {
         // normal prompt path — same ack semantics, zero extra round trips.
         const entry = requireSession(sessionId);
         const images = Array.isArray(cmd.images) && cmd.images.length > 0 ? cmd.images : undefined;
+        bindHireInstruction(entry, sessionId, cmd);
         if (!entry.session.isStreaming) {
           const ack = await promptWithAck(entry, cmd.message, images, cmd.operation);
           reply(id, true, { ...ack, steered: false });
@@ -995,6 +1004,7 @@ async function handle(cmd) {
         const entry = requireSession(sessionId);
         reply(id, true, {
           sessionId,
+          piSessionId: entry.session.sessionId,
           isStreaming: entry.session.isStreaming,
           isIdle: entry.session.isIdle,
           isCompacting: entry.session.isCompacting,

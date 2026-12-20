@@ -93,7 +93,7 @@ pub async fn lookup(raw: &str) -> Result<Profile, String> {
         .no_proxy()
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Apix-beta");
+        .user_agent(concat!("Apix/", env!("CARGO_PKG_VERSION")));
     if let Some(proxy) = super::runtime_status::proxy_url() {
         client = client.proxy(reqwest::Proxy::https(proxy).map_err(|_| OFFLINE)?);
     }

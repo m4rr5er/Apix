@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { bridge, type RuntimeReport } from "../../bridge";
+import { bridge, type AppUpdateReport, type RuntimeReport } from "../../bridge";
 import { settingsAtom, toastAtom } from "../../atoms";
 import { useT } from "../../i18n";
 import { MIcon } from "../MIcon";
@@ -12,20 +12,30 @@ import appLogo from "../../../../src-tauri/icons/icon.ico";
 const routes: Record<string, string> = { auto: "智能选择", direct: "官方直连", proxy: "系统代理", mirror: "npm 镜像" };
 // Automatic checks are opt-in. No background installation or session changes.
 export function AutoCheck() {
-	const enabled = useAtomValue(settingsAtom)?.autoPi,
-		route = useAtomValue(settingsAtom)?.route || "auto",
+	const settings = useAtomValue(settingsAtom),
+		autoPi = !!settings?.autoPi,
+		autoApp = !!settings?.autoApp,
+		route = settings?.route || "auto",
 		toast = useSetAtom(toastAtom),
 		t = useT();
 	useEffect(() => {
-		if (!enabled) return;
+		if (!autoPi && !autoApp) return;
 		let live = true;
 		const check = () => {
-			void bridge
-				.runtimeStatus(route, true)
-				.then((r) => {
-					if (live && r.newer) toast(t("pi 有可用更新") + " · " + r.latest);
-				})
-				.catch(() => {});
+			if (autoPi)
+				void bridge
+					.runtimeStatus(route, true)
+					.then((r) => {
+						if (live && r.newer) toast(t("pi 有可用更新") + " · " + r.latest);
+					})
+					.catch(() => {});
+			if (autoApp)
+				void bridge
+					.appUpdateCheck(route, true)
+					.then((r) => {
+						if (live && r.newer && r.latest) toast(t("Apix 有可用更新") + " · " + r.latest);
+					})
+					.catch(() => {});
 		};
 		const start = setTimeout(check, 20000),
 			timer = setInterval(check, 86400000);
@@ -34,7 +44,7 @@ export function AutoCheck() {
 			clearTimeout(start);
 			clearInterval(timer);
 		};
-	}, [enabled, route, toast]);
+	}, [autoPi, autoApp, route, toast]);
 	return null;
 }
 export function Runtime({ network }: { network: boolean }) {
@@ -48,6 +58,10 @@ export function Runtime({ network }: { network: boolean }) {
 		[error, fail] = useState(false),
 		[online, checked] = useState(false),
 		[instructions, help] = useState(false),
+		[appVersion, setAppVersion] = useState("0.1.0"),
+		[appStatus, setAppStatus] = useState<AppUpdateReport>(),
+		[appChecking, setAppChecking] = useState(false),
+		[appError, setAppError] = useState(""),
 		id = useRef(0);
 	const ticket = useRef("");
 	const policy = String(values.route);
@@ -85,6 +99,30 @@ export function Runtime({ network }: { network: boolean }) {
 			lock(false);
 		}
 	}
+	async function checkApp() {
+		if (appChecking) return;
+		setAppChecking(true);
+		setAppError("");
+		try {
+			setAppStatus(await bridge.appUpdateCheck(policy, true));
+		} catch {
+			setAppError(t("无法连接 GitHub Releases，请检查网络或代理。"));
+		} finally {
+			setAppChecking(false);
+		}
+	}
+	useEffect(() => {
+		let live = true;
+		void bridge
+			.appVersion()
+			.then((v) => {
+				if (live) setAppVersion(v);
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, []);
 	async function check(remote: boolean) {
 		const request = ++id.current;
 		report("");
@@ -109,6 +147,7 @@ export function Runtime({ network }: { network: boolean }) {
 		};
 	}, [policy]);
 	const local = error || status?.invalid ? t("检测异常") : status?.installed ? "pi " + status.installed : status ? t("未检测到 pi") : t("正在检测…");
+	const appReleaseUrl = appStatus?.download || appStatus?.url;
 	const feedback = error ? (
 		<Notice warn>{t("检测异常")}</Notice>
 	) : (
@@ -168,7 +207,7 @@ export function Runtime({ network }: { network: boolean }) {
 						})}
 				</Section>
 				{feedback}
-				<Notice>{t("仅检查固定来源的版本元数据。代理使用 Windows 手动代理，未配置时显示不可用。Apix 尚未发布 Release。")}</Notice>
+				<Notice>{t("仅检查固定官方来源的版本元数据。代理使用 Windows 系统代理，未配置时仅直连。")}</Notice>
 			</div>
 		);
 	return (
@@ -181,17 +220,36 @@ export function Runtime({ network }: { network: boolean }) {
 					</div>
 					<div className="grow">
 						<div className="componentName">
-							<h2>Apix-beta</h2>
-							<span className="pill">Beta</span>
+							<h2>Apix</h2>
+							<span className="pill">v{appVersion}</span>
 						</div>
-						<small>GitHub Releases · {t("暂无正式发布")}</small>
+						<small>GitHub Releases · m4rr5er/APIX</small>
 					</div>
-					<button className="btn" disabled>
-						{t("检查更新")}
+					<button className="btn" disabled={appChecking} onClick={() => void checkApp()}>
+						<MIcon name="refresh" />
+						{t(appChecking ? "正在检测…" : "检查更新")}
 					</button>
 				</div>
-				<Row title={t("自动检查 Apix 更新")} desc={t("发布通道尚未启用。")}>
-					<Switch disabled value={false} label={t("自动检查 Apix 更新")} on={() => {}} />
+				{appStatus && (
+					<div className="feedback done">
+						<MIcon name={appStatus.newer ? "system_update_alt" : "check_circle"} />
+						{appStatus.newer
+							? `${t("发现新版本")} · v${appStatus.latest}`
+							: `${t("当前已是最新版本")} · v${appStatus.current}`}
+					</div>
+				)}
+				{appError && <Notice warn>{appError}</Notice>}
+				{appStatus?.newer && appReleaseUrl && (
+					<button
+						className="btn primary pref-note"
+						onClick={() => void bridge.appOpenRelease(appReleaseUrl).catch(() => setAppError(t("检测失败，请稍后重试。")))}
+					>
+						<MIcon name="download" />
+						{t(appStatus.download ? "下载安装包" : "查看发布")} · v{appStatus.latest}
+					</button>
+				)}
+				<Row title={t("自动检查 Apix 更新")} desc={t("启动后及每 24 小时检查一次，仅通知。")}>
+					<Switch label={t("自动检查 Apix 更新")} value={!!values.autoApp} on={(v) => change("autoApp", v)} />
 				</Row>
 			</div>
 			<div className="componentcard box" data-setting="pi">
@@ -208,6 +266,11 @@ export function Runtime({ network }: { network: boolean }) {
 					</div>
 					{action}
 				</div>
+				<Row title={t("Node / npm")} desc={t("用于运行 pi 运行时。自动查找 PATH、标准目录、nvm 与全局 npm。")}>
+					<span className={"pill" + (status?.node && status?.npm ? " best" : "")}>
+						{status ? (status.node && status.npm ? t("已找到") : t("未找到")) : "…"}
+					</span>
+				</Row>
 				<Row title={t("自动检查 pi 更新")} desc={t("启动后及每 24 小时检查一次，仅通知。")}>
 					<Switch label={t("自动检查 pi 更新")} value={!!values.autoPi} on={(v) => change("autoPi", v)} />
 				</Row>
@@ -236,6 +299,7 @@ export function Runtime({ network }: { network: boolean }) {
 					<Notice>{t("镜像仅供查询。请使用官方直连或系统代理进行校验和安装。")}</Notice>
 				)
 			) : null}
+			{status && !status.host && <Notice warn>{t("应用安装资源缺失，请使用完整安装包重新安装。")}</Notice>}
 			{message && <Notice>{message}</Notice>}
 			{ask && candidate && (
 				<Confirm

@@ -6,7 +6,7 @@
 
 - Apix 是 Windows 桌面数字员工工作台。React 19、TypeScript、Vite 在 app/ui；Tauri 2 和 Rust 在 app/src-tauri；模型运行时在 app/pi-host。版本以各自清单和锁文件为准。
 - pi 负责模型、工具和会话历史；Apix 管窗口、资源准入、写入、工作区、审批与进程生命周期。只允许现有 stdio 协议，不得增加第二条通用通道。前端不得直接调用 Node、shell 或 SDK。
-- HR 例外：仅 HR 会话注入 app/pi-host/extensions/hr/apix-hr.ts，仅注册 hire_employee。app/src-tauri/src/core/company/hr_endpoint.rs 只允许 127.0.0.1 的 POST /hire，随机端口与令牌，严格校验字段并按原指令去重。端点缺失不启用工具，不得拓宽成通用宿主控制。新增写工具必须明确记录权限和审批边界。
+- HR 例外：仅 HR 身份会话（独立 HR 会话、公司房间 HR 回合，以及普通项目会话显式绑定内置 HR 身份）注入 app/pi-host/extensions/hr/apix-hr.ts，仅注册 hire_employee（新建普通员工，或传 employeeId 按老板确认修改非内置普通员工；内置 HR/Leader 只读）。app/src-tauri/src/core/company/hr_endpoint.rs 只允许 127.0.0.1 的 POST /hire，随机端口与令牌，严格校验字段并按操作键去重。端点缺失不启用工具，不得拓宽成通用宿主控制。新增写工具必须明确记录权限和审批边界。
 - 会话优先，Jotai 按会话隔离状态。IPC 按域适配并校验参数；同步更新 Rust 命令、注册、类型与前端桥接。拒绝旧会话或旧任务版本的迟到结果。进程、监听、计时器和订阅要有配对清理。
 - 普通会话及所有员工会话都要检查退出风险。未结算或回执不全不重放，核对后再释放。回复、产物检查、复核、人工签收、提交、推送和部署是不同动作。项目私有记忆与显式共享资料不可混用。工作树不是系统沙箱。
 

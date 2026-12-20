@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { companyApi, type Employee, type Room, type TransferPreview } from "../company";
 import { ct } from "../companyCopy";
 import { Input } from "../components/ui-shadcn/input";
+import { InputShell } from "../components/controls/InputShell";
+import { SelectMenu, type SelectOption } from "../components/controls/SelectMenu";
 import { Avatar } from "../components/RoomPortrait";
 import { isLeader } from "./staffPolicy";
 import { validAddress } from "./groupPolicy";
@@ -15,25 +17,25 @@ export function TeamFields({ people, leader, appoint, address, call }: Fields) {
 	const valid = validAddress(address);
 	return (
 		<>
-			<label className="field">
+			<div className="field">
 				<b>{ct("项目负责人")}</b>
-				<select aria-label={ct("项目负责人")} value={leader} onChange={(e) => appoint(e.target.value)}>
-					{!selected && (
-						<option disabled value={leader}>
-							{ct("项目负责人不可用，请重新选择")}
-						</option>
-					)}
-					{choices.map((e) => (
-						<option key={e.id} value={e.id}>
-							{ct(e.name)} · {ct(e.role)}
-						</option>
-					))}
-				</select>
+				<SelectMenu
+					label={ct("项目负责人")}
+					value={leader}
+					options={[
+						...(!selected ? [{ value: leader, label: ct("项目负责人不可用，请重新选择"), disabled: true }] : []),
+						...choices.map((e) => ({ value: e.id, label: `${ct(e.name)} · ${ct(e.role)}` })),
+					] satisfies SelectOption[]}
+					icon="person_raised_hand"
+					onChange={appoint}
+				/>
 				<small>{!selected?.model_chain.length ? ct("请先在员工名册为项目负责人配置模型链") : ct("只负责规划与协调，不占执行名额。")}</small>
-			</label>
+			</div>
 			<label className="field">
 				<b>{ct("大家怎么称呼我")}</b>
-				<Input aria-label={ct("大家怎么称呼我")} value={address} placeholder={ct("老板")} aria-invalid={!valid} maxLength={128} onChange={(e) => call(e.target.value)} />
+				<InputShell icon="alternate_email">
+					<Input aria-label={ct("大家怎么称呼我")} value={address} placeholder={ct("老板")} aria-invalid={!valid} maxLength={128} onChange={(e) => call(e.target.value)} />
+				</InputShell>
 			</label>
 			<div className="between team-sample">
 				<small aria-live="polite" className={valid ? "" : "red"}>

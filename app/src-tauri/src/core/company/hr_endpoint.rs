@@ -1,10 +1,12 @@
-//! core/company/hr_endpoint — HR 招聘写工具的本地端点（唯一用途）。
+//! core/company/hr_endpoint — HR 员工名册写工具的本地端点（唯一用途）。
 //!
-//! 背景：HR 是一个真会话（内置员工），它通过 `hire_employee` 工具把候选人
-//! 建进公司库。agent 不能直接写宿主数据库，所以给这一个动作开一个**单点**端点：
+//! 背景：HR 是一个真会话（内置员工），它通过 `hire_employee` 工具新建普通员工，
+//! 或传 employeeId 修改已有普通员工。agent 不能直接写宿主数据库，所以给这一个
+//! 动作开一个**单点**端点：
 //!
 //! - 只绑定 `127.0.0.1`，端口由系统分配（0），每次启动随机 token；
-//! - 只接受 `POST` + `x-apix-hr-token` 头，只承载「建档」这一条路由；
+//! - 只接受 `POST` + `x-apix-hr-token` 头，只承载 `hire_employee` 建档/更新这一条路由；
+//! - 修改只允许普通员工（内置 HR / Leader 只读），入参逐字段校验、按操作键去重；
 //! - 配置写在 `<userData>/company/hr-endpoint.json`，由 host 子进程的
 //!   `APIX_HR_CONFIG` 指向；扩展读不到配置就不注册工具（fail-safe）；
 //! - 入参逐字段校验（长度 / 模型引用形状 / 技能条数），任何不合规 → 400 且不写库。
@@ -18,6 +20,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tauri::Emitter;
 
 use super::store::{now_ms, CompanyStore};
 use super::types::Employee;
@@ -44,7 +47,7 @@ impl HrEndpoint {
 
 /// 启动端点。失败不致命：招聘工具只是不出现（HR 会话照常能聊）。
 /// `db_path` 是自己的连接：SQLite 允许多连接，招聘写库极少，用 busy timeout 兜住并发写。
-pub fn start(db_path: &Path, user_data_dir: &Path) -> Result<Arc<HrEndpoint>, String> {
+pub fn start(db_path: &Path, user_data_dir: &Path, app: Option<tauri::AppHandle>) -> Result<Arc<HrEndpoint>, String> {
     let store = Arc::new(std::sync::Mutex::new(CompanyStore::open_with_busy(db_path)?));
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("hr endpoint bind failed: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -75,8 +78,9 @@ pub fn start(db_path: &Path, user_data_dir: &Path) -> Result<Arc<HrEndpoint>, St
                 Ok((stream, _)) => {
                     let store = Arc::clone(&store);
                     let token = token_for_loop.clone();
+                    let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(err) = serve_one(stream, &store, &token).await {
+                        if let Err(err) = serve_one(stream, &store, &token, app).await {
                             // 协议层错误只记一句，不打断端点
                             eprintln!("[hr] request failed: {err}");
                         }
@@ -93,7 +97,7 @@ pub fn start(db_path: &Path, user_data_dir: &Path) -> Result<Arc<HrEndpoint>, St
     Ok(endpoint)
 }
 
-async fn serve_one(mut stream: TcpStream, store: &std::sync::Mutex<CompanyStore>, token: &str) -> io::Result<()> {
+async fn serve_one(mut stream: TcpStream, store: &std::sync::Mutex<CompanyStore>, token: &str, app: Option<tauri::AppHandle>) -> io::Result<()> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     // 读到 header 结束
@@ -162,6 +166,9 @@ async fn serve_one(mut stream: TcpStream, store: &std::sync::Mutex<CompanyStore>
     };
     match result {
         Ok(employee) => {
+            if let Some(app) = app {
+                let _ = app.emit("company://changed", json!({ "kind": "employees", "employeeId": employee.id }));
+            }
             respond(&mut stream, 200, &json!({ "employeeId": employee.id, "name": employee.name })).await
         }
         Err(err) => respond(&mut stream, 400, &json!({ "error": err })).await,
@@ -184,73 +191,130 @@ pub(super) fn register_confirmed_leader(store:&CompanyStore, draft:&super::organ
     Ok(id)
 }
 
-/// 建档：所有字段在这里收口校验，校验不过一律不写库。
+/// 建档/修改：所有字段在这里收口校验，校验不过一律不写库。
+/// `employeeId` 缺省 => 新建普通员工；传入 => 仅更新该普通员工（内置 HR/Leader 拒绝）。
 fn hire(store: &CompanyStore, body: &[u8]) -> Result<Employee, String> {
     let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid json: {e}"))?;
-    let name = field(&v, "name", 40)?;
-    let role = field(&v, "role", 60)?;
-    let purpose = field(&v, "purpose", 2000)?;
+    let target_id = match v.get("employeeId") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(field(&v, "employeeId", 128)?),
+    };
+    let text_opt = |key: &str, max: usize| -> Result<Option<String>, String> {
+        match v.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => Ok(Some(field(&v, key, max)?)),
+        }
+    };
+    let name = text_opt("name", 40)?;
+    let role = text_opt("role", 60)?;
+    let purpose = text_opt("purpose", 2000)?;
+    let persona_present = v.get("persona").is_some_and(|x| !x.is_null());
     let persona = optional_field(&v, "persona", 8000);
-    let skills = string_list(&v, "skills", 8, 24)?;
-    let chain = string_list(&v, "modelChain", 4, 200)?;
-    for m in &chain {
-        // 模型引用必须 provider/model —— 空链表示跟随默认，但写了就得是合法引用
+    let skills = if v.get("skills").is_some_and(|x| !x.is_null()) {
+        Some(string_list(&v, "skills", 8, 24)?)
+    } else {
+        None
+    };
+    let chain = if v.get("modelChain").is_some_and(|x| !x.is_null()) {
+        Some(string_list(&v, "modelChain", 4, 200)?)
+    } else {
+        None
+    };
+    for m in chain.as_deref().unwrap_or(&[]) {
         if !m.contains('/') || m.starts_with('/') || m.ends_with('/') || m.contains(char::is_whitespace) {
             return Err(format!("invalid model ref: {m}"));
         }
     }
-    // Preserve legacy SDK receipts. Company HR is bound to the original owner
-    // message, even when the SDK regenerates tool IDs or restarts the model.
-    use rusqlite::{params,OptionalExtension};
-    use sha2::{Sha256,Digest};
-    let operation=if v.get("operationKey").is_some(){Some(field(&v,"operationKey",512)?)}else{None};
-    let normalized=serde_json::to_vec(&(&name,&role,&purpose,&persona,&skills,&chain)).map_err(|e|e.to_string())?;
-    let fingerprint=Sha256::digest(normalized).iter().map(|b|format!("{b:02x}")).collect::<String>();
-    // Acquire the write lock before reading receipts so a concurrent service write cannot turn this into a WAL busy-snapshot failure.
-    let tx=rusqlite::Transaction::new_unchecked(&store.conn,rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
-    let mut operation=operation;
-    let mut authorized=true;
+    if target_id.is_none() {
+        if name.is_none() || role.is_none() || purpose.is_none() {
+            return Err("name, role and purpose are required".into());
+        }
+    } else if name.is_none() && role.is_none() && purpose.is_none() && !persona_present && skills.is_none() && chain.is_none() {
+        return Err("no fields to update".into());
+    }
+
+    use rusqlite::{params, OptionalExtension};
+    use sha2::{Sha256, Digest};
+    let operation = if v.get("operationKey").is_some() { Some(field(&v, "operationKey", 512)?) } else { None };
+    let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let now = now_ms();
+    let mut employee = if let Some(id) = &target_id {
+        let mut e = store.get_employee(id)?.ok_or_else(|| "employee not found".to_string())?;
+        if !e.executor() {
+            return Err("Protected employee is read-only".into());
+        }
+        if let Some(v) = name { e.name = v; }
+        if let Some(v) = role { e.role = v; }
+        if let Some(v) = purpose { e.purpose = v; }
+        if persona_present { e.system_prompt = persona; }
+        if let Some(v) = skills { e.skills = v; }
+        if let Some(v) = chain { e.model_chain = v; }
+        e.updated_at = now;
+        e
+    } else {
+        Employee {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.unwrap_or_default(),
+            role: role.unwrap_or_default(),
+            purpose: purpose.unwrap_or_default(),
+            model_chain: chain.unwrap_or_default(),
+            avatar: None,
+            status: Default::default(),
+            task: String::new(),
+            system_prompt: persona,
+            skills: skills.unwrap_or_default(),
+            staff_kind: Default::default(),
+            builtin: false,
+            created_at: now,
+            updated_at: now,
+        }
+    };
+    let normalized = if target_id.is_some() {
+        serde_json::to_vec(&(&target_id, &employee.name, &employee.role, &employee.purpose, &employee.system_prompt, &employee.skills, &employee.model_chain)).map_err(|e| e.to_string())?
+    } else {
+        // Keep legacy create receipts byte-compatible.
+        serde_json::to_vec(&(&employee.name, &employee.role, &employee.purpose, &employee.system_prompt, &employee.skills, &employee.model_chain)).map_err(|e| e.to_string())?
+    };
+    let fingerprint = Sha256::digest(normalized).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut operation = operation;
+    let mut authorized = true;
     if v.get("turnId").is_some() {
-        let turn=field(&v,"turnId",128)?;
-        let (room,message,live):(String,String,bool)=tx.query_row(
+        let turn = field(&v, "turnId", 128)?;
+        let (room, message, live): (String, String, bool) = tx.query_row(
             "SELECT t.room_id,m.id,t.status='running' AND r.archived=0 AND NOT EXISTS(SELECT 1 FROM work_settlements WHERE turn_id=t.id)
              FROM turns t JOIN rooms r ON t.room_id=r.id JOIN messages m ON m.id=t.trigger_message_id AND m.room_id=r.id
              JOIN work_dispatches d ON d.turn_id=t.id WHERE t.id=?1 AND t.employee_id='builtin-hr' AND m.author_kind='owner'
              AND EXISTS(SELECT 1 FROM json_each(r.employee_ids) WHERE value=t.employee_id)",
-            [&turn],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(|_|"Missing HR instruction")?;
-        operation=Some(json!(["hr-owner-v1",room,message]).to_string());
-        authorized=live;
+            [&turn], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|_| "Missing HR instruction")?;
+        operation = Some(json!(["hr-owner-v1", room, message]).to_string());
+        authorized = live;
     }
-    if let Some(key)=&operation {
-        let prior:Option<(String,String)>=tx.query_row("SELECT fingerprint,employee_id FROM hr_receipts WHERE operation_key=?1",[key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
-        if let Some((hash,id))=prior {
-            if hash!=fingerprint{return Err("Hire invocation reused with different fields".into())}
-            return store.get_employee(&id)?.ok_or_else(||"Previous hire was removed; review the roster".to_string());
+    let update = target_id.is_some();
+    if let Some(key) = &operation {
+        let sql = if update {
+            "SELECT fingerprint,employee_id FROM hr_update_receipts WHERE operation_key=?1"
+        } else {
+            "SELECT fingerprint,employee_id FROM hr_receipts WHERE operation_key=?1"
+        };
+        let prior: Option<(String, String)> = tx.query_row(sql, [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|e| e.to_string())?;
+        if let Some((hash, id)) = prior {
+            if hash != fingerprint {
+                return Err("Hire invocation reused with different fields".into());
+            }
+            return store.get_employee(&id)?.ok_or_else(|| "Previous hire was removed; review the roster".to_string());
         }
     }
-    if !authorized {return Err("Inactive HR instruction".into())}
-    let now = now_ms();
-    let employee = Employee {
-        id: uuid::Uuid::new_v4().to_string(),
-        name,
-        role,
-        purpose,
-        model_chain: chain,
-        avatar: None,
-        status: Default::default(),
-        task: String::new(),
-        system_prompt: persona,
-        skills,
-        staff_kind: Default::default(),
-        builtin: false,
-        created_at: now,
-        updated_at: now,
-    };
+    if !authorized { return Err("Inactive HR instruction".into()); }
     store.upsert_employee(&employee)?;
-    if let Some(key)=operation {
-        tx.execute("INSERT INTO hr_receipts(operation_key,fingerprint,employee_id) VALUES(?1,?2,?3)",params![key,fingerprint,employee.id]).map_err(|e|e.to_string())?;
+    if let Some(key) = operation {
+        let sql = if update {
+            "INSERT INTO hr_update_receipts(operation_key,fingerprint,employee_id) VALUES(?1,?2,?3)"
+        } else {
+            "INSERT INTO hr_receipts(operation_key,fingerprint,employee_id) VALUES(?1,?2,?3)"
+        };
+        tx.execute(sql, params![key, fingerprint, employee.id]).map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e|e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(employee)
 }
 
@@ -438,6 +502,80 @@ mod tests {
         main.conn.execute_batch("COMMIT").unwrap();
         let emp=worker.join().unwrap().expect("hire should wait for the write lock");
         assert_eq!(emp.name,"Concurrent Hire");
+    }
+
+    #[test]
+    fn hire_employee_can_update_existing_ordinary_employee_but_not_builtins() {
+        let store = store();
+        let created = hire(&store, &body(json!({
+            "operationKey": "standalone:create",
+            "name": "协议逆向工程师",
+            "role": "逆向",
+            "purpose": "还原协议",
+            "skills": ["rev-engine"],
+            "modelChain": ["qoder/DeepSeek-Flash"],
+        }))).unwrap();
+        let updated = hire(&store, &body(json!({
+            "operationKey": "standalone:update",
+            "employeeId": created.id,
+            "purpose": "还原协议并维护采集脚本",
+            "skills": ["rev-engine", "xhs-capture"],
+        }))).unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.name, "协议逆向工程师");
+        assert_eq!(updated.purpose, "还原协议并维护采集脚本");
+        assert_eq!(updated.skills, vec!["rev-engine".to_string(), "xhs-capture".to_string()]);
+        assert_eq!(updated.model_chain, vec!["qoder/DeepSeek-Flash".to_string()]);
+        // same operation key + same payload is idempotent
+        let replay = hire(&store, &body(json!({
+            "operationKey": "standalone:update",
+            "employeeId": created.id,
+            "purpose": "还原协议并维护采集脚本",
+            "skills": ["rev-engine", "xhs-capture"],
+        }))).unwrap();
+        assert_eq!(replay.id, created.id);
+        // reusing the same operation key with different fields is rejected
+        assert!(hire(&store, &body(json!({
+            "operationKey": "standalone:update",
+            "employeeId": created.id,
+            "purpose": "篡改",
+        }))).is_err());
+        // built-in / protected employees are read-only through HR
+        let mut builtin = created.clone();
+        builtin.id = "builtin-test".into();
+        builtin.builtin = true;
+        store.upsert_employee(&builtin).unwrap();
+        assert!(hire(&store, &body(json!({
+            "operationKey": "standalone:builtin",
+            "employeeId": "builtin-test",
+            "purpose": "篡改内置",
+        }))).is_err());
+        assert!(hire(&store, &body(json!({
+            "operationKey": "standalone:missing",
+            "employeeId": "no-such-employee",
+            "purpose": "x",
+        }))).is_err());
+    }
+
+    #[test]
+    fn update_requires_fields_and_validates_limits() {
+        let store = store();
+        let created = hire(&store, &body(json!({
+            "operationKey": "standalone:create2",
+            "name": "甲",
+            "role": "测试",
+            "purpose": "测试",
+        }))).unwrap();
+        assert!(hire(&store, &body(json!({
+            "operationKey": "standalone:empty-update",
+            "employeeId": created.id,
+        }))).is_err());
+        assert!(hire(&store, &body(json!({
+            "operationKey": "standalone:bad-skills",
+            "employeeId": created.id,
+            "skills": (0..9).map(|i| format!("s{i}")).collect::<Vec<_>>(),
+        }))).is_err());
+        assert_eq!(store.get_employee(&created.id).unwrap().unwrap().skills.len(), 0);
     }
 
     #[test]

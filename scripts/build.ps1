@@ -10,6 +10,13 @@ try {
     & npm.cmd --prefix ui run build
     if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
     if (!(Test-Path 'ui/dist/index.html')) { throw 'Missing frontend bundle' }
+    # Tauri copies bundle resources without deleting stale files from earlier
+    # builds. Clean the staged pi-host tree so the installer never ships removed
+    # extensions or skills from an older revision.
+    $stagedPiHost = Join-Path $root 'app/src-tauri/target/release/pi-host'
+    if (Test-Path -LiteralPath $stagedPiHost) {
+        Remove-Item -LiteralPath $stagedPiHost -Recurse -Force
+    }
     & ./ui/node_modules/.bin/tauri.cmd build --bundles nsis -- --locked
     if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
 } finally {

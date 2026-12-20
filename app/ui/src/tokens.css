@@ -84,6 +84,15 @@
   --tool-danger: #cbd5e1;
   --tool-other: #cbd5e1;
 
+  /* confidential employee-folder moment (dialog only, semantic identity accent) */
+  --folder-blue: #4a6fdc;
+  --folder-blue-deep: #2d4aae;
+  --folder-ink: #f7f9ff;
+  --folder-paper: #1c2028;
+  --folder-paper-ink: #f1f4fa;
+  --folder-paper-muted: #9ba4b6;
+  --folder-paper-line: rgba(255, 255, 255, 0.09);
+
   /* ---- borders: white ink at three alphas (v1) ---- */
   --line: rgba(255, 255, 255, 0.09);
   --line-strong: rgba(255, 255, 255, 0.14);
@@ -158,6 +167,8 @@
   --radius-lg: 10px;
   --radius-xl: 12px;
   --radius-pill: 999px;
+  /* avatar silhouette — 4-corner rounded square matching the desktop app icon */
+  --radius-avatar: 22%;
 
   /* motion: 150-300ms, transform/opacity only */
   --dur-fast: 150ms;
@@ -223,6 +234,14 @@ html[data-theme="light"] {
   --tool-budget: #a16207;
   --tool-danger: #475569;
   --tool-other: #475569;
+
+  --folder-blue: #4165d8;
+  --folder-blue-deep: #2b49ae;
+  --folder-ink: #ffffff;
+  --folder-paper: #ffffff;
+  --folder-paper-ink: #171a21;
+  --folder-paper-muted: #636b7c;
+  --folder-paper-line: rgba(15, 23, 42, 0.1);
 
   /* borders invert to black ink at three alphas (v1 values) */
   --line: rgba(13, 13, 13, 0.13);
