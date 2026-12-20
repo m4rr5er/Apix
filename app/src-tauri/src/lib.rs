@@ -273,6 +273,8 @@ pub fn run() {
             core::runtime_status::runtime_status,
             core::runtime_status::install::runtime_install,
             core::runtime_status::install::runtime_cancel,
+            core::runtime_status::runtime_pick_node_folder,
+            core::runtime_status::runtime_clear_node_override,
             core::app_update::app_version,
             core::app_update::app_update_check,
             core::app_update::app_open_release,

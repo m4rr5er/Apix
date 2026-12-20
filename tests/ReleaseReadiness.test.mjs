@@ -16,10 +16,10 @@ const runtimeStatus = read("app/src-tauri/src/core/runtime_status.rs");
 const install = read("app/src-tauri/src/core/runtime_status/install.rs");
 const ipc = read("app/src-tauri/src/ipc.rs");
 
-test("release manifests consistently identify Apix 0.1.0", () => {
-	assert.match(cargo, /^version\s*=\s*"0\.1\.0"/m);
-	assert.equal(JSON.parse(tauri).version, "0.1.0");
-	assert.equal(JSON.parse(pkg).version, "0.1.0");
+test("release manifests consistently identify Apix 0.1.1", () => {
+	assert.match(cargo, /^version\s*=\s*"0\.1\.1"/m);
+	assert.equal(JSON.parse(tauri).version, "0.1.1");
+	assert.equal(JSON.parse(pkg).version, "0.1.1");
 	assert.match(read("app/src-tauri/tauri.conf.json"), /"\.\.\/pi-host":\s*"pi-host"/);
 });
 
@@ -54,10 +54,18 @@ test("runtime discovery finds PATH/nvm/global npm installs instead of hardcoded 
 	assert.match(locate, /fn bundled_npm/);
 	assert.match(locate, /fn host_script_path\(\) -> Option<PathBuf>/);
 	assert.match(locate, /pairs_node_install_with_global_npm_prefix_elsewhere/);
+	assert.match(locate, /registry::path_entries/);
+	assert.match(locate, /registry::env_value/);
+	assert.match(locate, /fallback_node_dirs/);
+	assert.match(locate, /set_node_override/);
+	assert.match(read("app/src-tauri/src/core/pihost/locate/registry.rs"), /App Paths\\node\.exe/);
+	assert.match(read("app/src-tauri/src/core/pihost/locate/registry.rs"), /Uninstall/);
+	assert.match(read("app/src-tauri/src/core/pihost/locate/discover.rs"), /fallback_search/);
 	assert.match(runtimeStatus, /node: bool,\s*npm: bool,\s*host: bool/);
 	assert.match(install, /let npm_cli = bundled_npm\(&node\)/);
 	assert.match(ipc, /crate::core::pihost::locate::host_script_path\(\)\?/);
 	assert.doesNotMatch(ipc, /fn host_script_path\(\) -> PathBuf/);
 	assert.match(runtime, /用于运行 pi 运行时。自动查找 PATH、标准目录、nvm 与全局 npm。/);
 	assert.match(runtime, /应用安装资源缺失，请使用完整安装包重新安装。/);
+	assert.match(runtime, /runtimePickNodeFolder/);
 });

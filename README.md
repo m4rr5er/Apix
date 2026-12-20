@@ -79,7 +79,7 @@ Apix also includes a local notebook, a skills library, MCP configuration and man
 
 Install Git, Node.js 22.22.2 or a compatible release, Rust stable with the MSVC toolchain, Visual Studio C++ Build Tools and WebView2. AI sessions also need the pi coding agent and a configured model. See the [Windows setup guide](docs/guides/start.md) for runtime discovery and first-run checks.
 
-Download `Apix_0.1.0_x64-setup.exe` from [GitHub Releases](https://github.com/m4rr5er/Apix/releases). **Share or run the installer, not a bare `apix.exe`**: it installs the bundled `pi-host` resources. Settings shows the Apix version and can check GitHub for a newer release without auto-installing or restarting.
+Download `Apix_0.1.1_x64-setup.exe` from [GitHub Releases](https://github.com/m4rr5er/Apix/releases). **Share or run the installer, not a bare `apix.exe`**: it installs the bundled `pi-host` resources. Settings shows the Apix version and can check GitHub for a newer release without auto-installing or restarting.
 
 ```powershell
 git clone --branch publish-clean https://github.com/m4rr5er/Apix.git

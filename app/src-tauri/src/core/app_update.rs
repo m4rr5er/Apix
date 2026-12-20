@@ -292,6 +292,6 @@ mod tests {
 
     #[test]
     fn manifest_version_is_expected_release_version() {
-        assert_eq!(app_version(), "0.1.0");
+        assert_eq!(app_version(), "0.1.1");
     }
 }

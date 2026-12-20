@@ -58,10 +58,11 @@ export function Runtime({ network }: { network: boolean }) {
 		[error, fail] = useState(false),
 		[online, checked] = useState(false),
 		[instructions, help] = useState(false),
-		[appVersion, setAppVersion] = useState("0.1.0"),
+		[appVersion, setAppVersion] = useState("0.1.1"),
 		[appStatus, setAppStatus] = useState<AppUpdateReport>(),
 		[appChecking, setAppChecking] = useState(false),
 		[appError, setAppError] = useState(""),
+		[nodeChoosing, setNodeChoosing] = useState(false),
 		id = useRef(0);
 	const ticket = useRef("");
 	const policy = String(values.route);
@@ -97,6 +98,30 @@ export function Runtime({ network }: { network: boolean }) {
 		} finally {
 			start(false);
 			lock(false);
+		}
+	}
+	async function chooseNode() {
+		if (nodeChoosing || installing) return;
+		setNodeChoosing(true);
+		try {
+			const picked = await bridge.runtimePickNodeFolder();
+			if (picked) {
+				await check(false);
+				report(t("已选择 Node：") + " " + picked);
+			}
+		} catch (e) {
+			const code = String(e);
+			report(
+				t(
+					code.includes("node.exe not found")
+						? "所选文件夹中没有找到 node.exe。"
+						: code.includes("npm not found")
+							? "所选文件夹中没有找到 npm。"
+							: "无法使用所选 Node 文件夹。",
+				),
+			);
+		} finally {
+			setNodeChoosing(false);
 		}
 	}
 	async function checkApp() {
@@ -267,9 +292,20 @@ export function Runtime({ network }: { network: boolean }) {
 					{action}
 				</div>
 				<Row title={t("Node / npm")} desc={t("用于运行 pi 运行时。自动查找 PATH、标准目录、nvm 与全局 npm。")}>
-					<span className={"pill" + (status?.node && status?.npm ? " best" : "")}>
-						{status ? (status.node && status.npm ? t("已找到") : t("未找到")) : "…"}
-					</span>
+					<div className="row">
+						{!installing && (!status || !status.node || !status.npm || !status.installed) && (
+							<button className="plain" disabled={nodeChoosing} onClick={() => void chooseNode()}>
+								<MIcon name="folder_open" />
+								{t(nodeChoosing ? "正在检测…" : "选择 Node 文件夹")}
+							</button>
+						)}
+						<span className={"pill" + (status?.node ? " best" : "")}>
+							Node · {status ? (status.node ? t("已找到") : t("未找到")) : "…"}
+						</span>
+						<span className={"pill" + (status?.npm ? " best" : "")}>
+							npm · {status ? (status.npm ? t("已找到") : t("未找到")) : "…"}
+						</span>
+					</div>
 				</Row>
 				<Row title={t("自动检查 pi 更新")} desc={t("启动后及每 24 小时检查一次，仅通知。")}>
 					<Switch label={t("自动检查 pi 更新")} value={!!values.autoPi} on={(v) => change("autoPi", v)} />

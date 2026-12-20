@@ -110,7 +110,7 @@ export function Preferences({ page, snapshot }: { page: Page; snapshot: Provider
 		{ go, values: v, change: set, target } = useCenter(),
 		settings = useAtomValue(settingsAtom),
 		projects = useAtomValue(projectsAtom),
-		[appVersion, setAppVersion] = useState("0.1.0");
+		[appVersion, setAppVersion] = useState("0.1.1");
 	useEffect(() => {
 		let live = true;
 		void bridge

@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+mod discover;
+mod registry;
+
 pub struct PiInstall {
     pub node_exe: PathBuf,
     /// Path to pi-coding-agent's dist/index.js — host.mjs imports it.
@@ -49,6 +52,90 @@ impl PiInstall {
     }
 }
 
+const NODE_OVERRIDE_FILE: &str = "runtime-node.json";
+
+fn override_file(base: &Path) -> PathBuf {
+    base.join(NODE_OVERRIDE_FILE)
+}
+
+fn read_override_node(base: &Path) -> Option<PathBuf> {
+    let path = override_file(base);
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > 2048 || !meta.is_file() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    let raw = value.get("nodeDir")?.as_str()?;
+    if raw.is_empty() || raw.len() > 1024 || raw.contains('\0') {
+        return None;
+    }
+    let dir = PathBuf::from(raw);
+    if !dir.is_absolute() {
+        return None;
+    }
+    let node = dir.join("node.exe");
+    let canonical = node.canonicalize().ok()?;
+    canonical.is_file().then_some(canonical)
+}
+
+/// A user-selected Node folder (Settings -> choose Node folder) is validated
+/// and persisted locally as a small override; discovery stays read-only.
+pub(crate) fn override_node() -> Option<PathBuf> {
+    read_override_node(&crate::user_data_dir())
+}
+
+pub(crate) fn set_node_override(dir: &Path) -> Result<PathBuf, String> {
+    set_node_override_at(&crate::user_data_dir(), dir)
+}
+
+fn set_node_override_at(base: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let canonical = dir
+        .canonicalize()
+        .map_err(|_| "invalid node folder".to_string())?;
+    if !canonical.is_dir() {
+        return Err("invalid node folder".into());
+    }
+    let candidate = if canonical.join("node.exe").is_file() {
+        canonical.join("node.exe")
+    } else if canonical.join("bin").join("node.exe").is_file() {
+        canonical.join("bin").join("node.exe")
+    } else {
+        return Err("node.exe not found".into());
+    };
+    let node = candidate
+        .canonicalize()
+        .map_err(|_| "node.exe not found".to_string())?;
+    if !node.is_file() {
+        return Err("node.exe not found".into());
+    }
+    let node_dir = node.parent().ok_or_else(|| "invalid node folder".to_string())?;
+    if npm_cli_for(&node).is_none() && !node_dir.join("npm.cmd").is_file() {
+        return Err("npm not found".into());
+    }
+    std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    let dir_text = node_dir
+        .to_str()
+        .ok_or_else(|| "invalid node path".to_string())?;
+    crate::core::settings::write_json_atomic(
+        &override_file(base),
+        &serde_json::json!({ "nodeDir": dir_text }),
+    )?;
+    Ok(node)
+}
+
+pub(crate) fn clear_node_override() -> Result<(), String> {
+    clear_node_override_at(&crate::user_data_dir())
+}
+
+fn clear_node_override_at(base: &Path) -> Result<(), String> {
+    let path = override_file(base);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Probe managed runtime first, then global Node/npm/pi installations.
 pub fn locate_pi() -> Option<PiInstall> {
     if let Some(managed) = crate::core::runtime_status::managed() {
@@ -78,6 +165,11 @@ fn env_path_dirs() -> Vec<PathBuf> {
             }
         }
     }
+    // GUI processes can inherit a stale PATH from Explorer. Merge the live
+    // registry PATH (machine + user) so Node/npm installed after login appear.
+    for entry in registry::path_entries() {
+        push_unique(&mut out, entry);
+    }
     out
 }
 
@@ -106,13 +198,25 @@ fn scan_child_nodes(out: &mut Vec<PathBuf>, parent: &Path, max: usize) {
 
 fn env_dir(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| {
+            registry::env_value(key)
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from)
+        })
 }
 
 /// Directories that contain or may contain node.exe. PATH is authoritative first.
 fn node_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
+
+    // 0. Explicit user-selected Node folder from Settings takes precedence.
+    if let Some(node) = override_node() {
+        if let Some(dir) = node.parent() {
+            push_if_node(&mut out, dir.to_path_buf());
+        }
+    }
 
     // 1. PATH entries containing node.exe.
     for dir in env_path_dirs() {
@@ -196,19 +300,112 @@ fn node_dirs() -> Vec<PathBuf> {
             }
         }
     }
+    for key in ["SCOOP", "SCOOP_GLOBAL", "ChocolateyInstall", "N_PREFIX"] {
+        if let Some(base) = env_dir(key) {
+            push_if_node(&mut out, base.join("bin"));
+            push_if_node(&mut out, base.join("apps").join("nodejs").join("current"));
+            push_if_node(&mut out, base.join("apps").join("nodejs-lts").join("current"));
+        }
+    }
+    push_if_node(&mut out, PathBuf::from(r"C:\ProgramData\chocolatey\bin"));
+
+    // 6. Other Windows version managers / portable trees. Trees are scanned
+    // with small fixed budgets so a custom drive/prefix is still found.
+    let mut manager_roots: Vec<PathBuf> = Vec::new();
+    if let Some(appdata) = env_dir("APPDATA") {
+        manager_roots.push(appdata.join("nvm"));
+        manager_roots.push(appdata.join("nvmd"));
+        manager_roots.push(appdata.join("nodist"));
+        manager_roots.push(appdata.join("nvs"));
+    }
+    if let Some(local) = env_dir("LOCALAPPDATA") {
+        manager_roots.push(local.join("nvm"));
+        manager_roots.push(local.join("nvmd"));
+        manager_roots.push(local.join("nvs"));
+        manager_roots.push(local.join("nodist"));
+        manager_roots.push(local.join("fnm"));
+        manager_roots.push(local.join("Programs").join("Nodist"));
+        manager_roots.push(local.join("miniconda3"));
+        manager_roots.push(local.join("anaconda3"));
+        manager_roots.push(local.join("miniforge3"));
+    }
+    if let Some(user) = env_dir("USERPROFILE") {
+        manager_roots.push(user.join(".nvm"));
+        manager_roots.push(user.join(".nvmd"));
+        manager_roots.push(user.join(".nodist"));
+        manager_roots.push(user.join("miniconda3"));
+        manager_roots.push(user.join("anaconda3"));
+        manager_roots.push(user.join("miniforge3"));
+        manager_roots.push(user.join("mambaforge"));
+    }
+    if let Some(program_files) = env_dir("ProgramFiles") {
+        manager_roots.push(program_files.join("nodejs"));
+    }
+    if let Some(program_files_x86) = env_dir("ProgramFiles(x86)") {
+        manager_roots.push(program_files_x86.join("Nodist"));
+        manager_roots.push(program_files_x86.join("nodejs"));
+    }
+    if let Some(conda) = env_dir("CONDA_PREFIX") {
+        manager_roots.push(conda.join("Library").join("bin"));
+    }
+    if let Some(program_data) = env_dir("ProgramData") {
+        manager_roots.push(program_data.join("nvm"));
+        manager_roots.push(program_data.join("scoop").join("apps"));
+    }
+    if let Some(base) = env_dir("NVMD_HOME") {
+        manager_roots.push(base);
+    }
+    for root in manager_roots {
+        if root.join("node.exe").is_file() {
+            push_if_node(&mut out, root);
+            continue;
+        }
+        if root.is_dir() {
+            discover::scan_tree(&root, 4, 192, &mut out);
+        }
+        // Conda puts node.exe under Library/bin; vol/managers may have bin/.
+        let nested = root.join("Library").join("bin");
+        if nested.join("node.exe").is_file() {
+            push_if_node(&mut out, nested);
+        }
+    }
+
+    // 7. Registry App Paths + uninstall metadata (Node.js, nvm, Volta, ...).
+    for dir in registry::node_dirs() {
+        if dir.join("node.exe").is_file() {
+            push_if_node(&mut out, dir);
+        } else if dir.is_dir() {
+            discover::scan_tree(&dir, 3, 128, &mut out);
+        }
+    }
+
+    // 8. Bounded fallback scan only when nothing above found Node.
+    if out.is_empty() {
+        for dir in discover::fallback_node_dirs() {
+            push_if_node(&mut out, dir);
+        }
+    }
 
     out
 }
 
 pub(crate) fn npm_cli_for(node_exe: &Path) -> Option<PathBuf> {
     let dir = node_exe.parent()?;
-    for rel in [
-        &["node_modules", "npm", "bin", "npm-cli.js"][..],
-        &["lib", "node_modules", "npm", "bin", "npm-cli.js"][..],
-    ] {
-        let candidate = rel.iter().fold(dir.to_path_buf(), |p, part| p.join(part));
-        if candidate.is_file() {
-            return Some(candidate);
+    let mut bases = vec![dir.to_path_buf()];
+    if let Some(parent) = dir.parent() {
+        bases.push(parent.to_path_buf());
+    }
+    for base in bases {
+        for rel in [
+            &["node_modules", "npm", "bin", "npm-cli.js"][..],
+            &["lib", "node_modules", "npm", "bin", "npm-cli.js"][..],
+            &["Library", "lib", "node_modules", "npm", "bin", "npm-cli.js"][..],
+            &["lib", "node_modules", "npm", "bin", "npm-cli.js"][..],
+        ] {
+            let candidate = rel.iter().fold(base.clone(), |p, part| p.join(part));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -230,12 +427,50 @@ pub(crate) fn bundled_npm(node_exe: &Path) -> Option<PathBuf> {
     npm_cli_for(node_exe)
 }
 
+/// Fallback npm launcher beside Node (`npm.cmd` / `npm.exe`) for installations
+/// whose npm layout differs from the standard node_modules package folder.
+pub(crate) fn bundled_npm_cmd(node_exe: &Path) -> Option<PathBuf> {
+    if let Some(dir) = node_exe.parent() {
+        for name in ["npm.cmd", "npm.exe"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    for dir in env_path_dirs().into_iter().take(200) {
+        let candidate = dir.join("npm.cmd");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub(crate) fn node_available() -> bool {
     first_node().is_some()
 }
 
 pub(crate) fn node_npm_available() -> bool {
-    bundled_node().is_some()
+    if bundled_node().is_some() {
+        return true;
+    }
+    let dirs = node_dirs();
+    for dir in &dirs {
+        for name in ["npm.cmd", "npm.exe", "npm"] {
+            if dir.join(name).is_file() {
+                return true;
+            }
+        }
+    }
+    for dir in env_path_dirs().into_iter().take(200) {
+        for name in ["npm.cmd", "npm.exe", "npm"] {
+            if dir.join(name).is_file() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn direct_roots(nodes: &[PathBuf]) -> Vec<PathBuf> {
@@ -484,6 +719,36 @@ mod tests {
         std::fs::write(node_dir.join("node.exe"), b"fixture").unwrap();
         std::fs::write(&cli, b"// npm cli").unwrap();
         assert_eq!(npm_cli_for(&node_dir.join("node.exe")), Some(cli));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn nested_manager_tree_scan_finds_versioned_node() {
+        let root = tempdir("nested-tree");
+        let node_dir = root.join("node-versions").join("v22.22.2").join("installation");
+        std::fs::create_dir_all(&node_dir).unwrap();
+        std::fs::write(node_dir.join("node.exe"), b"fixture").unwrap();
+        let mut found = Vec::new();
+        discover::scan_tree(&root, 4, 64, &mut found);
+        assert_eq!(found, vec![node_dir]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn node_override_can_be_validated_and_removed() {
+        let root = tempdir("override");
+        let node_dir = root.join("custom-node");
+        let npm = node_dir.join("node_modules").join("npm").join("bin").join("npm-cli.js");
+        std::fs::create_dir_all(npm.parent().unwrap()).unwrap();
+        std::fs::write(node_dir.join("node.exe"), b"fixture").unwrap();
+        std::fs::write(npm, b"// npm").unwrap();
+        let base = root.join("data");
+        std::fs::create_dir_all(&base).unwrap();
+        let resolved = set_node_override_at(&base, &node_dir).unwrap();
+        assert_eq!(resolved, node_dir.join("node.exe").canonicalize().unwrap());
+        assert_eq!(read_override_node(&base), Some(node_dir.join("node.exe").canonicalize().unwrap()));
+        clear_node_override_at(&base).unwrap();
+        assert_eq!(read_override_node(&base), None);
         let _ = std::fs::remove_dir_all(root);
     }
 

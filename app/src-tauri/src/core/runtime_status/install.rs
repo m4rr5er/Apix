@@ -1,7 +1,7 @@
 //! A manually approved, side-by-side SDK. Activation is a pointer swap for
 //! the next desktop launch, never a global npm update or a host restart.
 use super::{fetch, installed, proxy_url, version, Version, LIMIT, NPM};
-use crate::core::pihost::locate::{bundled_node, bundled_npm, locate_pi, PiInstall};
+use crate::core::pihost::locate::{bundled_node, bundled_npm, bundled_npm_cmd, locate_pi, PiInstall};
 use crate::ipc::AppState;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha512};
@@ -135,7 +135,11 @@ async fn stage(
         return Err("official route required".into());
     }
     let node = bundled_node().ok_or("node")?;
-    let npm_cli = bundled_npm(&node).ok_or("node")?;
+    let npm_cli = bundled_npm(&node);
+    let npm_cmd = if npm_cli.is_none() { bundled_npm_cmd(&node) } else { None };
+    if npm_cli.is_none() && npm_cmd.is_none() {
+        return Err("node".into());
+    }
     let local =
         tokio::task::spawn_blocking(|| locate_pi().map(|pi| installed(Path::new(&pi.sdk_entry))))
             .await
@@ -175,8 +179,29 @@ async fn stage(
     std::fs::write(work.join("sdk.tgz"), bytes).map_err(|_| "directory")?;
     // Isolate npm from the user's projects, configuration, hooks and registry
     // credentials. Do not pass through shell strings or run lifecycle scripts.
-    let mut cmd = tokio::process::Command::new(&node);
+    let mut cmd = if let Some(cli) = &npm_cli {
+        let mut c = tokio::process::Command::new(&node);
+        c.arg(cli);
+        c
+    } else {
+        // npm.cmd fallback: run through cmd.exe with an explicit args array
+        // (never a constructed shell string) and a PATH containing only this
+        // Node distribution plus Windows system folders.
+        let mut c = tokio::process::Command::new("cmd.exe");
+        c.args(["/D", "/C"]).arg(npm_cmd.as_ref().ok_or("node")?);
+        c
+    };
     cmd.env_clear().env("npm_config_cache", work.join("cache"));
+    if npm_cli.is_none() {
+        let system_root = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+        let node_dir = node.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let path = format!(
+            "{};{}",
+            node_dir.display(),
+            system_root.join("System32").display()
+        );
+        cmd.env("PATH", path).env("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+    }
     cmd.current_dir(&work)
         .kill_on_drop(true)
         .stdin(Stdio::null())
@@ -199,8 +224,7 @@ async fn stage(
     if route == "proxy" {
         cmd.env("HTTPS_PROXY", proxy_url().ok_or("proxy")?);
     }
-    cmd.arg(npm_cli)
-        .args([
+    cmd.args([
             "install",
             "--ignore-scripts",
             "--no-audit",

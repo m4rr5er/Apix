@@ -1,12 +1,12 @@
 # Apix release process
 
-Apix 0.1.0 is distributed as the Windows x64 NSIS installer. Do not send a bare
+Apix 0.1.1 is distributed as the Windows x64 NSIS installer. Do not send a bare
 `apix.exe`: the installer bundles the `pi-host` resources (host script,
 extensions, bundled skills) that the executable resolves beside itself.
 
 ## Version contract
 
-Keep these aligned at `0.1.0` (or the next release version):
+Keep these aligned at `0.1.1` (or the next release version):
 
 - `app/src-tauri/Cargo.toml` `package.version`
 - `app/src-tauri/tauri.conf.json` `version`
@@ -38,7 +38,7 @@ install lands `apix.exe` + `pi-host` under the per-user install directory.
 For a manual release smoke test, back up `%APPDATA%\ApixData` and
 `%APPDATA%\company\company.db` if present, install over the previous version
 (or a disposable Windows profile), confirm the app opens without the console,
-settings shows `Apix v0.1.0`, Node/npm/pi detection succeeds, and existing data
+settings shows `Apix v0.1.1`, Node/npm/pi detection succeeds, and existing data
 counts are unchanged. Never test against production data by resetting or
 injecting faults.
 
@@ -74,5 +74,5 @@ injecting faults.
 - Users still need to configure their own model provider/credentials. Release
   artifacts contain no account configuration, secrets or user data.
 
-Send recipients the **installer** (`Apix_0.1.0_x64-setup.exe`), not the raw
+Send recipients the **installer** (`Apix_0.1.1_x64-setup.exe`), not the raw
 `apix.exe`, so the bundled `pi-host` directory is present.

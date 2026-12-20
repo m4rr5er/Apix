@@ -127,6 +127,29 @@ fn select(lines: &[Line]) -> Option<&Line> {
         .min_by_key(|l| l.ms)
 }
 #[tauri::command]
+pub async fn runtime_pick_node_folder() -> Result<Option<String>, String> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择 Node.js 文件夹")
+            .pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(dir) = picked else { return Ok(None) };
+    let node = tokio::task::spawn_blocking(move || {
+        crate::core::pihost::locate::set_node_override(&dir)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Some(node.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub fn runtime_clear_node_override() -> Result<(), String> {
+    crate::core::pihost::locate::clear_node_override()
+}
+
+#[tauri::command]
 pub async fn runtime_status(route: String, online: bool) -> Result<Status, String> {
     if !matches!(route.as_str(), "auto" | "direct" | "proxy" | "mirror") {
         return Err("invalid route".into());
